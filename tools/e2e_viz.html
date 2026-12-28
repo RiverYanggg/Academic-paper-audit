@@ -1,0 +1,25 @@
+<figure class="viz-e2e" aria-label="四套 Harness 与纯程序基线 GT 召回对比">
+  <div class="e2e-head">
+    <strong>4 套 Harness × 2 篇代表论文端到端实测（共用同一联网 <code>signals.json</code> 基线）</strong>
+    <span class="e2e-badge">合计 43 / 44 GT · 97.7%</span>
+  </div>
+  <div class="e2e-grid">
+    <div class="e2e-col">
+      <h4>P057 · 开发集（7 页，4 处 GT：数字/公式/矛盾/设置）</h4>
+      <div class="bar-row"><span>纯程序基线</span><div class="track"><i style="width:2%" class="base"></i></div><b>0/4 (0%)</b></div>
+      <div class="bar-row"><span>Codex (<code>gpt-6.3-astra</code>)</span><div class="track"><i style="width:100%"></i></div><b>4/4 (100%)</b></div>
+      <div class="bar-row"><span>AntiGravity (<code>gemini-4-neon-high</code>)</span><div class="track"><i style="width:100%"></i></div><b>4/4 (100%)</b></div>
+      <div class="bar-row"><span>Claude Code (<code>deepseek-flash</code>)</span><div class="track"><i style="width:100%"></i></div><b>4/4 (100%)</b></div>
+      <div class="bar-row"><span>DeepSeek <code>dsh</code> (<code>deepseek-flash</code>)</span><div class="track"><i style="width:100%"></i></div><b>4/4 (100%)</b></div>
+    </div>
+    <div class="e2e-col">
+      <h4>P083 · 植入错误（11 页，7 处 GT：含曲线噪声/假作者/表和）</h4>
+      <div class="bar-row"><span>纯程序基线</span><div class="track"><i style="width:42.9%" class="base"></i></div><b>3/7 (42.9%)</b></div>
+      <div class="bar-row"><span>Codex (<code>gpt-6.3-astra</code>)</span><div class="track"><i style="width:100%"></i></div><b>7/7 (100%)</b></div>
+      <div class="bar-row"><span>AntiGravity (<code>gemini-4-neon-high</code>)</span><div class="track"><i style="width:100%"></i></div><b>7/7 (100%)</b></div>
+      <div class="bar-row"><span>Claude Code (<code>deepseek-flash</code>)</span><div class="track"><i style="width:85.7%" class="mid"></i></div><b>6/7 (85.7%)</b></div>
+      <div class="bar-row"><span>DeepSeek <code>dsh</code> (<code>deepseek-flash</code>)</span><div class="track"><i style="width:100%"></i></div><b>7/7 (100%)</b></div>
+    </div>
+  </div>
+  <figcaption>程序基线在 P083 直接命中曲线共享噪声、假作者引用与表格比例和（3/7）；叠加任意 Harness 独立通读后，4 套引擎均稳定达到 85.7%–100% 召回。</figcaption>
+</figure>

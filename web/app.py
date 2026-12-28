@@ -1,0 +1,1163 @@
+"""FastAPI backend for Academic Paper Audit Web Studio."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import __version__
+from .config import (
+    CATEGORIES_ZH,
+    DEFAULT_DATA_DIR,
+    MAX_PDF_BYTES,
+    MAX_PDF_PAGES,
+    REPO_ROOT,
+    get_harnesses_info,
+    list_benchmarks,
+    load_local_env,
+    redact_secrets,
+    resolve_benchmark_entry,
+    resolve_python,
+)
+from .db import DB
+from .exporters import export_html, export_json, export_markdown
+from .worker import (
+    atomic_write_json,
+    enrich_locate_file,
+    render_page_images,
+    run_program_export,
+)
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+VALID_MODES = ("full", "program_only", "citation_only")
+VALID_HARNESSES = ("codex", "antigravity", "claude", "deepseek", "program_only")
+VALID_TRIAGE = ("open", "resolved", "dismissed")
+SEV_RANK = {"BLOCKER": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
+SEV_ZH = {"BLOCKER": "底线", "HIGH": "需解释", "MEDIUM": "需核对", "LOW": "轻微", "INFO": "提示"}
+MAX_CHATS = 4
+
+
+def _bad(msg: str, code: int = 400) -> HTTPException:
+    return HTTPException(status_code=code, detail=msg)
+
+
+def _as_bool(val: Any, default: bool = False) -> bool:
+    if val is None or val == "":
+        return default
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while chunk := fh.read(1 << 20):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def inspect_pdf(path: Path, fallback_name: str = "paper.pdf") -> dict[str, Any]:
+    """Validate PDF integrity, extract page count, SHA-256, title, and soft scanned warning."""
+    import pymupdf
+
+    with open(path, "rb") as fh:
+        head = fh.read(1024)
+    if b"%PDF-" not in head:
+        raise _bad("上传的文件不是有效的 PDF 文件")
+
+    try:
+        doc = pymupdf.open(str(path))
+    except Exception:
+        raise _bad("PDF 文件无法打开，可能已损坏，请重新导出后再试") from None
+
+    try:
+        if doc.needs_pass:
+            raise _bad("这份 PDF 设有打开密码，请先解除加密后再上传")
+        num_pages = len(doc)
+        if num_pages == 0:
+            raise _bad("PDF 没有任何页面")
+        if num_pages > MAX_PDF_PAGES:
+            raise _bad(f"PDF 有 {num_pages} 页，超过 {MAX_PDF_PAGES} 页上限")
+
+        sample_idx = list(range(num_pages))[:: max(1, num_pages // 12)]
+        chars = sum(len(doc[i].get_text().strip()) for i in sample_idx)
+        scanned_warning = chars < 100 * max(1, len(sample_idx))
+
+        # Best-effort title from page 1 largest font spans
+        title = ""
+        try:
+            spans = [
+                (round(s["size"], 1), s["text"])
+                for b in doc[0].get_text("dict")["blocks"]
+                for ln in b.get("lines", [])
+                if abs(ln["dir"][1]) < 0.1
+                for s in ln["spans"]
+                if s["text"].strip()
+            ]
+            if spans:
+                max_sz = max((z for z, t in spans if len(t.strip()) > 3), default=0)
+                cand = re.sub(r"\s+", " ", " ".join(t for z, t in spans if z >= max_sz - 0.6)).strip()
+                if 8 <= len(cand) <= 260:
+                    title = cand
+        except Exception:
+            title = ""
+    finally:
+        doc.close()
+
+    return {
+        "sha256": _sha256_file(path),
+        "pages": num_pages,
+        "scanned_warning": scanned_warning,
+        "title": title or Path(fallback_name).stem,
+    }
+
+
+def _kill_proc_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError, OSError):
+        try:
+            proc.terminate()
+        except OSError:
+            return
+
+
+def _read_json(path: Path, default: Any = None) -> Any:
+    if not path.is_file():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def _tail_lines(path: Path, limit: int = 120) -> list[str]:
+    if not path.is_file():
+        return []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        return [redact_secrets(ln) for ln in lines[-limit:]]
+    except OSError:
+        return []
+
+
+def _extract_page_num(finding: dict[str, Any], locs: list[dict[str, Any]]) -> int | None:
+    if locs and isinstance(locs[0].get("page"), int):
+        return locs[0]["page"]
+    m = re.search(r"p\.(\d+)", str(finding.get("location") or ""))
+    return int(m.group(1)) if m else None
+
+
+def _build_findings_and_checks(
+    rep: dict[str, Any] | None,
+    locate_map: dict[str, Any],
+    triage_map: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+    if not rep:
+        return [], [], {"summary": "", "limitations": "", "fallback": "", "calculations": []}
+
+    checks_out: list[dict[str, Any]] = []
+    findings_out: list[dict[str, Any]] = []
+    agent_meta = {"summary": "", "limitations": "", "fallback": "", "calculations": []}
+
+    for chk in rep.get("checks", []):
+        cid = chk["check"]
+        c_findings = chk.get("findings") or []
+        checks_out.append(
+            {
+                "check": cid,
+                "name": chk.get("name", cid),
+                "category": cid.split(".")[0],
+                "status": chk.get("status", "ok"),
+                "note": chk.get("note", ""),
+                "required": bool(chk.get("required", False)),
+                "seconds": chk.get("seconds", 0),
+                "finding_count": len(c_findings),
+                "stats": chk.get("stats") or {},
+            }
+        )
+        if cid == "logic.agent":
+            st = chk.get("stats") or {}
+            agent_meta["summary"] = str(st.get("summary") or "")
+            agent_meta["fallback"] = str(st.get("fallback") or "")
+            agent_meta["calculations"] = [str(x) for x in (st.get("calculations") or [])]
+            agent_meta["limitations"] = str(chk.get("note") or "")
+
+        for f in c_findings:
+            fp = f["fingerprint"]
+            data = f.get("data") or {}
+            locs = locate_map.get(fp) or []
+            tr = triage_map.get(fp) or {"status": "open", "note": "", "updated": None}
+            findings_out.append(
+                {
+                    "fingerprint": fp,
+                    "check": f.get("check", cid),
+                    "check_name": chk.get("name", cid),
+                    "category": f.get("category") or cid.split(".")[0],
+                    "severity": f.get("severity", "LOW"),
+                    "severity_zh": f.get("severity_zh") or SEV_ZH.get(f.get("severity", "LOW"), ""),
+                    "title": f.get("title", ""),
+                    "evidence": f.get("evidence", ""),
+                    "location": f.get("location", ""),
+                    "page": _extract_page_num(f, locs),
+                    "benign": f.get("benign", ""),
+                    "action": f.get("action", ""),
+                    "confidence": f.get("confidence", 0.8),
+                    "repro": f.get("repro", ""),
+                    "source": "agent" if (data.get("source") == "agent" or cid == "logic.agent") else "program",
+                    "certainty": data.get("certainty"),
+                    "impact": data.get("impact"),
+                    "requires_correction": bool(data.get("requires_correction", False)),
+                    "locate": locs,
+                    "triage": {
+                        "status": tr.get("status", "open"),
+                        "note": tr.get("note", ""),
+                        "updated": tr.get("updated"),
+                        "ts": tr.get("updated"),
+                    },
+                }
+            )
+
+    findings_out.sort(key=lambda x: (SEV_RANK.get(x["severity"], 9), x["page"] or 9999, x["title"]))
+    return findings_out, checks_out, agent_meta
+
+
+def create_app(
+    data_dir: Path | str | None = None,
+    repo_root: Path | str | None = None,
+    workers: int = 2,
+    start_worker_loop: bool = True,
+) -> FastAPI:
+    root_repo = Path(repo_root or REPO_ROOT).resolve()
+    load_local_env(root_repo)
+    data = Path(data_dir or DEFAULT_DATA_DIR).expanduser().resolve()
+    jobs_root = data / "jobs"
+    jobs_root.mkdir(parents=True, exist_ok=True)
+    cache_db = data / "http_cache.sqlite"
+    try:
+        data.chmod(0o700)
+    except OSError:
+        pass
+
+    db = DB(data / "studio.db")
+    procs: dict[str, subprocess.Popen] = {}
+    chats: dict[tuple[str, int], subprocess.Popen] = {}
+    cancelled_jobs: set[str] = set()
+    state_lock = threading.RLock()
+    stop_ev = threading.Event()
+
+    def job_dir(job_id: str) -> Path:
+        if not re.fullmatch(r"[a-f0-9]{10,16}", job_id):
+            raise _bad("无效的任务 ID", 400)
+        p = (jobs_root / job_id).resolve()
+        if not p.is_relative_to(jobs_root.resolve()):
+            raise _bad("非法路径", 400)
+        return p
+
+    def settle_chat(job_id: str, msg_id: int) -> None:
+        jdir = jobs_root / job_id
+        out_path = jdir / "chat" / f"{msg_id}.json"
+        o = _read_json(out_path, {})
+        msg = db.one("SELECT * FROM chat_messages WHERE id=? AND job_id=?", msg_id, job_id)
+        if not msg or msg["state"] != "running":
+            return
+        st = o.get("state")
+        if st == "done" and o.get("text"):
+            db.run("UPDATE chat_messages SET state='done', text=? WHERE id=?", o["text"], msg_id)
+        elif st == "stopped":
+            db.run("UPDATE chat_messages SET state='stopped', text=? WHERE id=?", o.get("text") or "已停止", msg_id)
+        else:
+            err = redact_secrets(str(o.get("error") or "AI 未返回有效回答，请重试"))
+            db.run("UPDATE chat_messages SET state='failed', text=? WHERE id=?", err, msg_id)
+
+    def tick() -> None:
+        with state_lock:
+            for jid, proc in list(procs.items()):
+                rc = proc.poll()
+                if rc is None:
+                    continue
+                procs.pop(jid, None)
+                jdir = jobs_root / jid
+                res = _read_json(jdir / "result.json", {})
+                was_cancelled = jid in cancelled_jobs or res.get("state") == "cancelled" or rc == 143
+                cancelled_jobs.discard(jid)
+                now = time.time()
+                if was_cancelled:
+                    db.update_job(jid, state="cancelled", stage="cancelled", finished=now, error="任务已取消")
+                elif rc == 0:
+                    updates: dict[str, Any] = {"state": "done", "stage": "done", "finished": now, "error": ""}
+                    row = db.get_job(jid)
+                    if row and row["title"].startswith("\u200b") and res.get("title"):
+                        updates["title"] = str(res["title"])[:300]
+                    if res.get("model"):
+                        updates["model"] = str(res["model"])[:120]
+                    db.update_job(jid, **updates)
+                else:
+                    err = res.get("error") or (
+                        (jdir / "error.txt").read_text(encoding="utf-8", errors="replace").strip()
+                        if (jdir / "error.txt").is_file()
+                        else f"审核进程异常退出（code={rc}）"
+                    )
+                    db.update_job(jid, state="failed", stage="failed", finished=now, error=redact_secrets(err)[:1200])
+
+            for (jid, mid), proc in list(chats.items()):
+                if proc.poll() is not None:
+                    chats.pop((jid, mid), None)
+                    settle_chat(jid, mid)
+
+            # Sync current stage for running jobs from progress.json
+            for jid in list(procs.keys()):
+                pg = _read_json(jobs_root / jid / "progress.json")
+                if pg and pg.get("stage"):
+                    db.update_job(jid, stage=str(pg["stage"]))
+
+            slots = max(0, workers - len(procs))
+            if slots > 0:
+                queued = db.all("SELECT * FROM jobs WHERE state='queued' ORDER BY created ASC LIMIT ?", slots)
+                py_bin = resolve_python(root_repo)
+                for row in queued:
+                    jid = row["id"]
+                    jdir = jobs_root / jid
+                    jdir.mkdir(parents=True, exist_ok=True)
+                    (jdir / "error.txt").unlink(missing_ok=True)
+                    (jdir / "result.json").unlink(missing_ok=True)
+                    cfg = {
+                        "id": jid,
+                        "mode": row["mode"],
+                        "harness": row["harness"],
+                        "model": row["model"],
+                        "online": bool(row["online"]),
+                        "repo_root": str(root_repo),
+                        "cache_db": str(cache_db),
+                        "timeout_sec": 1200,
+                    }
+                    atomic_write_json(jdir / "job_config.json", cfg)
+                    env = {
+                        **os.environ,
+                        "OMP_NUM_THREADS": "2",
+                        "PYTHONUNBUFFERED": "1",
+                        "PYTHONPATH": str(root_repo) + (os.pathsep + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else ""),
+                    }
+                    log_fh = open(jdir / "stderr.log", "a", encoding="utf-8")
+                    try:
+                        proc = subprocess.Popen(
+                            [py_bin, "-m", "web.worker", str(jdir)],
+                            stdout=log_fh,
+                            stderr=log_fh,
+                            cwd=str(root_repo),
+                            env=env,
+                            start_new_session=True,
+                        )
+                    finally:
+                        log_fh.close()
+                    procs[jid] = proc
+                    db.update_job(jid, state="running", stage="render_pages", started=time.time(), finished=None, error="")
+
+    def loop() -> None:
+        db.run("UPDATE jobs SET state='queued', stage='queued' WHERE state='running'")
+        db.run("UPDATE chat_messages SET state='failed', text='服务重启，回答中断，请重新提问' WHERE state='running'")
+        while not stop_ev.wait(0.8):
+            try:
+                tick()
+            except Exception as exc:
+                print(f"[web.app] queue loop error: {exc}", file=sys.stderr, flush=True)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if start_worker_loop:
+            threading.Thread(target=loop, daemon=True, name="audit-queue").start()
+        yield
+        stop_ev.set()
+        with state_lock:
+            for p in [*procs.values(), *chats.values()]:
+                _kill_proc_group(p)
+        db.close()
+
+    app = FastAPI(title="Academic Paper Audit Studio", version=__version__, lifespan=lifespan)
+    app.state.db = db
+    app.state.data_dir = data
+    app.state.repo_root = root_repo
+    app.state.tick = tick
+
+    @app.middleware("http")
+    async def security_headers(req: Request, call_next):
+        resp = await call_next(req)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Referrer-Policy"] = "no-referrer"
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+            "script-src 'self'; connect-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'"
+        )
+        if req.url.path.startswith("/api/") and "cache-control" not in resp.headers:
+            resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    def summarize_job(row: dict[str, Any]) -> dict[str, Any]:
+        jid = row["id"]
+        jdir = jobs_root / jid
+        rep = _read_json(jdir / "report.json")
+        pg = _read_json(jdir / "progress.json")
+        triage_map = db.get_triage(jid)
+        counts = {
+            "BLOCKER": 0,
+            "HIGH": 0,
+            "MEDIUM": 0,
+            "LOW": 0,
+            "INFO": 0,
+            "total": 0,
+            "requires_correction": 0,
+            "gaps": 0,
+            "resolved": 0,
+        }
+        unresolved_high = 0
+        if rep:
+            for chk in rep.get("checks", []):
+                if chk.get("status") in ("error", "partial"):
+                    counts["gaps"] += 1
+                for f in chk.get("findings", []):
+                    sev = f.get("severity", "LOW")
+                    if sev in counts:
+                        counts[sev] += 1
+                    counts["total"] += 1
+                    data = f.get("data") or {}
+                    if data.get("requires_correction"):
+                        counts["requires_correction"] += 1
+                    tr_st = (triage_map.get(f["fingerprint"]) or {}).get("status", "open")
+                    if tr_st in ("resolved", "dismissed"):
+                        counts["resolved"] += 1
+                    elif sev in ("BLOCKER", "HIGH"):
+                        unresolved_high += 1
+
+        st = row["state"]
+        stage = (pg.get("stage") if (st == "running" and pg and pg.get("stage")) else row["stage"]) or st
+        if st in ("queued", "running"):
+            readiness = "running"
+        elif st == "failed":
+            readiness = "failed"
+        elif st == "cancelled":
+            readiness = "cancelled"
+        elif counts["BLOCKER"] > 0 or unresolved_high > 0 or counts["requires_correction"] > 0:
+            readiness = "attention"
+        elif counts["gaps"] > 0:
+            readiness = "incomplete"
+        elif counts["MEDIUM"] > 0:
+            readiness = "review"
+        else:
+            readiness = "pass"
+
+        started = row.get("started")
+        finished = row.get("finished")
+        duration = round((finished or time.time()) - started, 1) if started else 0.0
+        if st == "queued":
+            duration = 0.0
+
+        return {
+            "id": jid,
+            "title": row["title"].lstrip("\u200b"),
+            "filename": row["filename"],
+            "pdf_sha256": row["pdf_sha256"],
+            "pages": int(row["pages"] or (len((pg or {}).get("pages") or []))),
+            "scanned_warning": bool(row["scanned_warning"]),
+            "source": row["source"],
+            "benchmark_id": row["benchmark_id"],
+            "mode": row["mode"],
+            "harness": row["harness"],
+            "model": row["model"],
+            "online": bool(row["online"]),
+            "state": st,
+            "stage": stage,
+            "created": row["created"],
+            "started": started,
+            "finished": finished,
+            "duration_sec": max(0.0, duration),
+            "error": row["error"],
+            "has_signals": (jdir / "signals.json").is_file(),
+            "has_report": rep is not None,
+            "readiness": readiness,
+            "counts": counts,
+        }
+
+    def build_workspace(row: dict[str, Any]) -> dict[str, Any]:
+        jid = row["id"]
+        jdir = jobs_root / jid
+        rep = _read_json(jdir / "report.json")
+        loc = _read_json(jdir / "locate.json", {}) or {}
+        live = _read_json(jdir / "live.json", []) or []
+        pg = _read_json(jdir / "progress.json") or {
+            "stage": row["stage"],
+            "percent": 100 if row["state"] == "done" else 0,
+            "started": row["started"],
+            "finished": row["finished"],
+            "pages": [],
+            "steps": [],
+            "agent": {"state": "wait", "act": "", "seconds": 0},
+        }
+        pg["now"] = time.time()
+        triage_raw = db.get_triage(jid)
+        triage = {k: {**v, "ts": v["updated"]} for k, v in triage_raw.items()}
+        findings, checks, agent_meta = _build_findings_and_checks(rep, loc, triage_raw)
+
+        # Normalize live items so frontend can render them identically to final findings
+        live_norm = []
+        for f in live:
+            locs = f.get("locate") or loc.get(f.get("fingerprint", ""), []) or []
+            live_norm.append(
+                {
+                    "fingerprint": f.get("fingerprint", ""),
+                    "check": f.get("check", ""),
+                    "category": f.get("category") or str(f.get("check", "")).split(".")[0],
+                    "severity": f.get("severity", "MEDIUM"),
+                    "severity_zh": f.get("severity_zh") or SEV_ZH.get(f.get("severity", "MEDIUM"), ""),
+                    "title": f.get("title", ""),
+                    "evidence": f.get("evidence", ""),
+                    "location": f.get("location", ""),
+                    "page": _extract_page_num(f, locs),
+                    "benign": f.get("benign", ""),
+                    "action": f.get("action", ""),
+                    "locate": locs,
+                }
+            )
+
+        hinfo = get_harnesses_info(root_repo)
+        return {
+            "job": summarize_job(row),
+            "progress": pg,
+            "log_tail": _tail_lines(jdir / "worker.log", 120),
+            "report": rep,
+            "locate": loc,
+            "live": live_norm,
+            "triage": triage,
+            "summary": agent_meta["summary"],
+            "limitations": agent_meta["limitations"],
+            "fallback": agent_meta["fallback"],
+            "calculations": agent_meta["calculations"],
+            "checks": checks,
+            "findings": findings,
+            "categories": CATEGORIES_ZH,
+            "chat_available": bool(hinfo.get("chat_available")),
+        }
+
+    # ------------------------------------------------------------ Health / Harnesses / Benchmarks
+    @app.get("/api/health")
+    def api_health():
+        running = len(db.all("SELECT 1 FROM jobs WHERE state='running'"))
+        pending = len(db.all("SELECT 1 FROM jobs WHERE state='queued'"))
+        return {
+            "ok": True,
+            "version": __version__,
+            "data_dir": str(data),
+            "queue_running": running,
+            "queue_pending": pending,
+        }
+
+    @app.get("/api/harnesses")
+    def api_harnesses():
+        return get_harnesses_info(root_repo)
+
+    @app.get("/api/benchmarks")
+    def api_benchmarks():
+        return {"samples": list_benchmarks(root_repo)}
+
+    # ------------------------------------------------------------ Jobs CRUD & Lifecycle
+    @app.get("/api/jobs")
+    def api_list_jobs():
+        return [summarize_job(r) for r in db.list_jobs()]
+
+    @app.post("/api/jobs")
+    async def api_create_job(req: Request):
+        ctype = (req.headers.get("content-type") or "").lower()
+        upload_file = None
+        if "multipart/form-data" in ctype or "application/x-www-form-urlencoded" in ctype:
+            form = await req.form()
+            fields = {k: v for k, v in form.items() if not hasattr(v, "file")}
+            upload_file = form.get("file") if hasattr(form.get("file"), "file") else None
+        else:
+            try:
+                fields = await req.json()
+                if not isinstance(fields, dict):
+                    raise _bad("请求体必须为 JSON 对象")
+            except HTTPException:
+                raise
+            except Exception:
+                raise _bad("无法解析请求内容") from None
+
+        mode = str(fields.get("mode") or "full").strip()
+        if mode not in VALID_MODES:
+            raise _bad(f"不支持的核查模式：{mode}")
+
+        harness = str(fields.get("harness") or "").strip()
+        if mode != "full":
+            harness = "program_only"
+        elif not harness:
+            harness = get_harnesses_info(root_repo)["default_harness"]
+        if harness not in VALID_HARNESSES:
+            raise _bad(f"不支持的 Harness：{harness}")
+
+        model = str(fields.get("model") or "").strip()[:120]
+        online = _as_bool(fields.get("online"), default=(mode == "citation_only"))
+        use_precomputed = _as_bool(fields.get("use_precomputed"), default=False)
+        custom_title = str(fields.get("title") or "").strip()[:300]
+        benchmark_id = str(fields.get("benchmark_id") or "").strip()
+
+        if upload_file is None and not benchmark_id:
+            raise _bad("请上传论文 PDF 或选择一个基准/样例论文")
+
+        jid = secrets.token_hex(6)
+        jdir = jobs_root / jid
+        jdir.mkdir(parents=True, exist_ok=True)
+        dst_pdf = jdir / "paper.pdf"
+
+        precomputed_dir: Path | None = None
+        source = "upload"
+        filename = "paper.pdf"
+
+        try:
+            if upload_file is not None:
+                filename = os.path.basename(getattr(upload_file, "filename", None) or "paper.pdf")[:160]
+                size = 0
+                with open(dst_pdf, "wb") as out_fh:
+                    while chunk := await upload_file.read(1 << 20):
+                        size += len(chunk)
+                        if size > MAX_PDF_BYTES:
+                            raise _bad("PDF 超过 80 MB 上限，请压缩后再上传", 413)
+                        out_fh.write(chunk)
+                if size == 0:
+                    raise _bad("上传的文件为空")
+            else:
+                try:
+                    src_pdf, pre_dir, src_label = resolve_benchmark_entry(benchmark_id, root_repo)
+                except FileNotFoundError as exc:
+                    raise _bad(str(exc), 404) from None
+                except ValueError as exc:
+                    raise _bad(str(exc), 400) from None
+                shutil.copyfile(src_pdf, dst_pdf)
+                filename = src_pdf.name
+                source = src_label
+                if use_precomputed and pre_dir is not None:
+                    precomputed_dir = pre_dir
+
+            meta = inspect_pdf(dst_pdf, filename)
+            now = time.time()
+
+            if precomputed_dir is not None:
+                for fname in ("report.json", "locate.json", "live.json", "progress.json", "signals.json", "review.json"):
+                    src_f = precomputed_dir / fname
+                    if src_f.is_file():
+                        shutil.copyfile(src_f, jdir / fname)
+                dims = render_page_images(dst_pdf, jdir)
+                rep = _read_json(jdir / "report.json")
+                if rep:
+                    enrich_locate_file(dst_pdf, jdir, rep)
+                pg = _read_json(jdir / "progress.json") or {}
+                pg["pages"] = dims
+                pg["stage"] = "done"
+                pg["percent"] = 100
+                pg.setdefault("started", now)
+                pg.setdefault("finished", now)
+                atomic_write_json(jdir / "progress.json", pg)
+
+                pre_title = custom_title or (str((rep or {}).get("title") or "").strip()) or meta["title"]
+                pre_model = str((rep or {}).get("llm") or "")
+                db.create_job(
+                    {
+                        "id": jid,
+                        "title": pre_title,
+                        "filename": filename,
+                        "pdf_sha256": meta["sha256"],
+                        "pages": meta["pages"],
+                        "scanned_warning": meta["scanned_warning"],
+                        "source": "precomputed",
+                        "benchmark_id": benchmark_id,
+                        "mode": "full" if pre_model and pre_model != "none" else "program_only",
+                        "harness": "precomputed",
+                        "model": pre_model,
+                        "online": not bool((rep or {}).get("offline", True)),
+                        "state": "done",
+                        "stage": "done",
+                        "created": now,
+                        "started": now,
+                        "finished": now,
+                        "error": "",
+                    }
+                )
+            else:
+                db.create_job(
+                    {
+                        "id": jid,
+                        "title": custom_title or ("\u200b" + meta["title"]),
+                        "filename": filename,
+                        "pdf_sha256": meta["sha256"],
+                        "pages": meta["pages"],
+                        "scanned_warning": meta["scanned_warning"],
+                        "source": source,
+                        "benchmark_id": benchmark_id,
+                        "mode": mode,
+                        "harness": harness,
+                        "model": model,
+                        "online": online,
+                        "state": "queued",
+                        "stage": "queued",
+                        "created": now,
+                        "started": None,
+                        "finished": None,
+                        "error": "",
+                    }
+                )
+        except Exception:
+            shutil.rmtree(jdir, ignore_errors=True)
+            raise
+
+        row = db.get_job(jid)
+        return {"id": jid, "job": summarize_job(row)}
+
+    @app.get("/api/jobs/{job_id}")
+    def api_get_job(job_id: str):
+        job_dir(job_id)
+        row = db.get_job(job_id)
+        if not row:
+            raise _bad("找不到该核查任务", 404)
+        return build_workspace(row)
+
+    @app.get("/api/jobs/{job_id}/events")
+    async def api_job_events(job_id: str, req: Request):
+        jdir = job_dir(job_id)
+        row = db.get_job(job_id)
+        if not row:
+            raise _bad("找不到该核查任务", 404)
+
+        def _fmt(event: str, data_obj: Any) -> str:
+            return f"event: {event}\ndata: {json.dumps(data_obj, ensure_ascii=False)}\n\n"
+
+        async def stream():
+            last_pg_sig = ""
+            last_live_sig = ""
+            sent_log_count = 0
+            last_beat = time.monotonic()
+
+            while True:
+                if await req.is_disconnected():
+                    break
+                cur = db.get_job(job_id)
+                if not cur:
+                    yield _fmt("error", {"error": "任务已被删除"})
+                    break
+
+                summary = summarize_job(cur)
+                pg = _read_json(jdir / "progress.json") or {
+                    "stage": summary["stage"],
+                    "percent": 100 if summary["state"] == "done" else 0,
+                    "pages": [],
+                    "steps": [],
+                    "agent": {"state": "wait", "act": "", "seconds": 0},
+                }
+                pg["now"] = time.time()
+                pg_sig = json.dumps([summary["state"], summary["stage"], pg.get("percent"), len(pg.get("pages") or []), pg.get("steps"), pg.get("agent")], ensure_ascii=False)
+                if pg_sig != last_pg_sig:
+                    last_pg_sig = pg_sig
+                    yield _fmt("progress", {"job": summary, "progress": pg})
+
+                all_logs = _tail_lines(jdir / "worker.log", 500)
+                if len(all_logs) > sent_log_count:
+                    new_lines = all_logs[sent_log_count:]
+                    sent_log_count = len(all_logs)
+                    yield _fmt("log", {"lines": new_lines})
+
+                live = _read_json(jdir / "live.json", []) or []
+                live_sig = json.dumps([x.get("fingerprint") for x in live])
+                if live and live_sig != last_live_sig:
+                    last_live_sig = live_sig
+                    yield _fmt("finding", {"live": live})
+
+                if summary["state"] == "done":
+                    yield _fmt("done", {"job": summary})
+                    break
+                if summary["state"] in ("failed", "cancelled"):
+                    yield _fmt("error", {"job": summary, "error": summary["error"] or "任务未完成"})
+                    break
+
+                now_mono = time.monotonic()
+                if now_mono - last_beat >= 10.0:
+                    last_beat = now_mono
+                    yield ": heartbeat\n\n"
+                await asyncio.sleep(0.5)
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def api_cancel_job(job_id: str):
+        job_dir(job_id)
+        row = db.get_job(job_id)
+        if not row:
+            raise _bad("找不到该核查任务", 404)
+        with state_lock:
+            if row["state"] == "queued":
+                db.update_job(job_id, state="cancelled", stage="cancelled", finished=time.time(), error="任务已取消")
+            elif row["state"] == "running":
+                cancelled_jobs.add(job_id)
+                proc = procs.get(job_id)
+                if proc is not None:
+                    _kill_proc_group(proc)
+                db.update_job(job_id, state="cancelled", stage="cancelled", finished=time.time(), error="任务已取消")
+        return {"ok": True, "job": summarize_job(db.get_job(job_id))}
+
+    @app.post("/api/jobs/{job_id}/retry")
+    def api_retry_job(job_id: str, body: dict[str, Any] | None = Body(default=None)):
+        jdir = job_dir(job_id)
+        row = db.get_job(job_id)
+        if not row:
+            raise _bad("找不到该核查任务", 404)
+        if row["state"] in ("queued", "running"):
+            raise _bad("任务正在队列或执行中，请先取消后再重试")
+
+        b = body or {}
+        mode = str(b.get("mode") or row["mode"]).strip()
+        if mode not in VALID_MODES:
+            raise _bad(f"不支持的核查模式：{mode}")
+        harness = str(b.get("harness") or row["harness"]).strip()
+        if mode != "full":
+            harness = "program_only"
+        elif harness == "precomputed" or harness not in VALID_HARNESSES:
+            harness = get_harnesses_info(root_repo)["default_harness"]
+        model = str(b["model"]).strip()[:120] if "model" in b and b["model"] is not None else row["model"]
+        online = _as_bool(b["online"], default=bool(row["online"])) if "online" in b else bool(row["online"])
+
+        for fname in ("report.json", "live.json", "locate.json", "review.json", "error.txt", "result.json", "worker.log"):
+            (jdir / fname).unlink(missing_ok=True)
+        db.update_job(
+            job_id,
+            mode=mode,
+            harness=harness,
+            model=model,
+            online=int(online),
+            state="queued",
+            stage="queued",
+            started=None,
+            finished=None,
+            error="",
+        )
+        return {"ok": True, "job": summarize_job(db.get_job(job_id))}
+
+    @app.post("/api/jobs/{job_id}/fallback-export")
+    def api_fallback_export(job_id: str):
+        jdir = job_dir(job_id)
+        row = db.get_job(job_id)
+        if not row:
+            raise _bad("找不到该核查任务", 404)
+        if row["state"] in ("queued", "running"):
+            raise _bad("任务尚未结束，请等待或先取消")
+        sig_path = jdir / "signals.json"
+        pdf_path = jdir / "paper.pdf"
+        if not sig_path.is_file():
+            raise _bad("未找到程序扫描信号 signals.json，无法降级导出", 409)
+
+        dims = render_page_images(pdf_path, jdir)
+        rep = run_program_export(pdf_path, jdir, sig_path, review_path=None)
+        pg = _read_json(jdir / "progress.json") or {}
+        pg["pages"] = dims
+        pg["stage"] = "done"
+        pg["percent"] = 100
+        pg["finished"] = time.time()
+        atomic_write_json(jdir / "progress.json", pg)
+
+        updates: dict[str, Any] = {
+            "state": "done",
+            "stage": "done",
+            "mode": "program_only",
+            "finished": time.time(),
+            "error": "",
+        }
+        if row["title"].startswith("\u200b") and rep.get("title"):
+            updates["title"] = str(rep["title"])[:300]
+        db.update_job(job_id, **updates)
+        return {"ok": True, "job": summarize_job(db.get_job(job_id))}
+
+    @app.delete("/api/jobs/{job_id}")
+    def api_delete_job(job_id: str):
+        jdir = job_dir(job_id)
+        row = db.get_job(job_id)
+        if not row:
+            raise _bad("找不到该核查任务", 404)
+        with state_lock:
+            cancelled_jobs.add(job_id)
+            proc = procs.pop(job_id, None)
+            if proc is not None:
+                _kill_proc_group(proc)
+            for (jid, mid), cproc in list(chats.items()):
+                if jid == job_id:
+                    chats.pop((jid, mid), None)
+                    _kill_proc_group(cproc)
+        db.delete_job(job_id)
+        shutil.rmtree(jdir, ignore_errors=True)
+        return {"ok": True}
+
+    # ------------------------------------------------------------ Triage
+    @app.post("/api/jobs/{job_id}/triage")
+    def api_triage(job_id: str, body: dict[str, Any] = Body()):
+        job_dir(job_id)
+        if not db.get_job(job_id):
+            raise _bad("找不到该核查任务", 404)
+        fp = str(body.get("fingerprint") or "").strip()
+        if not fp or len(fp) > 64:
+            raise _bad("缺少有效的问题 fingerprint")
+        status = str(body.get("status") or "open").strip()
+        if status not in VALID_TRIAGE:
+            raise _bad(f"状态只能是 {' / '.join(VALID_TRIAGE)}")
+        note = str(body.get("note") or "").strip()[:2000]
+        raw = db.set_triage(job_id, fp, status, note)
+        triage = {k: {**v, "ts": v["updated"]} for k, v in raw.items()}
+        return {"ok": True, "triage": triage}
+
+    # ------------------------------------------------------------ Assets & Exports
+    @app.get("/api/jobs/{job_id}/pages/{page_num}.jpg")
+    def api_page_image(job_id: str, page_num: int):
+        if page_num < 1 or page_num > MAX_PDF_PAGES:
+            raise _bad("页码超出范围", 404)
+        jdir = job_dir(job_id)
+        img = jdir / f"p{page_num}.jpg"
+        if not img.is_file():
+            raise _bad("该页图像尚未生成或不存在", 404)
+        return FileResponse(img, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+    @app.get("/api/jobs/{job_id}/paper.pdf")
+    def api_paper_pdf(job_id: str):
+        jdir = job_dir(job_id)
+        row = db.get_job(job_id)
+        if not row:
+            raise _bad("找不到该核查任务", 404)
+        pdf = jdir / "paper.pdf"
+        if not pdf.is_file():
+            raise _bad("找不到 PDF 文件", 404)
+        safe_stem = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff_\-]+", "_", row["title"].lstrip("\u200b"))[:60].strip("_") or "paper"
+        return FileResponse(pdf, media_type="application/pdf", filename=f"{safe_stem}.pdf")
+
+    @app.get("/api/jobs/{job_id}/export")
+    def api_export(job_id: str, format: str = Query(default="md")):
+        job_dir(job_id)
+        row = db.get_job(job_id)
+        if not row:
+            raise _bad("找不到该核查任务", 404)
+        ws = build_workspace(row)
+        if not ws.get("report"):
+            raise _bad("报告尚未生成，无法导出", 409)
+
+        fmt = format.strip().lower()
+        safe_stem = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff_\-]+", "_", ws["job"]["title"])[:50].strip("_") or job_id
+        disp_name = quote(f"{safe_stem}_audit.{fmt}")
+        headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{disp_name}"}
+
+        if fmt == "json":
+            return Response(content=export_json(ws), media_type="application/json; charset=utf-8", headers=headers)
+        if fmt == "md":
+            return Response(content=export_markdown(ws).encode("utf-8"), media_type="text/markdown; charset=utf-8", headers=headers)
+        if fmt == "html":
+            return Response(content=export_html(ws).encode("utf-8"), media_type="text/html; charset=utf-8", headers=headers)
+        raise _bad("导出格式仅支持 md、json 或 html")
+
+    # ------------------------------------------------------------ Follow-up Q&A Chat
+    def _chat_thread(job_id: str) -> dict[str, Any]:
+        jdir = jobs_root / job_id
+        msgs = []
+        for m in db.list_chat(job_id):
+            item = {
+                "id": m["id"],
+                "role": m["role"],
+                "text": m["text"],
+                "act": "",
+                "fp": m["fp"],
+                "fp_title": m["fp_title"],
+                "state": m["state"],
+                "ts": m["ts"],
+            }
+            if m["state"] == "running":
+                live_o = _read_json(jdir / "chat" / f"{m['id']}.json", {}) or {}
+                item["text"] = live_o.get("text", "")
+                item["act"] = live_o.get("act", "")
+            msgs.append(item)
+        return {"messages": msgs, "available": bool(get_harnesses_info(root_repo).get("chat_available"))}
+
+    @app.get("/api/jobs/{job_id}/chat")
+    def api_chat_get(job_id: str):
+        job_dir(job_id)
+        if not db.get_job(job_id):
+            raise _bad("找不到该核查任务", 404)
+        return _chat_thread(job_id)
+
+    @app.post("/api/jobs/{job_id}/chat")
+    def api_chat_post(job_id: str, body: dict[str, Any] = Body()):
+        jdir = job_dir(job_id)
+        row = db.get_job(job_id)
+        if not row:
+            raise _bad("找不到该核查任务", 404)
+        question = str(body.get("text") or "").strip()
+        if not question or len(question) > 4000:
+            raise _bad("请输入问题（1–4000 字）")
+
+        hinfo = get_harnesses_info(root_repo)
+        if not hinfo.get("chat_available"):
+            raise _bad("当前未配置可用的 AI Harness 或 DEEPSEEK_API_KEY，无法开启追问对话", 503)
+
+        ws = build_workspace(row)
+        if not ws.get("report"):
+            raise _bad("请等待核查完成后再发起追问", 409)
+
+        with state_lock:
+            if db.one("SELECT 1 FROM chat_messages WHERE job_id=? AND state='running'", job_id):
+                raise _bad("上一条提问正在回答中，请稍候或先点击停止", 409)
+            if len(chats) >= MAX_CHATS:
+                raise _bad("当前并发提问数已满，请稍后再试", 429)
+
+            fp = str(body.get("fingerprint") or "").strip() or None
+            finding = next((f for f in ws["findings"] if f["fingerprint"] == fp), None) if fp else None
+            page_hint = body.get("page")
+
+            ctx_parts = [f"【论文】{ws['job']['title']}（{ws['job']['filename']}，共 {ws['job']['pages']} 页）"]
+            if ws.get("summary"):
+                ctx_parts.append(f"【核查摘要】{ws['summary'][:1200]}")
+            if finding:
+                ctx_parts.append(
+                    f"【当前聚焦问题】[{finding['severity_zh']}] {finding['title']}\n"
+                    f"位置：{finding['location']}\n"
+                    f"证据：{finding['evidence'][:2500]}\n"
+                    f"合理解释：{finding['benign']}\n"
+                    f"建议：{finding['action']}"
+                )
+            elif ws["findings"]:
+                top_lines = "\n".join(
+                    f"- [{f['severity_zh']}] {f['title']} ({f['location']})"
+                    for f in ws["findings"][:12]
+                )
+                ctx_parts.append(f"【主要发现列表】\n{top_lines}")
+            if str(page_hint or "").isdigit():
+                ctx_parts.append(f"（用户当前正在查看第 {int(page_hint)} 页）")
+
+            # Include recent chat turns for continuity
+            hist = db.list_chat(job_id)[-6:]
+            if hist:
+                hist_txt = "\n".join(
+                    f"{'用户' if m['role'] == 'user' else '助手'}：{m['text'][:600]}"
+                    for m in hist
+                    if m["state"] == "done" and m["text"]
+                )
+                if hist_txt:
+                    ctx_parts.append(f"【最近对话】\n{hist_txt}")
+
+            full_prompt = "\n\n".join([*ctx_parts, f"【用户提问】\n{question}"])
+            req_harness = str(body.get("harness") or "").strip()
+            if not req_harness:
+                req_harness = row["harness"] if row["harness"] in ("codex", "antigravity", "claude", "deepseek") else hinfo["default_harness"]
+            req_model = str(body.get("model") or row["model"] or "").strip()
+
+            now = time.time()
+            db.insert_id(
+                "INSERT INTO chat_messages(job_id, role, text, fp, fp_title, state, ts) VALUES(?,?,?,?,?,?,?)",
+                job_id,
+                "user",
+                question,
+                finding["fingerprint"] if finding else None,
+                finding["title"] if finding else None,
+                "done",
+                now,
+            )
+            ai_mid = db.insert_id(
+                "INSERT INTO chat_messages(job_id, role, text, fp, fp_title, state, ts) VALUES(?,?,?,?,?,?,?)",
+                job_id,
+                "ai",
+                "",
+                finding["fingerprint"] if finding else None,
+                finding["title"] if finding else None,
+                "running",
+                now,
+            )
+
+            cdir = jdir / "chat"
+            cdir.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(
+                cdir / f"{ai_mid}.in.json",
+                {
+                    "harness": req_harness,
+                    "model": req_model,
+                    "prompt": full_prompt,
+                    "repo_root": str(root_repo),
+                },
+            )
+            py_bin = resolve_python(root_repo)
+            env = {
+                **os.environ,
+                "OMP_NUM_THREADS": "2",
+                "PYTHONPATH": str(root_repo) + (os.pathsep + os.environ["PYTHONPATH"] if os.environ.get("PYTHONPATH") else ""),
+            }
+            log_fh = open(cdir / "chat.log", "a", encoding="utf-8")
+            try:
+                proc = subprocess.Popen(
+                    [py_bin, "-m", "web.chat", str(jdir), str(ai_mid)],
+                    stdout=log_fh,
+                    stderr=log_fh,
+                    cwd=str(root_repo),
+                    env=env,
+                    start_new_session=True,
+                )
+            finally:
+                log_fh.close()
+            chats[(job_id, ai_mid)] = proc
+
+        return _chat_thread(job_id)
+
+    @app.post("/api/jobs/{job_id}/chat/stop")
+    def api_chat_stop(job_id: str):
+        job_dir(job_id)
+        if not db.get_job(job_id):
+            raise _bad("找不到该核查任务", 404)
+        with state_lock:
+            for m in db.all("SELECT id FROM chat_messages WHERE job_id=? AND state='running'", job_id):
+                proc = chats.pop((job_id, m["id"]), None)
+                if proc is not None:
+                    _kill_proc_group(proc)
+                db.run("UPDATE chat_messages SET state='stopped', text='已停止回答' WHERE id=?", m["id"])
+        return _chat_thread(job_id)
+
+    @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
+    def api_not_found(rest: str):
+        raise _bad(f"未知接口：/api/{rest}", 404)
+
+    if STATIC_DIR.is_dir():
+        app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+
+    return app
+
+
+def serve(
+    data_dir: Path | str | None = None,
+    host: str = "127.0.0.1",
+    port: int = 8800,
+    workers: int = 2,
+) -> None:
+    import uvicorn
+
+    app = create_app(data_dir=data_dir, workers=workers)
+    shown_host = "127.0.0.1" if host == "0.0.0.0" else host
+    print(f"Academic Paper Audit Studio: http://{shown_host}:{port}", flush=True)
+    print(f"Data directory: {app.state.data_dir}", flush=True)
+    uvicorn.run(app, host=host, port=port, log_level="warning")

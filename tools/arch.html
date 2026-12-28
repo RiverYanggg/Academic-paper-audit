@@ -1,0 +1,44 @@
+<figure class="viz-arch" aria-label="系统三层架构图">
+  <div class="arch-layer l3">
+    <div class="arch-tag">Layer 3 · 产品化交互层</div>
+    <div class="arch-body">
+      <strong>Web 审稿工作台 <code>web/</code></strong>
+      <div class="arch-pills">
+        <span>FastAPI + SSE 实时流</span>
+        <span>SQLite (WAL) 任务 / Triage / 对话</span>
+        <span>零构建 ES-Module SPA (<code>web/static/</code>)</span>
+        <span>PDF 分栏阅读 + <code>.hl</code> 高亮定位</span>
+        <span>Markdown / JSON / 离线 HTML / Print-PDF 导出</span>
+      </div>
+    </div>
+  </div>
+  <div class="arch-arrow">▼ 统一调用 <code>probe_harnesses / run_harness_audit / run_harness_chat</code></div>
+  <div class="arch-layer l2">
+    <div class="arch-tag">Layer 2 · 多 Harness 适配层</div>
+    <div class="arch-body">
+      <strong>统一调度与容错引擎 <code>harnesses/adapters.py</code></strong>
+      <div class="arch-grid4">
+        <div><b>Codex</b><small><code>codex exec</code> · 原生 <code>.agents/skills/</code></small></div>
+        <div><b>AntiGravity</b><small><code>agy -p</code> · 原生 <code>.agents/skills/</code></small></div>
+        <div><b>Claude Code</b><small><code>.claude/skills/</code> 软链 · 直连 DeepSeek API</small></div>
+        <div><b>DeepSeek Harness</b><small><code>dsh headless</code> · 原生 <code>.agents/skills/</code></small></div>
+      </div>
+      <div class="arch-sub">进程组取消 (<code>killpg</code>) · 密钥自动脱敏 · 日志心跳降噪 · <code>review.json</code> 校验与超时恢复</div>
+    </div>
+  </div>
+  <div class="arch-arrow">▼ 消费单一事实源（可独立打包分发的 Skill 目录）</div>
+  <div class="arch-layer l1">
+    <div class="arch-tag">Layer 1 · 确定性检测与契约内核</div>
+    <div class="arch-body">
+      <strong>原生技能内核 <code>.agents/skills/academic-paper-audit/</code></strong>
+      <div class="arch-pills">
+        <span><code>SKILL.md</code> 审稿方法论</span>
+        <span><code>scan.py</code> 21 项常规取证检查</span>
+        <span><code>derived.py</code> / <code>entries.py</code> 复算与补查</span>
+        <span><code>review.schema.json</code> + <code>decisions.py</code></span>
+        <span><code>export.py</code> + <code>locate.py</code> 报告与定位索引</span>
+      </div>
+    </div>
+  </div>
+  <figcaption>三层解耦架构：核心 Skill 保持零污染独立打包；适配层屏蔽 4 套 CLI 差异；Web 层提供开箱即用的审稿工作台。</figcaption>
+</figure>

@@ -1,0 +1,220 @@
+// Follow-up Q&A Chat component linked to current job, finding chip, and PDF page jumps.
+import { api, busy, toast } from './api.js';
+import { SEV_META, h, md, set } from './dom.js';
+
+export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
+  let messages = [];
+  let available = true;
+  let about = null;
+  let loaded = false;
+  let dead = false;
+  let timer = null;
+  let lastSig = '';
+
+  const log = h('div.chat-l', { tabIndex: 0, 'aria-live': 'polite' });
+  const chipWrap = h('div');
+  const ta = h('textarea', {
+    rows: 1,
+    maxLength: 4000,
+    placeholder: '围绕这篇论文或核查结果提问（Enter 发送，Shift+Enter 换行）',
+    'aria-label': '输入追问问题',
+  });
+  const sendBtn = h('button.send', { type: 'button', 'aria-label': '发送' }, '↑');
+  const composer = h('div.chat-c',
+    chipWrap,
+    h('div.chat-i', ta, sendBtn),
+    h('p.faint.xs', { style: 'margin-top:.38rem;text-align:center' }, 'AI 回答仅供参考，修改论文前请回到原文与原始数据亲自核实。'));
+  const el = h('div.chat', log, composer);
+
+  const isRunning = () => messages.length > 0 && messages[messages.length - 1].state === 'running';
+
+  const autoGrow = () => {
+    ta.style.height = 'auto';
+    ta.style.height = Math.min(ta.scrollHeight, 160) + 'px';
+    sendBtn.disabled = !available || (!isRunning() && !ta.value.trim());
+  };
+
+  const starterPrompts = () => about
+    ? [
+        '这条发现会不会是误报？请结合原文重新核对',
+        '如果确认有误，给出可直接替换原文的修改建议',
+        '我应该回查哪些原始数据或代码来确认？',
+      ]
+    : [
+        '哪几个高危问题最应该优先处理？',
+        '摘要和正文表格里的关键数字是否全部一致？',
+        '本次核查有哪些未覆盖缺口需要我人工补查？',
+      ];
+
+  function paint(stickBottom) {
+    const keepTop = log.scrollTop;
+    const nearBottom = stickBottom ?? (log.scrollHeight - log.scrollTop - log.clientHeight < 70);
+
+    if (!available) {
+      set(log, h('div.chat-0',
+        h('h2', '追问对话当前不可用'),
+        h('p.sub.small', '未检测到可用的 AI Harness 或 DEEPSEEK_API_KEY。请在后端环境中配置任意支持的 Harness（Codex / AntiGravity / Claude Code / DeepSeek）或设置 DEEPSEEK_API_KEY 后刷新页面。')));
+      set(chipWrap);
+      ta.disabled = true;
+      autoGrow();
+      return;
+    }
+
+    ta.disabled = false;
+    set(log,
+      !messages.length && h('div.chat-0',
+        h('h2', about ? '想进一步探讨这条发现？' : '对核查结果有疑问？'),
+        h('p.sub.small', '可以追问问题依据、核对建议或定位原文页码。回答中的 p.N / 第N页 可直接点击跳转左侧原文。')),
+      messages.map((m, idx) => {
+        if (m.role === 'user') {
+          return h('div.me',
+            m.fp_title && h('button.chat-q', {
+              type: 'button',
+              onclick: () => goFinding?.(m.fp),
+            }, `关联问题：${m.fp_title}`),
+            h('div', m.text));
+        }
+        const bad = m.state === 'failed';
+        return h('div.ai' + (bad ? '.bad' : ''),
+          m.state === 'done'
+            ? md(m.text || '（无回复内容）', goPage)
+            : m.state === 'running'
+              ? [
+                  m.text ? md(m.text, goPage) : null,
+                  (m.act || !m.text) && h('div.act', m.act || '正在查阅论文与核查报告…'),
+                ]
+              : [
+                  h('p', m.text || '回答未能完成'),
+                  idx > 0 && messages[idx - 1]?.role === 'user' && h('button.linkbtn.small', {
+                    type: 'button',
+                    onclick: () => {
+                      const prev = messages[idx - 1];
+                      about = (getData()?.findings || []).find(f => f.fingerprint === prev.fp) || null;
+                      ta.value = prev.text || '';
+                      paint(false);
+                      autoGrow();
+                      ta.focus();
+                    },
+                  }, '重新提问'),
+                ]);
+      })
+    );
+
+    const sm = about ? (SEV_META[about.severity] || { label: about.severity, cls: about.severity }) : null;
+    set(chipWrap,
+      about && h('div.chat-about',
+        h('span.sv.' + sm.cls, about.severity_zh || sm.label),
+        h('span.t', about.title),
+        h('button', {
+          type: 'button',
+          'aria-label': '取消关联问题',
+          onclick: () => { about = null; paint(false); },
+        }, '×')),
+      !isRunning() && (!messages.length || about) && !ta.value.trim() && h('div.chips', { style: 'margin-bottom:.5rem' },
+        starterPrompts().map(q => h('button.chip', { type: 'button', onclick: () => send(q) }, q)))
+    );
+
+    sendBtn.textContent = isRunning() ? '■' : '↑';
+    sendBtn.setAttribute('aria-label', isRunning() ? '停止生成' : '发送问题');
+    sendBtn.classList.toggle('stop', isRunning());
+    autoGrow();
+
+    log.scrollTop = nearBottom ? log.scrollHeight : keepTop;
+  }
+
+  const ingest = res => {
+    messages = res?.messages || [];
+    if (typeof res?.available === 'boolean') available = res.available;
+    else if (typeof getData()?.chat_available === 'boolean') available = getData().chat_available;
+    lastSig = JSON.stringify([available, messages]);
+    loaded = true;
+  };
+
+  function poll() {
+    clearTimeout(timer);
+    if (dead || !isRunning()) return;
+    timer = setTimeout(async () => {
+      try {
+        const res = await api(`/jobs/${encodeURIComponent(jobId)}/chat`);
+        if (dead) return;
+        const sig = JSON.stringify([res?.available, res?.messages || []]);
+        if (sig !== lastSig) {
+          ingest(res);
+          paint(true);
+        }
+      } catch {
+        // transient network hiccup
+      }
+      poll();
+    }, 800);
+  }
+
+  async function send(textArg) {
+    const q = String(textArg ?? ta.value).trim();
+    if (!q || isRunning() || !available) return;
+    const saved = ta.value;
+    ta.value = '';
+    autoGrow();
+    try {
+      const payload = { text: q, page: getPage?.() || 1 };
+      if (about?.fingerprint) payload.fingerprint = about.fingerprint;
+      const res = await api(`/jobs/${encodeURIComponent(jobId)}/chat`, payload);
+      about = null;
+      ingest(res);
+      paint(true);
+      poll();
+    } catch (e) {
+      ta.value = saved || q;
+      paint(false);
+      toast(e.message, true);
+    }
+  }
+
+  sendBtn.onclick = () => {
+    if (isRunning()) {
+      busy(sendBtn, async () => {
+        const res = await api(`/jobs/${encodeURIComponent(jobId)}/chat/stop`, {});
+        ingest(res);
+        paint(false);
+      });
+    } else {
+      send();
+    }
+  };
+
+  ta.oninput = () => {
+    autoGrow();
+    chipWrap.querySelector('.chips')?.toggleAttribute('hidden', !!ta.value.trim());
+  };
+  ta.onkeydown = e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+      e.preventDefault();
+      send();
+    }
+  };
+
+  return {
+    el,
+    async open(finding) {
+      if (finding !== undefined) about = finding;
+      if (!loaded) {
+        try {
+          const res = await api(`/jobs/${encodeURIComponent(jobId)}/chat`);
+          ingest(res);
+        } catch (e) {
+          available = false;
+          toast(e.message, true);
+        }
+      }
+      paint(true);
+      poll();
+      if (available && matchMedia('(min-width:961px)').matches) {
+        ta.focus({ preventScroll: true });
+      }
+    },
+    destroy() {
+      dead = true;
+      clearTimeout(timer);
+    },
+  };
+}

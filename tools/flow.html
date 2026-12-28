@@ -1,16 +1,16 @@
-<figure aria-label="两种审核路径">
-<header><span>PDF 输入</span><small>文件摘要 · 页码 · 版本目录</small></header>
+<figure aria-label="端到端核查数据流">
+<header><span>PDF 输入（拖拽上传 / 基准论文快选）</span><small>SHA-256 校验 · 页数与扫描件软检测 · 渲染 <code>p1..pN.jpg</code></small></header>
 <div class="fork">↓</div>
 <div class="lanes">
-<div><strong>Agent 独立通读</strong><small>论证 / 公式 / 实验 / 附录</small></div>
-<div><strong>Python 提取与核验</strong><small>21 项常规检查 → signals.json</small></div>
+<div><strong>路径 A · 完整审读（推荐）</strong><small>任选 Codex / AntiGravity / Claude Code / DeepSeek <code>dsh</code><br>独立通读原文与图表 → 复核程序信号 → 补查缺口 → <code>review.json</code></small></div>
+<div><strong>路径 B · 确定性程序核验（免密钥）</strong><small><code>scan.py</code> 并行执行 21 项常规检查<br>书目 / 曲线伪随机 / 图像 / 文本 / 统计 → <code>signals.json</code></small></div>
 </div>
+<div class="fork">↓</div>
+<footer><span><code>export.py</code> + <code>locate.py</code></span><small><code>report.json</code> · <code>live.json</code> · <code>locate.json</code> · <code>progress.json</code></small></footer>
 <div class="fork">↓</div>
 <div class="lanes">
-<div><strong>通读模式 · 对照两路证据</strong><small>补查缺口 → review.json</small></div>
-<div><strong>纯程序模式 · 保留机器发现</strong><small>无需调用模型</small></div>
+<div><strong>Web 分栏工作台（SSE 实时流）</strong><small>PDF 原文高亮定位 · 问题筛选与 Triage · 数据复算 · 覆盖缺口 · 追问对话</small></div>
+<div><strong>多格式离线交付</strong><small>Markdown / JSON / 独立离线 HTML / Print-to-PDF 汇报单</small></div>
 </div>
-<div class="fork">↓</div>
-<footer><span>export.py</span><small>report.json　live.json　locate.json　progress.json</small></footer>
-<figcaption>通读模式先独立阅读，再核对程序结果。仅查书目时沿右侧路径运行。</figcaption>
+<figcaption>完整模式同时结合独立通读与程序取证；离线或仅查书目时可沿右侧纯程序路径直接运行，无需配置模型密钥。</figcaption>
 </figure>

@@ -8,7 +8,7 @@ from auditcore.registry import load_all,in_scope
 from auditcore.models import Finding,Severity,CheckResult
 from auditcore.locate import Index,locate_review as locate
 
-def export(pdf,signals,review,out,pages=False):
+def export(pdf,signals,review,out,pages=False,*,llm=None,harness=None):
     out.mkdir(exist_ok=True,parents=True)
     def save(name,obj):
         p=out/(name+'.json')
@@ -16,7 +16,9 @@ def export(pdf,signals,review,out,pages=False):
         p.with_suffix('.tmp').replace(p)
     program_only=review is None
     if program_only:review=dict(model='none',issues=[],summary='',limitations='仅导出程序检查结果，未进行通读。',status='skipped')
-    p=Project(Paper(pdf=pdf.resolve()),scope='pdf',workdir=out,llm=review.get('model','codex'),offline=signals.get('offline',True))
+    harness_name=harness or review.get('harness') or ('program_only' if program_only else '')
+    llm_label=llm or review.get('model') or (harness_name if harness_name else 'codex')
+    p=Project(Paper(pdf=pdf.resolve()),scope='pdf',workdir=out,llm=llm_label,offline=signals.get('offline',True))
     if signals and signals['pdf']!=p.paper.sha256: raise ValueError('PDF digest mismatch')
     rows={c['check']:c for c in signals.get('checks',[])}
     checks={}
@@ -24,7 +26,10 @@ def export(pdf,signals,review,out,pages=False):
         if in_scope(k,'pdf'):
             r=rows.get(k,{})
             checks[k]=CheckResult(k,c.name,r.get('status','error'),note=r.get('note','无扫描结果'),required=c.required,stats=dict(r.get('stats',{}),candidates=len(r.get('findings',[]))),seconds=r.get('seconds',0))
-    agent=checks['logic.agent']=CheckResult('logic.agent','AI 通读复核',review.get('status','partial'),note=review['limitations'],stats={'summary':review['summary'],'fallback':review.get('fallback',''),'calculations':review.get('calculations',[])},seconds=review.get('elapsed_sec',0),required=True)
+    agent_stats={'summary':review['summary'],'fallback':review.get('fallback',''),'calculations':review.get('calculations',[])}
+    if harness_name:agent_stats['harness']=harness_name
+    if llm_label:agent_stats['model']=llm_label
+    agent=checks['logic.agent']=CheckResult('logic.agent','AI 通读复核',review.get('status','partial'),note=review['limitations'],stats=agent_stats,seconds=review.get('elapsed_sec',0),required=True)
     if program_only:
         if not rows:raise ValueError('Program export requires scan results')
         from dataclasses import fields
@@ -70,5 +75,14 @@ def export(pdf,signals,review,out,pages=False):
     save('progress',dict(started=signals.get('started',time.time()),finished=time.time(),pages=dims,steps=[dict(id=c.check,name=c.name,state=c.status,n=sum(f.severity>=2 for f in c.findings)) for c in list(checks.values())[:-1]],agent=dict(state=agent.status,items={},viewed=review.get('viewed',0),act='',seconds=agent.seconds)))
     return rep
 if __name__=='__main__':
-    pdf,s,r,d=map(Path,sys.argv[1:5])
-    export(pdf,json.loads(s.read_text()) if str(s)!='-' else {},None if str(r)=='-' else json.loads(r.read_text()),d,'--pages' in sys.argv)
+    args=sys.argv[1:]
+    pages=False;llm=None;harness=None;pos=[]
+    idx=0
+    while idx<len(args):
+        a=args[idx]
+        if a=='--pages':pages=True;idx+=1
+        elif a=='--llm' and idx+1<len(args):llm=args[idx+1];idx+=2
+        elif a=='--harness' and idx+1<len(args):harness=args[idx+1];idx+=2
+        else:pos.append(a);idx+=1
+    pdf,s,r,d=map(Path,pos[:4])
+    export(pdf,json.loads(s.read_text()) if str(s)!='-' else {},None if str(r)=='-' else json.loads(r.read_text()),d,pages,llm=llm,harness=harness)

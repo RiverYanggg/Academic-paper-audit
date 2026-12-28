@@ -1,0 +1,244 @@
+"""Backend API, DB, worker, locator, exporter, and security tests for Academic Paper Audit Web Studio."""
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from web.app import create_app
+from web.config import REPO_ROOT, redact_secrets
+from web.worker import run_job, safe_locate_finding
+
+SAMPLE_PDF = REPO_ROOT / "tests" / "sample.pdf"
+
+
+@pytest.fixture()
+def client(tmp_path: Path):
+    app = create_app(data_dir=tmp_path / "web_data", repo_root=REPO_ROOT, workers=1, start_worker_loop=False)
+    with TestClient(app) as tc:
+        yield tc
+
+
+def test_health_harnesses_and_secret_redaction(client: TestClient, monkeypatch):
+    fake_secret = "sk-supersecretkey9876543210abcdef"
+    monkeypatch.setenv("DEEPSEEK_API_KEY", fake_secret)
+
+    r_health = client.get("/api/health")
+    assert r_health.status_code == 200
+    assert r_health.json()["ok"] is True
+    assert r_health.headers["x-content-type-options"] == "nosniff"
+    assert r_health.headers["x-frame-options"] == "DENY"
+    assert "script-src 'self'" in r_health.headers["content-security-policy"]
+    assert "no-store" in r_health.headers["cache-control"]
+
+    r_h = client.get("/api/harnesses")
+    assert r_h.status_code == 200
+    body_text = r_h.text
+    assert fake_secret not in body_text
+    assert "sk-supersecret" not in body_text
+
+    data = r_h.json()
+    ids = {h["id"] for h in data["harnesses"]}
+    assert {"codex", "antigravity", "claude", "deepseek", "program_only"}.issubset(ids)
+    assert data["retraction_count"] >= 0
+
+    assert fake_secret not in redact_secrets(f"Authorization: Bearer {fake_secret} DEEPSEEK_API_KEY={fake_secret}")
+
+
+def test_benchmarks_and_path_traversal_protection(client: TestClient):
+    r = client.get("/api/benchmarks")
+    assert r.status_code == 200
+    samples = r.json()["samples"]
+    assert any(s["id"] == "sample" for s in samples)
+
+    # Path traversal in benchmark_id
+    r_bad = client.post("/api/jobs", json={"benchmark_id": "../../etc/passwd", "mode": "program_only"})
+    assert r_bad.status_code == 400
+
+    # Invalid job_id / page path traversal
+    assert client.get("/api/jobs/..%2Fetc/pages/1.jpg").status_code in (400, 404)
+    assert client.get("/api/jobs/notvalidid").status_code == 400
+    assert client.get("/api/jobs/abcdef123456/pages/0.jpg").status_code == 404
+
+
+def test_upload_validation_rejects_non_pdf(client: TestClient):
+    r = client.post(
+        "/api/jobs",
+        files={"file": ("evil.pdf", b"NOT A PDF CONTENT", "application/pdf")},
+        data={"mode": "program_only"},
+    )
+    assert r.status_code == 400
+
+
+def test_full_program_only_job_lifecycle_exports_triage_sse(client: TestClient):
+    # 1. Create job via upload
+    r = client.post(
+        "/api/jobs",
+        files={"file": ("sample.pdf", SAMPLE_PDF.read_bytes(), "application/pdf")},
+        data={"mode": "program_only", "online": "0", "title": "Sample <script>alert(1)</script> Audit"},
+    )
+    assert r.status_code == 200
+    jid = r.json()["id"]
+    assert r.json()["job"]["state"] == "queued"
+
+    # 2. Run worker synchronously on the job dir
+    jdir = client.app.state.data_dir / "jobs" / jid
+    (jdir / "job_config.json").write_text(
+        json.dumps(
+            {
+                "id": jid,
+                "mode": "program_only",
+                "harness": "program_only",
+                "model": "",
+                "online": False,
+                "repo_root": str(REPO_ROOT),
+                "cache_db": str(client.app.state.data_dir / "http_cache.sqlite"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    rc = run_job(jdir)
+    assert rc == 0
+    client.app.state.db.update_job(jid, state="done", stage="done", finished=1700000010.0)
+
+    # 3. Inspect job list & workspace
+    jobs = client.get("/api/jobs").json()
+    assert any(j["id"] == jid and j["state"] == "done" for j in jobs)
+
+    ws = client.get(f"/api/jobs/{jid}").json()
+    assert ws["job"]["state"] == "done"
+    assert ws["report"] is not None
+    assert len(ws["progress"]["pages"]) == 1
+    assert len(ws["checks"]) >= 20
+    assert ws["findings"], "sample.pdf should trigger at least 1 deterministic finding"
+
+    # 4. Page image & PDF download
+    r_img = client.get(f"/api/jobs/{jid}/pages/1.jpg")
+    assert r_img.status_code == 200
+    assert r_img.headers["content-type"].startswith("image/jpeg")
+
+    r_pdf = client.get(f"/api/jobs/{jid}/paper.pdf")
+    assert r_pdf.status_code == 200
+    assert r_pdf.content.startswith(b"%PDF-")
+
+    # 5. Triage persistence
+    fp = ws["findings"][0]["fingerprint"]
+    r_tr = client.post(f"/api/jobs/{jid}/triage", json={"fingerprint": fp, "status": "resolved", "note": "Verified in lab"})
+    assert r_tr.status_code == 200
+    assert r_tr.json()["triage"][fp]["status"] == "resolved"
+    ws2 = client.get(f"/api/jobs/{jid}").json()
+    assert ws2["findings"][0]["triage"]["status"] == "resolved"
+    assert ws2["findings"][0]["triage"]["note"] == "Verified in lab"
+
+    # 6. Multi-format exports & XSS escaping
+    r_md = client.get(f"/api/jobs/{jid}/export?format=md")
+    assert r_md.status_code == 200
+    assert "Verified in lab" in r_md.text
+
+    r_json = client.get(f"/api/jobs/{jid}/export?format=json")
+    assert r_json.status_code == 200
+    exp_json = r_json.json()
+    assert exp_json["studio_meta"]["triage"][fp]["status"] == "resolved"
+
+    r_html = client.get(f"/api/jobs/{jid}/export?format=html")
+    assert r_html.status_code == 200
+    assert "<script>alert(1)</script>" not in r_html.text
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in r_html.text
+
+    assert client.get(f"/api/jobs/{jid}/export?format=docx").status_code == 400
+
+    # 7. SSE stream on completed job emits progress + done cleanly
+    with client.stream("GET", f"/api/jobs/{jid}/events") as sresp:
+        assert sresp.status_code == 200
+        body = "".join(sresp.iter_text())
+        assert "event: progress" in body
+        assert "event: done" in body
+
+    # 8. Delete job cleans DB and directory
+    r_del = client.delete(f"/api/jobs/{jid}")
+    assert r_del.status_code == 200
+    assert not jdir.exists()
+    assert client.get(f"/api/jobs/{jid}").status_code == 404
+
+
+def test_cancel_retry_and_fallback_export(client: TestClient):
+    r = client.post("/api/jobs", json={"benchmark_id": "sample", "mode": "full", "harness": "deepseek"})
+    assert r.status_code == 200
+    jid = r.json()["id"]
+
+    # Cancel queued job
+    rc = client.post(f"/api/jobs/{jid}/cancel")
+    assert rc.status_code == 200
+    assert rc.json()["job"]["state"] == "cancelled"
+
+    # Retry with different mode/harness
+    rr = client.post(f"/api/jobs/{jid}/retry", json={"mode": "citation_only", "online": False})
+    assert rr.status_code == 200
+    assert rr.json()["job"]["state"] == "queued"
+    assert rr.json()["job"]["mode"] == "citation_only"
+    assert rr.json()["job"]["harness"] == "program_only"
+
+    # Simulate failed agent job that already produced signals.json -> test fallback-export
+    jdir = client.app.state.data_dir / "jobs" / jid
+    from scan import scan as skill_scan
+
+    skill_scan(jdir / "paper.pdf", jdir / "signals.json", online=False)
+    client.app.state.db.update_job(jid, state="failed", stage="failed", error="simulated agent timeout")
+
+    rf = client.post(f"/api/jobs/{jid}/fallback-export")
+    assert rf.status_code == 200
+    assert rf.json()["job"]["state"] == "done"
+    assert rf.json()["job"]["has_report"] is True
+
+
+def test_safe_locate_finding_fixes_one_indexed_page_bug():
+    from auditcore.context import Paper
+    from auditcore.locate import Index
+
+    ix = Index(Paper(pdf=SAMPLE_PDF))
+    finding = {
+        "check": "logic.agent",
+        "location": "p.1 Table 1",
+        "title": "合计错误",
+        "evidence": "表格中写道“Recovered 70 patients”，但与分项不符。",
+    }
+    boxes = safe_locate_finding(ix, finding)
+    assert boxes, "Should locate quoted text on stated page 1"
+    assert boxes[0]["page"] == 1
+    assert boxes[0]["rects"]
+
+
+def test_precomputed_benchmark_import_if_available(client: TestClient):
+    if not (REPO_ROOT / "benchmark" / "web" / "P057" / "report.json").is_file():
+        pytest.skip("Local benchmark/web/P057 not present")
+    r = client.post(
+        "/api/jobs",
+        json={"benchmark_id": "P057", "use_precomputed": True, "mode": "full"},
+    )
+    assert r.status_code == 200
+    jid = r.json()["id"]
+    ws = client.get(f"/api/jobs/{jid}").json()
+    assert ws["job"]["state"] == "done"
+    assert ws["job"]["source"] == "precomputed"
+    assert ws["summary"]
+    assert ws["findings"]
+    assert client.get(f"/api/jobs/{jid}/pages/1.jpg").status_code == 200
+
+
+def test_chat_endpoints_validation(client: TestClient):
+    r = client.post("/api/jobs", json={"benchmark_id": "sample", "mode": "program_only"})
+    jid = r.json()["id"]
+
+    rg = client.get(f"/api/jobs/{jid}/chat")
+    assert rg.status_code == 200
+    assert rg.json()["messages"] == []
+
+    # Empty message rejected
+    rb = client.post(f"/api/jobs/{jid}/chat", json={"text": "   "})
+    assert rb.status_code == 400
+
+    rs = client.post(f"/api/jobs/{jid}/chat/stop")
+    assert rs.status_code == 200

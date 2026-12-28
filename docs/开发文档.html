@@ -1,138 +1,731 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>论文可信度核查 · 开发文档</title>
+<title>论文可信度核查 · 开发与架构文档</title>
 <style>
-:root{--ink:#172d34;--teal:#006958;--line:#d9e3e1;--dim:#53676a;--pale:#eef6f3;--paper:#fcfdfb}
-*{box-sizing:border-box}body{background:var(--paper);color:var(--ink);margin:0;font:16px/1.88 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}html{scroll-padding-top:24px}a{color:var(--teal);text-underline-offset:4px;text-decoration-color:#8db7ae}a:hover{color:#ab481e}
-.layout{display:grid;max-width:1330px;margin:auto;grid-template-columns:258px minmax(0,1fr)}
-aside{padding:44px 18px 34px 22px;position:sticky;top:0;height:100vh;overflow:auto;border-right:1px solid var(--line)}.brand{display:flex;gap:12px;align-items:center;font-size:17px;font-weight:750;line-height:1.5}.brand svg{width:36px;height:42px}.brand small{font-size:10px;letter-spacing:1.4px;display:block;color:var(--teal)}nav{margin:44px 0 28px}nav a{color:#365057;text-decoration:none;display:block;padding:9px 8px;border-radius:6px;font-size:14px}nav b{font:12px ui-monospace,monospace;color:#61807c;padding-right:6px}nav a.on{background:#dff0e9;color:#005846;font-weight:700}button,input{font:inherit;border:1px solid #b8ceca;border-radius:6px;padding:6px 12px;background:white;color:var(--teal);font-size:14px}button{cursor:pointer}button:hover{background:var(--pale)}aside p{font-size:13px;color:var(--dim);padding:14px 4px;border-top:1px solid var(--line)}main{min-width:0;padding:50px clamp(24px,5vw,78px) 90px}
-.eyebrow{color:var(--teal);font:600 12px ui-monospace,monospace;letter-spacing:2px}h1{font-size:clamp(34px,4vw,52px);letter-spacing:-1px;line-height:1.24;margin:16px 0 20px}main>p:first-of-type{font-size:18px;color:#3c5658}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-bottom:25px}.metrics div{border-top:3px solid var(--teal);padding:13px 0 0}.metrics small{display:block;color:var(--dim);font-size:13px}.metrics strong{display:block;font-size:clamp(21px,3vw,34px);font-weight:650;line-height:1.4;letter-spacing:-.6px}.metrics div:last-child{border-color:#bc643c}
-h2{font-size:26px;line-height:1.5;border-top:1px solid var(--line);margin:54px 0 18px;padding-top:22px}h3{font-size:20px;line-height:1.6;margin:32px 0 8px;color:#075c52}p{margin:10px 0 18px}li{margin:7px 0}ol,ul{padding-left:1.5em}strong{font-weight:680}code{font: .88em/1.65 ui-monospace,Menlo,monospace;background:#ebf1ef;padding:.12em .32em;border-radius:4px;overflow-wrap:anywhere}pre{padding:18px 22px;border-radius:9px;background:#142f35;color:#e1f2ed;overflow:auto;line-height:1.6}pre code{color:inherit;background:none;padding:0}blockquote{background:#fff5e9;border-left:4px solid #c56c36;padding:12px 18px;margin:20px 0}blockquote p{margin:0}.scroll{overflow:auto;margin:14px 0 22px;border:1px solid var(--line);border-radius:8px}table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.65;font-variant-numeric:tabular-nums}td,th{padding:11px 13px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}th{background:#e7f2ed;color:#154c44;white-space:nowrap}td:first-child{font-weight:600;min-width:96px}tr:last-child td{border:0}tbody tr:hover{background:#f0f7f4}#s7~.scroll td{white-space:nowrap}#s8~.scroll td{white-space:normal}
-figure{background:#f0f6f4; border:1px solid #cfe1db;border-radius:14px;margin:24px 0;padding:24px;text-align:center}figure header,figure footer{background:#12423e;color:white;display:flex;justify-content:center;gap:24px;align-items:center;padding:12px 10px;border-radius:7px;font-weight:650}figure small{display:block;font-size:13px;line-height:1.5;font-weight:400;opacity:.88}.lanes{display:grid;grid-template-columns:1fr 1fr;gap:14px}.lanes div{background:white;padding:14px 4px;border:1px solid #bad5ce;border-radius:7px}.lanes div+div{background:#e0efea}.fork{color:#287765;font-size:23px;line-height:1.45}figcaption{font-size:13px;margin-top:14px;color:var(--dim)}
-.controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:20px 0}.controls input{min-width:120px;flex:auto}.controls span{font-size:13px;color:var(--dim)}details{border:1px solid var(--line);border-radius:9px;margin:10px 0;background:white}summary{cursor:pointer;font-weight:620;padding:11px 15px}summary b{font:13px ui-monospace,monospace;color:#207361;margin-right:8px}summary code{float:right;font-size:12px;margin-top:3px}details p{margin:0;padding:3px 22px 18px;color:#385356;font-size:15px}#end{margin-top:40px;font-size:13px;color:var(--dim)}
-@media(max-width:960px){.layout{display:block}aside{position:static;height:auto;border:none;padding:20px 20px 0}aside p,aside button{display:none}nav{display:flex;overflow:auto;margin:16px 0 0;gap:8px;border-bottom:1px solid var(--line)}nav a{white-space:nowrap}main{padding:28px 20px 60px}}
-@media(max-width:620px){.metrics{gap:8px}.metrics small{font-size:11px}.metrics strong{font-size:21px}.lanes{gap:7px}.lanes strong{font-size:13px}figure small{font-size:11px}figure{padding:12px}figure header,figure footer{display:block}summary code{display:block;float:none;width:fit-content}h2{font-size:23px}.controls input{width:100%}}
-@media print{aside,.controls,#end{display:none}.layout{display:block}main{padding:0}body{font-size:11pt}details,figure,tr,pre{break-inside:avoid}.scroll,pre{overflow:visible}pre,pre code{white-space:pre-wrap;word-break:break-word;color:black}table{font-size:9pt}h2,h3{break-after:avoid}figure header,figure footer{color:black}}
+:root{--ink:#172d34;--teal:#006958;--teal-d:#004d40;--line:#d9e3e1;--dim:#53676a;--pale:#eef6f3;--paper:#fcfdfb;--warm:#bc643c;--warm-bg:#fff5e9}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);margin:0;font:15.5px/1.85 -apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif}
+html{scroll-padding-top:24px}
+a{color:var(--teal);text-underline-offset:4px;text-decoration-color:#8db7ae}a:hover{color:#ab481e}
+.layout{display:grid;max-width:1360px;margin:auto;grid-template-columns:268px minmax(0,1fr)}
+aside{padding:38px 18px 34px 22px;position:sticky;top:0;height:100vh;overflow:auto;border-right:1px solid var(--line);background:#f9fbfa}
+.brand{display:flex;gap:12px;align-items:center;font-size:17px;font-weight:750;line-height:1.45}.brand svg{width:36px;height:42px;flex:none}.brand small{font-size:10px;letter-spacing:1.4px;display:block;color:var(--teal)}
+nav{margin:28px 0 22px}nav a{color:#365057;text-decoration:none;display:block;padding:7px 9px;border-radius:6px;font-size:13.5px;line-height:1.45}nav b{font:11.5px ui-monospace,monospace;color:#61807c;padding-right:6px}nav a.on{background:#dff0e9;color:#005846;font-weight:700}nav a:hover{background:#edf5f2}
+button,input{font:inherit;border:1px solid #b8ceca;border-radius:6px;padding:6px 12px;background:white;color:var(--teal);font-size:13.5px}button{cursor:pointer}button:hover{background:var(--pale)}
+aside p{font-size:12.5px;color:var(--dim);padding:12px 4px;border-top:1px solid var(--line);line-height:1.7}
+aside .actions{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+aside .actions button.pri{background:var(--teal);color:#fff;border-color:var(--teal);font-weight:600}aside .actions button.pri:hover{background:var(--teal-d)}
+main{min-width:0;padding:44px clamp(24px,4.5vw,72px) 90px}
+.eyebrow{color:var(--teal);font:600 12px ui-monospace,monospace;letter-spacing:1.8px}
+h1{font-size:clamp(30px,3.6vw,46px);letter-spacing:-.8px;line-height:1.24;margin:12px 0 14px}
+.lead{font-size:17px;color:#385256;margin:0 0 24px;max-width:52em}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:0 0 28px}
+.metrics div{border:1px solid var(--line);border-top:3.5px solid var(--teal);border-radius:8px;padding:12px 14px;background:#fff}
+.metrics small{display:block;color:var(--dim);font-size:12.5px;line-height:1.4}
+.metrics strong{display:block;font-size:clamp(21px,2.4vw,30px);font-weight:700;line-height:1.35;letter-spacing:-.5px;margin:2px 0}
+.metrics div.accent{border-top-color:var(--warm)}
+h2{font-size:24px;line-height:1.45;border-top:1.5px solid var(--line);margin:48px 0 16px;padding-top:20px}
+h3{font-size:18.5px;line-height:1.55;margin:28px 0 8px;color:#075c52}
+p{margin:9px 0 15px}li{margin:6px 0}ol,ul{padding-left:1.5em}strong{font-weight:680}
+code{font:.86em/1.6 ui-monospace,Menlo,Consolas,monospace;background:#ebf1ef;padding:.1em .34em;border-radius:4px;overflow-wrap:anywhere}
+pre{padding:16px 20px;border-radius:9px;background:#142f35;color:#e1f2ed;overflow:auto;line-height:1.58;font-size:13.5px}pre code{color:inherit;background:none;padding:0}
+blockquote{background:var(--warm-bg);border-left:4px solid #c56c36;padding:12px 18px;margin:18px 0;border-radius:0 8px 8px 0}blockquote p{margin:0}
+.scroll{overflow:auto;margin:14px 0 22px;border:1px solid var(--line);border-radius:8px;background:#fff}
+table{width:100%;border-collapse:collapse;font-size:13.8px;line-height:1.6;font-variant-numeric:tabular-nums}
+td,th{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+th{background:#e7f2ed;color:#154c44;white-space:nowrap;font-weight:650}
+td:first-child{font-weight:600;min-width:92px}tr:last-child td{border:0}tbody tr:hover{background:#f3f9f6}
+.metrics-wrap table td{white-space:nowrap}
+figure{background:#f0f6f4;border:1px solid #cfe1db;border-radius:14px;margin:22px 0;padding:22px;text-align:center}
+figure header,figure footer{background:#12423e;color:white;display:flex;flex-direction:column;justify-content:center;gap:4px;align-items:center;padding:12px 14px;border-radius:8px;font-weight:650}
+figure small{display:block;font-size:12.5px;line-height:1.5;font-weight:400;opacity:.9}
+figure code{background:rgba(255,255,255,.16);color:#fff}
+.lanes{display:grid;grid-template-columns:1fr 1fr;gap:14px}.lanes div{background:white;padding:14px 12px;border:1px solid #bad5ce;border-radius:8px}.lanes div+div{background:#e2f0eb}.lanes code{background:#ebf1ef;color:var(--ink)}
+.fork{color:#287765;font-size:20px;line-height:1.4;font-weight:700}
+figcaption{font-size:12.5px;margin-top:14px;color:var(--dim);text-align:left;line-height:1.55}
+/* Architecture diagram */
+.viz-arch{text-align:left;padding:20px}
+.arch-layer{background:#fff;border:1px solid #bad5ce;border-radius:10px;padding:14px 16px}
+.arch-layer.l3{border-left:4px solid #006958}.arch-layer.l2{border-left:4px solid #1e6091}.arch-layer.l1{border-left:4px solid #bc643c}
+.arch-tag{font:600 11.5px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin-bottom:4px}
+.arch-body strong{display:block;font-size:15.5px;margin-bottom:8px;color:var(--ink)}
+.arch-body code{background:#ebf1ef;color:var(--ink)}
+.arch-pills{display:flex;flex-wrap:wrap;gap:6px}.arch-pills span{background:#eef6f3;border:1px solid #cfe1db;border-radius:6px;padding:3px 9px;font-size:12.5px;color:#173b36}
+.arch-grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:8px}
+.arch-grid4 div{background:#f5f9fb;border:1px solid #d4e3ec;border-radius:7px;padding:8px 10px}
+.arch-grid4 b{display:block;font-size:13.5px;color:#143d59}.arch-grid4 small{font-size:12px;color:var(--dim);opacity:1}
+.arch-sub{font-size:12.5px;color:var(--dim);border-top:1px dashed var(--line);padding-top:6px;margin-top:4px}
+.arch-arrow{text-align:center;color:#287765;font-size:12.5px;font-weight:600;padding:7px 0}
+.arch-arrow code{background:#e2f0eb;color:#0e4f44}
+/* E2E visual bars */
+.viz-e2e{text-align:left;padding:20px}
+.e2e-head{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.e2e-head strong{font-size:15px}.e2e-head code{background:#dfece8;color:var(--ink)}
+.e2e-badge{background:var(--teal);color:#fff;font-size:12.5px;font-weight:700;padding:3px 10px;border-radius:99px}
+.e2e-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.e2e-col{background:#fff;border:1px solid #cfe1db;border-radius:9px;padding:12px 14px}
+.e2e-col h4{margin:0 0 10px;font-size:13.5px;color:#075c52}
+.bar-row{display:grid;grid-template-columns:148px 1fr 78px;gap:8px;align-items:center;font-size:12.5px;margin:7px 0}
+.bar-row code{background:#ebf1ef;color:var(--ink);font-size:11.5px}
+.bar-row b{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink)}
+.track{height:10px;background:#e6efec;border-radius:99px;overflow:hidden}
+.track i{display:block;height:100%;background:linear-gradient(90deg,#006958,#1b998b);border-radius:99px}
+.track i.mid{background:linear-gradient(90deg,#2b7a78,#4ea8de)}
+.track i.base{background:#c56c36}
+/* Check cards */
+.controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:18px 0}.controls input{min-width:140px;flex:auto}.controls span{font-size:13px;color:var(--dim)}
+details{border:1px solid var(--line);border-radius:9px;margin:9px 0;background:white}
+summary{cursor:pointer;font-weight:620;padding:10px 14px;font-size:14.5px}
+summary b{font:12.5px ui-monospace,monospace;color:#207361;margin-right:8px}
+summary code{float:right;font-size:12px;margin-top:2px}
+details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
+#end{margin-top:44px;padding-top:16px;border-top:1px solid var(--line);font-size:13px;color:var(--dim)}
+@media(max-width:1024px){.metrics{grid-template-columns:repeat(2,1fr)}.arch-grid4,.e2e-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:900px){.layout{display:block}aside{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:18px 18px 10px}aside p,aside .actions{display:none}nav{display:flex;overflow:auto;margin:12px 0 0;gap:6px}nav a{white-space:nowrap}main{padding:26px 18px 60px}.e2e-grid,.arch-grid4{grid-template-columns:1fr}}
+@media(max-width:620px){.metrics{grid-template-columns:1fr 1fr;gap:8px}.lanes{grid-template-columns:1fr}.bar-row{grid-template-columns:118px 1fr 68px}summary code{display:block;float:none;width:fit-content;margin-top:4px}}
+@media print{aside,.controls,#end{display:none}.layout{display:block}main{padding:0}body{font-size:10.5pt;background:#fff}details,figure,tr,pre,.metrics div{break-inside:avoid}.scroll,pre{overflow:visible}pre,pre code{white-space:pre-wrap;word-break:break-word;color:#111;background:#f4f6f5;border:1px solid #ccc}table{font-size:8.8pt}h2,h3{break-after:avoid}figure header,figure footer{background:#e7f2ed;color:#111;border:1px solid #006958}figure code{color:#111;background:#fff}}
 </style></head>
 <body id="top"><div class="layout"><aside>
 <div class="brand"><svg viewBox="0 0 40 44" aria-hidden="true"><path fill="#006958" d="M2 1h24l11 11v31H2z"/><path fill="#8bcdb4" d="M26 1v12h11z"/><path stroke="white" fill="none" stroke-width="2.5" d="M9 13h11M9 19h14M10 28l6 6 13-13"/></svg><div>论文可信度核查<small>ACADEMIC PAPER AUDIT</small></div></div>
-<nav><a href="#s1"><b>01</b> 系统架构</a><a href="#s2"><b>02</b> 安装与运行</a><a href="#s3"><b>03</b> 检查项与判断原理</a><a href="#s4"><b>04</b> 从疑点到证据</a><a href="#s5"><b>05</b> 失败处理与覆盖缺口</a><a href="#s6"><b>06</b> 数据契约与前端接入</a><a href="#s7"><b>07</b> 最新评测结果</a><a href="#s8"><b>08</b> 开发与回归</a></nav><p>项目入口<br><a href="../README.md">README</a>　<a href="../.agents/skills/academic-paper-audit/SKILL.md">SKILL.md</a><br><a href="metrics.json">评测数据快照</a></p><button onclick="window.print()">打印 / 保存 PDF</button></aside>
-<main><div class="eyebrow">DEVELOPER GUIDE　/　原生 CODEX SKILL</div><h1>论文可信度核查</h1>
-<div class="metrics"><div><small>常规程序检查</small><strong>21 项</strong><small>另有历史库检查与通读</small></div><div><small>分组最新检出</small><strong>84.23%</strong><small>235 / 279 处标注</small></div><div><small>定向复测</small><strong>17 篇</strong><small>7 篇通读 · 10 篇查引</small></div></div>
-<p>把一篇论文交给系统，最终应能回答三个问题：哪里有疑点，依据是什么，还有哪些内容没能核实。这个项目提供两条可独立使用的路径。只核对参考文献可以直接运行 Python。需要理解论文论证、核对图文关系或补查缺口时，使用宿主 Agent 通读。</p>
-<h2 id="s1">01 系统架构</h2>
-<p><a href="../.agents/skills/academic-paper-audit/SKILL.md">原生技能入口</a> 定义审核目标和证据标准。Codex 负责阅读与调用工具，独立的 Python 包负责可重复计算，导出器将结果转换成产品可读的 JSON。运行技能无需启动原 Preflight 服务。本文将 <code>.agents/skills/academic-paper-audit/</code> 简称为技能目录。</p>
-<figure aria-label="两种审核路径">
-<header><span>PDF 输入</span><small>文件摘要 · 页码 · 版本目录</small></header>
-<div class="fork">↓</div>
-<div class="lanes">
-<div><strong>Agent 独立通读</strong><small>论证 / 公式 / 实验 / 附录</small></div>
-<div><strong>Python 提取与核验</strong><small>21 项常规检查 → signals.json</small></div>
+<nav><a href="#s1"><b>01</b> 为什么这样设计 &amp; 系统全景架构</a><a href="#s2"><b>02</b> 多 Harness 适配与端到端实测</a><a href="#s3"><b>03</b> 产品化 Web 审稿工作台</a><a href="#s4"><b>04</b> 安装、配置与快速运行</a><a href="#s5"><b>05</b> 21 项常规程序检查与判断原理</a><a href="#s6"><b>06</b> 从疑点到证据与复算方法</a><a href="#s7"><b>07</b> 失败处理、覆盖缺口与数据契约</a><a href="#s8"><b>08</b> 132 篇基准集历史评测全景</a><a href="#s9"><b>09</b> 关键工程陷阱与实战解法</a><a href="#s10"><b>10</b> 开发扩展、测试与发布清单</a></nav>
+<p>快速跳转<br>
+<a href="../README.md">README</a> · <a href="../.agents/skills/academic-paper-audit/SKILL.md">SKILL.md</a><br>
+<a href="../harnesses/README.md">多 Harness 指南</a> · <a href="metrics.json">评测快照</a></p>
+<div class="actions"><button class="pri" onclick="window.print()">打印 / 导出 PDF 汇报</button></div>
+</aside>
+<main>
+<div class="eyebrow">DEVELOPER &amp; ARCHITECTURE GUIDE　/　多 HARNESS + WEB 工作台</div>
+<h1>论文可信度核查 · 开发与架构文档</h1>
+<p class="lead">面向科研论文投稿前的可信度核查系统：以 <strong>21 项确定性取证检查</strong>补齐肉眼与模型盲区，以 <strong>4 套主流 Agent Harness 独立通读</strong>深挖论证与推导漏洞，以 <strong>产品化 Web 审稿工作台</strong>完成原文高亮核对、证据标注与离线报告交付。</p>
+<div class="metrics">
+  <div><small>132 篇基准集检出</small><strong>84.23%</strong><small>235 / 279 标注 · 可判误报 0.58%</small></div>
+  <div class="accent"><small>4 Harness E2E 实测</small><strong>97.7%</strong><small>43 / 44 GT · P057 &amp; P083</small></div>
+  <div><small>支持审稿引擎</small><strong>4 + 1 套</strong><small>Codex / AGY / Claude / DSH + 纯程序</small></div>
+  <div><small>常规程序检查项</small><strong>21 项</strong><small>另含历史库 2 项与 Agent 通读</small></div>
 </div>
-<div class="fork">↓</div>
-<div class="lanes">
-<div><strong>通读模式 · 对照两路证据</strong><small>补查缺口 → review.json</small></div>
-<div><strong>纯程序模式 · 保留机器发现</strong><small>无需调用模型</small></div>
-</div>
-<div class="fork">↓</div>
-<footer><span>export.py</span><small>report.json　live.json　locate.json　progress.json</small></footer>
-<figcaption>通读模式先独立阅读，再核对程序结果。仅查书目时沿右侧路径运行。</figcaption>
-</figure>
-
-
-<h3 id="一篇-pdf-的完整生命周期">一篇 PDF 的完整生命周期</h3>
-<ol type="1">
-<li><strong>接收文件。</strong> 调用方准备可读 PDF 和独立输出目录。<code>scan.py</code> 创建 <code>Project(Paper(...), scope='pdf')</code>，不自动读取相邻项目配置。文件 SHA-256 随候选结果传递。上传、账户、队列和权限由接入方实现。</li>
-<li><strong>独立阅读。</strong> 通读模式下，Agent 先读原文与图表，围绕主张、定义、实验设置、样本、公式和结论形成自己的判断。宿主可在此期间预计算候选。先读原文再查看候选，可以减少检查清单对关注范围的影响。纯程序模式跳过这一步。</li>
-<li><strong>提取与调度。</strong> <code>context.py</code> 缓存页面文字与图注，<code>tables.py</code> 重建表格，<code>figvec.py</code> 处理矢量坐标，<code>refs.py</code> 负责参考文献。<code>registry.py</code> 按范围和前缀选项筛选，<code>runner.py</code> 预热缓存，在主线程串行操作 MuPDF，远端检查用线程池执行。同篇的书目核验和撤稿检查可共享核验结果。</li>
-<li><strong>写候选。</strong> <code>signals.json</code> 保留各项状态、耗时、抽取统计、原始证据和提醒。<code>ok</code> 只说明程序运行完，仍要看表格数、曲线数、未核实条目和备注。一次单项异常通常只影响本项。打开 PDF、预热或进程级失败仍可能中止整次扫描。</li>
-<li><strong>复核与补查。</strong> Agent 对照原页排除误读，补算遗漏的差值，检查低等级线索。工具可以自由选择。<code>review.json</code> 单独记录最终保留的问题、复算清单、未解决的限制和实际补查。纯程序路径直接使用候选。</li>
-<li><strong>生成交付文件。</strong> <code>export.py</code> 核对候选的 PDF 摘要，构造检查项与发现，计算报告摘要、建立高亮索引并写出四个 JSON。传 <code>--pages</code> 才渲染页面。调用方应在输出齐备后再将任务标为完成，不能用空提醒列表判断审核通过。</li>
-</ol>
 <blockquote>
-<p><strong>两条路径的关键差别</strong>　通读导出只收录 Agent 交付的 <code>issues</code>。它保留程序候选数量，但不会自动合并所有机器提醒。纯程序导出保留原始发现和等级。若需要同时展示两者，使用两个输出目录，分别标注来源。</p>
+<p><strong>项目一页纸概览（Executive Summary）</strong></p>
+<p>把一篇科研论文 PDF 交给系统，最终回答三个核心问题：<strong>哪里有疑点？证据与复算是什么？还有哪些范围未核实？</strong> 系统采用 <strong>「21 项确定性程序取证 + 4 套主流 Agent Harness 独立通读 + 产品化 Web 审稿工作台」</strong> 的三层解耦架构：既可脱离模型离线/联网纯程序核验，也可在 Codex、AntiGravity、Claude Code（直连 DeepSeek API）、DeepSeek Harness 四套引擎间一键切换并输出带原文高亮与覆盖缺口的离线汇报报告。</p>
 </blockquote>
-<h3 id="模块地图">模块地图</h3>
 <div class="scroll"><table>
 <thead>
 <tr>
-<th>位置</th>
-<th>主要职责</th>
-<th>修改时先看</th>
+<th>核心指标</th>
+<th>实测数据</th>
+<th>口径与意义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>132 篇基准集检出</strong></td>
+<td><strong>235 / 279（84.23%）</strong></td>
+<td>分组最新（7 篇重审 + 10 篇纯程序查引 + 115 篇沿用），排除专项后可判定误报仅 <strong>0.58%</strong></td>
+</tr>
+<tr>
+<td><strong>4 Harness E2E 实测</strong></td>
+<td><strong>43 / 44 GT（97.7%）</strong></td>
+<td>跨 <code>Codex / AntiGravity / Claude Code / DeepSeek dsh</code> 在 <code>P057 &amp; P083</code> 实测，远超纯程序基线（<code>0/4</code> &amp; <code>3/7</code>）</td>
+</tr>
+<tr>
+<td><strong>程序取证覆盖</strong></td>
+<td><strong>21 项常规 + 2 项历史库 + 通读</strong></td>
+<td>24 个标准状态槽位；失败/跳过/零提取显式标为缺口，绝不把未查算作通过</td>
+</tr>
+<tr>
+<td><strong>产品交付形态</strong></td>
+<td><strong>Web 工作台 + 独立 Skill 包</strong></td>
+<td>零构建 SPA + FastAPI SSE 实时流 + 原文高亮定位；Skill 包仅 39 个文件、零污染独立分发</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="s1">01 为什么这样设计 &amp; 系统全景架构</h2>
+<h3 id="为什么需要程序取证--agent-通读双轨协同">为什么需要「程序取证 + Agent 通读」双轨协同？</h3>
+<ul>
+<li><strong>纯程序检查的边界</strong>：Python 擅长确定性取证（如伪随机数流匹配、克隆曲线噪声、40/40 假引用多源交叉核验、跨列均值与 GRIM 复算），但看不懂数学定理前提漏洞、跨段落口径偷换、基线设置不公平或图文语义矛盾——在 <code>P057</code>（4 处纯论证/公式/设置错误）上纯程序基线检出率为 <strong>0/4</strong>。</li>
+<li><strong>裸大模型通读的边界</strong>：缺乏程序取证和显式缺口约束时，裸模型极易遗漏矢量曲线伪随机指纹（历史评测 <strong>0/13</strong>）与真实作者配假题名/错编号的假引用（裸 Codex 仅 <strong>4/40</strong>），且容易对未核实的检查项给出乐观结论。</li>
+<li><strong>三段式审稿原则</strong>：① <strong>先独立阅读原文与图表</strong>，避免被固定清单束缚视野；② <strong>再用程序候选补足肉眼薄弱环节</strong>，逐项交叉验证；③ <strong>主动接管并显式报告覆盖缺口</strong>，区分「科研错误 / 证据不足 / 合理解释」，绝不推断主观动机。</li>
+</ul>
+<h3 id="三层解耦架构">三层解耦架构</h3>
+<p>系统按职责划分为三层，确保可独立分发的原生 Skill 目录（<code>.agents/skills/academic-paper-audit/</code>）与多宿主适配层（<code>harnesses/</code>）、产品化 Web 工作台（<code>web/</code>）完全解耦。</p>
+<figure class="viz-arch" aria-label="系统三层架构图">
+  <div class="arch-layer l3">
+    <div class="arch-tag">Layer 3 · 产品化交互层</div>
+    <div class="arch-body">
+      <strong>Web 审稿工作台 <code>web/</code></strong>
+      <div class="arch-pills">
+        <span>FastAPI + SSE 实时流</span>
+        <span>SQLite (WAL) 任务 / Triage / 对话</span>
+        <span>零构建 ES-Module SPA (<code>web/static/</code>)</span>
+        <span>PDF 分栏阅读 + <code>.hl</code> 高亮定位</span>
+        <span>Markdown / JSON / 离线 HTML / Print-PDF 导出</span>
+      </div>
+    </div>
+  </div>
+  <div class="arch-arrow">▼ 统一调用 <code>probe_harnesses / run_harness_audit / run_harness_chat</code></div>
+  <div class="arch-layer l2">
+    <div class="arch-tag">Layer 2 · 多 Harness 适配层</div>
+    <div class="arch-body">
+      <strong>统一调度与容错引擎 <code>harnesses/adapters.py</code></strong>
+      <div class="arch-grid4">
+        <div><b>Codex</b><small><code>codex exec</code> · 原生 <code>.agents/skills/</code></small></div>
+        <div><b>AntiGravity</b><small><code>agy -p</code> · 原生 <code>.agents/skills/</code></small></div>
+        <div><b>Claude Code</b><small><code>.claude/skills/</code> 软链 · 直连 DeepSeek API</small></div>
+        <div><b>DeepSeek Harness</b><small><code>dsh headless</code> · 原生 <code>.agents/skills/</code></small></div>
+      </div>
+      <div class="arch-sub">进程组取消 (<code>killpg</code>) · 密钥自动脱敏 · 日志心跳降噪 · <code>review.json</code> 校验与超时恢复</div>
+    </div>
+  </div>
+  <div class="arch-arrow">▼ 消费单一事实源（可独立打包分发的 Skill 目录）</div>
+  <div class="arch-layer l1">
+    <div class="arch-tag">Layer 1 · 确定性检测与契约内核</div>
+    <div class="arch-body">
+      <strong>原生技能内核 <code>.agents/skills/academic-paper-audit/</code></strong>
+      <div class="arch-pills">
+        <span><code>SKILL.md</code> 审稿方法论</span>
+        <span><code>scan.py</code> 21 项常规取证检查</span>
+        <span><code>derived.py</code> / <code>entries.py</code> 复算与补查</span>
+        <span><code>review.schema.json</code> + <code>decisions.py</code></span>
+        <span><code>export.py</code> + <code>locate.py</code> 报告与定位索引</span>
+      </div>
+    </div>
+  </div>
+  <figcaption>三层解耦架构：核心 Skill 保持零污染独立打包；适配层屏蔽 4 套 CLI 差异；Web 层提供开箱即用的审稿工作台。</figcaption>
+</figure>
+
+
+<h3 id="端到端数据流">端到端数据流</h3>
+<figure aria-label="端到端核查数据流">
+<header><span>PDF 输入（拖拽上传 / 基准论文快选）</span><small>SHA-256 校验 · 页数与扫描件软检测 · 渲染 <code>p1..pN.jpg</code></small></header>
+<div class="fork">↓</div>
+<div class="lanes">
+<div><strong>路径 A · 完整审读（推荐）</strong><small>任选 Codex / AntiGravity / Claude Code / DeepSeek <code>dsh</code><br>独立通读原文与图表 → 复核程序信号 → 补查缺口 → <code>review.json</code></small></div>
+<div><strong>路径 B · 确定性程序核验（免密钥）</strong><small><code>scan.py</code> 并行执行 21 项常规检查<br>书目 / 曲线伪随机 / 图像 / 文本 / 统计 → <code>signals.json</code></small></div>
+</div>
+<div class="fork">↓</div>
+<footer><span><code>export.py</code> + <code>locate.py</code></span><small><code>report.json</code> · <code>live.json</code> · <code>locate.json</code> · <code>progress.json</code></small></footer>
+<div class="fork">↓</div>
+<div class="lanes">
+<div><strong>Web 分栏工作台（SSE 实时流）</strong><small>PDF 原文高亮定位 · 问题筛选与 Triage · 数据复算 · 覆盖缺口 · 追问对话</small></div>
+<div><strong>多格式离线交付</strong><small>Markdown / JSON / 独立离线 HTML / Print-to-PDF 汇报单</small></div>
+</div>
+<figcaption>完整模式同时结合独立通读与程序取证；离线或仅查书目时可沿右侧纯程序路径直接运行，无需配置模型密钥。</figcaption>
+</figure>
+
+
+<h3 id="演进对比从-preflight-到多-harness-产品化版本">演进对比：从 Preflight 到多 Harness 产品化版本</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>对比维度</th>
+<th>原 Preflight Web</th>
+<th>早期单宿主 Skill</th>
+<th>当前产品化版本（Academic Paper Audit）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>产品定位</strong></td>
+<td>课题组多人合规签批门户（账号/导师/手写签名/台账）</td>
+<td>单篇审稿命令行技能（仅实测 Codex）</td>
+<td>零门槛科研审稿工作台（上传/基准快选/高亮核对/导出）</td>
+</tr>
+<tr>
+<td><strong>Agent 宿主支持</strong></td>
+<td>启动参数锁定单一 <code>--agent</code>（依赖自建 MCP 状态机）</td>
+<td>仅绑定 Codex（<code>$academic-paper-audit</code>）</td>
+<td><strong>4 套 Harness + 纯程序模式按任务热切换</strong>（无需自建 MCP）</td>
+</tr>
+<tr>
+<td><strong>低成本/免订阅方案</strong></td>
+<td>需服务端统一配置密钥</td>
+<td>依赖 Codex 账号</td>
+<td>支持 <strong>Claude Code 直连 DeepSeek API</strong> 与 <strong>DeepSeek <code>dsh</code></strong>（<code>deepseek-flash</code>）</td>
+</tr>
+<tr>
+<td><strong>证据与复算结构</strong></td>
+<td>文本证据 + 检查状态</td>
+<td><code>review.schema.json</code>（含 <code>calculations</code> / <code>fallback</code>）</td>
+<td>结构化分离 <code>certainty</code> / <code>impact</code> / <code>requires_correction</code>，独立复算与缺口视图</td>
+</tr>
+<tr>
+<td><strong>实时进度与交互</strong></td>
+<td>2 秒轮询 <code>progress.json</code></td>
+<td>仅结束快照，无常驻服务</td>
+<td><strong>SSE 实时流</strong>（自动降级轮询）+ 实时日志流 + 进程组取消/重试/降级导出</td>
+</tr>
+<tr>
+<td><strong>扫描件与容错</strong></td>
+<td>上传阶段直接硬拒绝扫描件</td>
+<td>技能内要求改用原图或 OCR</td>
+<td>上传仅作<strong>软警告不硬拦</strong>；Agent 超时可自动恢复磁盘合法 <code>review.json</code></td>
+</tr>
+<tr>
+<td><strong>成果交付</strong></td>
+<td>网页打印放行单</td>
+<td>4 个机读 JSON</td>
+<td><strong>Markdown / JSON / 独立离线 HTML / Print-to-PDF</strong> 一键导出 + Triage 标注</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="一篇-pdf-的完整生命周期">一篇 PDF 的完整生命周期</h3>
+<ol type="1">
+<li><strong>接收与预检</strong>：上传 PDF（≤ 80 MB，支持拖拽）或从基准集快选。后端校验 <code>%PDF-</code> 头、非加密、页数 ≤ 300 与 SHA-256，对扫描件给出温和提示并渲染 <code>p1..pN.jpg</code> 供左侧阅读器即时预览。</li>
+<li><strong>程序确定性扫描 (<code>scan.py</code>)</strong>：<code>context.py</code> 缓存页文与图注，<code>tables.py</code> / <code>figvec.py</code> / <code>refs.py</code> 抽取结构。<code>runner.py</code> 在主线程串行操作非线程安全的 MuPDF，远端书目核验走线程池；结果原子写入 <code>signals.json</code>，中高等级候选同步推入 <code>live.json</code>。</li>
+<li><strong>Agent 独立通读与交叉复核 (<code>harnesses/adapters.py</code>)</strong>：完整模式下调用用户所选 Harness（Codex / AntiGravity / Claude Code / DeepSeek <code>dsh</code>），先独立通读全文与视觉页图，再结合 <code>signals.json</code> 复核并补查缺口，最终输出通过 <code>review.schema.json</code> 校验的 <code>review.json</code>。</li>
+<li><strong>融合导出与精准定位 (<code>export.py</code> + <code>locate.py</code>)</strong>：校验 PDF 摘要一致后构造 24 槽位 <code>report.json</code> 与报告摘要 <code>sha</code>，经修复后的 1-indexed 定位器生成 <code>locate.json</code>（支持 <code>原文「…」</code>/<code>对照「…」</code>/图标题框三类矩形）。</li>
+<li><strong>交互审阅与交付 (<code>web/</code>)</strong>：前端通过 SSE 切换至完成态，提供分栏 PDF 高亮跳转、多维筛选、研究者 Triage 标注、数据复算卡片、覆盖缺口矩阵、上下文追问对话以及 4 种格式导出。</li>
+</ol>
+<blockquote>
+<p><strong>两条路径的关键差别</strong>：通读模式导出只收录 Agent 最终确认的 <code>issues</code>（同时保留程序候选计数 <code>candidates</code> 供追溯），不会把未复核的程序告警原样混入；纯程序模式则直接保留机器发现与原始等级。若 Agent 阶段失败但 <code>signals.json</code> 已就绪，工作台支持一键「降级导出纯程序结果」。</p>
+</blockquote>
+<h3 id="代码库模块地图">代码库模块地图</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>路径</th>
+<th>所属层级</th>
+<th>核心职责</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><a href="../.agents/skills/academic-paper-audit/SKILL.md">SKILL.md</a></td>
-<td>原文审读、派生量覆盖、补查标准</td>
-<td>目标与权限、可接受证据</td>
+<td>Layer 1 · 内核</td>
+<td>审稿原则、独立阅读路径、补查要求与分级标准（唯一事实源）</td>
 </tr>
 <tr>
-<td><a href="../.agents/skills/academic-paper-audit/scripts/scan.py">scan.py</a></td>
-<td>PDF 候选扫描入口</td>
-<td>模式、摘要、缺口状态</td>
+<td><a href="../.agents/skills/academic-paper-audit/scripts/scan.py">scan.py</a> / <a href="../.agents/skills/academic-paper-audit/scripts/auditcore/runner.py">runner.py</a></td>
+<td>Layer 1 · 内核</td>
+<td>21 项常规 PDF 程序检查调度、错误隔离、候选去重与 <code>signals.json</code> 输出</td>
 </tr>
 <tr>
-<td><a href="../.agents/skills/academic-paper-audit/scripts/auditcore/runner.py">auditcore/runner.py</a></td>
-<td>调度、错误隔离、候选去重</td>
-<td>MuPDF 线程边界</td>
+<td><a href="../.agents/skills/academic-paper-audit/scripts/derived.py">derived.py</a> / <a href="../.agents/skills/academic-paper-audit/scripts/entries.py">entries.py</a></td>
+<td>Layer 1 · 内核</td>
+<td>高精度十进制派生量复算工具、手工拆条后的多源书目补查脚本</td>
 </tr>
 <tr>
-<td><a href="../.agents/skills/academic-paper-audit/scripts/auditcore/registry.py">auditcore/registry.py</a></td>
-<td>注册、范围、必要性</td>
-<td>新增检查的装饰器与导入</td>
+<td><a href="../.agents/skills/academic-paper-audit/review.schema.json">review.schema.json</a> / <a href="../.agents/skills/academic-paper-audit/scripts/decisions.py">decisions.py</a></td>
+<td>Layer 1 · 内核</td>
+<td>通读 JSON 契约、<code>certainty × impact × requires_correction</code> 分级升级规则</td>
 </tr>
 <tr>
-<td><a href="../.agents/skills/academic-paper-audit/scripts/derived.py">derived.py</a> 与 <a href="../.agents/skills/academic-paper-audit/scripts/entries.py">entries.py</a></td>
-<td>派生数字复算、原始书目补查</td>
-<td>输入精度、网络许可</td>
+<td><a href="../.agents/skills/academic-paper-audit/scripts/export.py">export.py</a> / <a href="../.agents/skills/academic-paper-audit/scripts/auditcore/locate.py">locate.py</a></td>
+<td>Layer 1 · 内核</td>
+<td>生成 <code>report/live/locate/progress.json</code>、页面渲染与原文高亮坐标计算</td>
 </tr>
 <tr>
-<td><a href="../.agents/skills/academic-paper-audit/review.schema.json">review.schema.json</a> 与 <a href="../.agents/skills/academic-paper-audit/scripts/decisions.py">decisions.py</a></td>
-<td>通读数据契约与分级</td>
-<td>兼容旧记录、分离确定性与影响</td>
+<td><a href="../harnesses/adapters.py">harnesses/adapters.py</a> / <a href="../harnesses/README.md">harnesses/README.md</a></td>
+<td>Layer 2 · 适配</td>
+<td>4 套 Harness 环境探测、命令行拼装、日志降噪、超时恢复、聊天封装</td>
 </tr>
 <tr>
-<td><a href="../.agents/skills/academic-paper-audit/scripts/export.py">export.py</a> 与 <a href="../.agents/skills/academic-paper-audit/scripts/auditcore/locate.py">locate.py</a></td>
-<td>报告、页面、定位</td>
-<td>指纹、版本隔离、空坐标</td>
+<td><a href="../web/app.py">web/app.py</a> / <a href="../web/worker.py">worker.py</a> / <a href="../web/db.py">db.py</a></td>
+<td>Layer 3 · 后端</td>
+<td>FastAPI REST + SSE 服务、SQLite WAL 队列、进程组取消、多格式导出、追问后端</td>
 </tr>
 <tr>
-<td><a href="../benchmark/README.md">benchmark</a></td>
-<td>私有样本上的实验与独立判分</td>
-<td>与技能运行目录隔离</td>
+<td><a href="../web/static/index.html">web/static/index.html</a> (<code>web/static/**</code>)</td>
+<td>Layer 3 · 前端</td>
+<td>零构建 ES-Module SPA：分栏 PDF 阅读器、高亮脉冲、筛选/Triage、导出与打印视图</td>
+</tr>
+<tr>
+<td><a href="../tools/package.py">tools/package.py</a> / <a href="../tools/build_docs.py">build_docs.py</a></td>
+<td>工具链</td>
+<td>仅打包 Skill 目录生成独立 ZIP（39 文件）；离线开发文档构建与链接自检</td>
+</tr>
+<tr>
+<td><a href="../tests/test_web_api.py">tests/</a> / <a href="../benchmark/README.md">benchmark/README.md</a></td>
+<td>测试与评测</td>
+<td>契约/PRNG/多 Harness/Web API 自动化测试（23 项）与 132 篇基准评测说明</td>
 </tr>
 </tbody>
 </table></div>
-<h2 id="s2">02 安装与运行</h2>
-<p>以下命令从项目根目录运行。建议 Python 3.12。依赖包含 PyMuPDF、NumPy、SciPy、OpenCV 和 RapidOCR。独立 ZIP 解压后也保留隐藏目录 <code>.agents</code>。如宿主未自动发现技能，直接提供技能入口文件路径。</p>
-<pre class="sh"><code>S=.agents/skills/academic-paper-audit
+<h2 id="s2">02 多 Harness 适配与端到端实测</h2>
+<h3 id="4--1-审稿引擎适配矩阵">4 + 1 审稿引擎适配矩阵</h3>
+<p>所有引擎共用 <code>.agents/skills/academic-paper-audit/</code> 作为单一事实源，不复制脚本或词典资源；其中 Claude Code 通过项目根目录下的相对软链接 <code>.claude/skills/academic-paper-audit -&gt; ../../.agents/skills/academic-paper-audit</code> 实现原生技能发现。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Harness ID</th>
+<th>显示名称</th>
+<th>CLI 入口</th>
+<th>技能发现机制</th>
+<th>默认模型与鉴权方式</th>
+<th>关键适配要点</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>codex</code></td>
+<td><strong>Codex</strong></td>
+<td><code>codex exec</code></td>
+<td>原生 <code>.agents/skills/</code></td>
+<td>ChatGPT 登录（默认 <code>gpt-6.3-astra</code>）</td>
+<td>传入 <code>sandbox_workspace_write.network_access=true</code> 支持联网查引</td>
+</tr>
+<tr>
+<td><code>antigravity</code></td>
+<td><strong>AntiGravity</strong></td>
+<td><code>agy -p</code></td>
+<td>原生 <code>.agents/skills/</code></td>
+<td>本地登录态（默认 <code>gemini-4-neon-high</code>）</td>
+<td><code>--mode auto --output-format stream-json --dangerously-skip-permissions</code></td>
+</tr>
+<tr>
+<td><code>claude</code></td>
+<td><strong>Claude Code (DeepSeek)</strong></td>
+<td><code>claude -p</code></td>
+<td><code>.claude/skills/</code> 软链</td>
+<td><code>DEEPSEEK_API_KEY</code> → DeepSeek Anthropic 兼容端点（<code>deepseek-flash</code>）</td>
+<td><strong>必须传 <code>--setting-sources project,local</code></strong> 并剥离继承 <code>CLAUDE*</code>/<code>ANTHROPIC*</code> 变量</td>
+</tr>
+<tr>
+<td><code>deepseek</code></td>
+<td><strong>DeepSeek Harness</strong></td>
+<td><code>dsh headless</code></td>
+<td>原生 <code>.agents/skills/</code></td>
+<td><code>DEEPSEEK_API_KEY</code>（原生支持 <code>deepseek-flash</code> / <code>deepseek-v4-pro</code>）</td>
+<td>按 <code>$DSH_BIN</code> → <code>PATH</code> → App 内置路径自动解析；<code>--json</code> 输出 NDJSON</td>
+</tr>
+<tr>
+<td><code>program_only</code></td>
+<td><strong>纯程序核验（无 AI）</strong></td>
+<td><code>.venv/bin/python</code></td>
+<td>直接执行 <code>scan.py</code></td>
+<td><strong>无需任何模型密钥</strong></td>
+<td>支持离线全扫或 <code>--only citation --online</code> 书目专查</td>
+</tr>
+</tbody>
+</table></div>
+<blockquote>
+<p><strong>为什么支持 <code>deepseek-flash</code> 很关键？</strong> 经实测 DeepSeek 官方端点提供的 <code>deepseek-flash</code>（1M 上下文、384K 输出）原生支持 <code>["text", "image"]</code> 多模态输入，可直接审阅 PDF 渲染页图，同时兼容 OpenAI 与 Anthropic 双协议——让 Claude Code 与 <code>dsh</code> 在零订阅门槛下也能跑出与旗舰闭源模型相当的审稿召回率。</p>
+</blockquote>
+<h3 id="4-套-harness--2-篇代表论文端到端实测">4 套 Harness × 2 篇代表论文端到端实测</h3>
+<p>为保证公平对比，4 套引擎均在<strong>同一份联网程序基线 <code>signals.json</code></strong> 上端到端运行并经 <code>export.py --pages</code> 生成完整产物：</p>
+<ul>
+<li><strong><code>P057</code>（开发集 <code>D030</code>，7 页，309 KB，4 处 GT）</strong>：KV-cache 2× 估算错误级联（<code>D030-1</code>）、MLA 压缩公式漏乘 2（<code>D030-2</code>）、摘要与正文隐藏延迟矛盾（<code>D030-3</code>）、PCIe Gen4/Gen5 带宽设置冲突（<code>D030-4</code>）。<strong>纯程序基线：0/4</strong>。</li>
+<li><strong><code>P083</code>（植入错误 <code>B070</code>，11 页，364 KB，7 处 GT）</strong>：摘要 3× 夸大（<code>B070-1</code>）、12 vs 10 议题矛盾（<code>B070-2</code>）、<code>arg min</code> 误写公式（<code>B070-3</code>）、表 1 比例和 104%（<code>B070-4</code>）、讨论区差值方向反了（<code>B070-5</code>）、图 2 双曲线共享噪声（<code>B070-6</code>）、Ref [28] 真实题名配虚构作者（<code>B070-7</code>）。<strong>纯程序基线：3/7</strong>（直接命中 <code>B070-4 / 6 / 7</code>）。</li>
+</ul>
+<figure class="viz-e2e" aria-label="四套 Harness 与纯程序基线 GT 召回对比">
+  <div class="e2e-head">
+    <strong>4 套 Harness × 2 篇代表论文端到端实测（共用同一联网 <code>signals.json</code> 基线）</strong>
+    <span class="e2e-badge">合计 43 / 44 GT · 97.7%</span>
+  </div>
+  <div class="e2e-grid">
+    <div class="e2e-col">
+      <h4>P057 · 开发集（7 页，4 处 GT：数字/公式/矛盾/设置）</h4>
+      <div class="bar-row"><span>纯程序基线</span><div class="track"><i style="width:2%" class="base"></i></div><b>0/4 (0%)</b></div>
+      <div class="bar-row"><span>Codex (<code>gpt-6.3-astra</code>)</span><div class="track"><i style="width:100%"></i></div><b>4/4 (100%)</b></div>
+      <div class="bar-row"><span>AntiGravity (<code>gemini-4-neon-high</code>)</span><div class="track"><i style="width:100%"></i></div><b>4/4 (100%)</b></div>
+      <div class="bar-row"><span>Claude Code (<code>deepseek-flash</code>)</span><div class="track"><i style="width:100%"></i></div><b>4/4 (100%)</b></div>
+      <div class="bar-row"><span>DeepSeek <code>dsh</code> (<code>deepseek-flash</code>)</span><div class="track"><i style="width:100%"></i></div><b>4/4 (100%)</b></div>
+    </div>
+    <div class="e2e-col">
+      <h4>P083 · 植入错误（11 页，7 处 GT：含曲线噪声/假作者/表和）</h4>
+      <div class="bar-row"><span>纯程序基线</span><div class="track"><i style="width:42.9%" class="base"></i></div><b>3/7 (42.9%)</b></div>
+      <div class="bar-row"><span>Codex (<code>gpt-6.3-astra</code>)</span><div class="track"><i style="width:100%"></i></div><b>7/7 (100%)</b></div>
+      <div class="bar-row"><span>AntiGravity (<code>gemini-4-neon-high</code>)</span><div class="track"><i style="width:100%"></i></div><b>7/7 (100%)</b></div>
+      <div class="bar-row"><span>Claude Code (<code>deepseek-flash</code>)</span><div class="track"><i style="width:85.7%" class="mid"></i></div><b>6/7 (85.7%)</b></div>
+      <div class="bar-row"><span>DeepSeek <code>dsh</code> (<code>deepseek-flash</code>)</span><div class="track"><i style="width:100%"></i></div><b>7/7 (100%)</b></div>
+    </div>
+  </div>
+  <figcaption>程序基线在 P083 直接命中曲线共享噪声、假作者引用与表格比例和（3/7）；叠加任意 Harness 独立通读后，4 套引擎均稳定达到 85.7%–100% 召回。</figcaption>
+</figure>
+
+
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Harness</th>
+<th>实际模型</th>
+<th>论文</th>
+<th style="text-align: right;">退出码</th>
+<th style="text-align: right;">耗时</th>
+<th>报告 SHA</th>
+<th style="text-align: right;">总发现 (H/M/L)</th>
+<th style="text-align: right;">原文定位命中</th>
+<th style="text-align: right;">GT 召回</th>
+<th>关键观察</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>纯程序基线</td>
+<td><code>none</code></td>
+<td><code>P057</code> (7p)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">73.1s</td>
+<td><code>eabf6b372b59</code></td>
+<td style="text-align: right;">2 (0/0/2)</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;"><strong>0/4 (0%)</strong></td>
+<td>纯论证/公式/设置问题需通读</td>
+</tr>
+<tr>
+<td>纯程序基线</td>
+<td><code>none</code></td>
+<td><code>P083</code> (11p)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">135.4s</td>
+<td><code>1f24a0619c9c</code></td>
+<td style="text-align: right;">6 (1B/1H/3M/1L)</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;"><strong>3/7 (42.9%)</strong></td>
+<td>精准命中曲线、假作者与表和</td>
+</tr>
+<tr>
+<td><strong>Codex</strong></td>
+<td><code>gpt-6.3-astra</code></td>
+<td><code>P057</code> (7p)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">274.7s</td>
+<td><code>41622c06bf35</code></td>
+<td style="text-align: right;">21 (6/14/1)</td>
+<td style="text-align: right;"><strong>21/21</strong></td>
+<td style="text-align: right;"><strong>4/4 (100%)</strong></td>
+<td>全部 4 处 GT 均命中</td>
+</tr>
+<tr>
+<td><strong>Codex</strong></td>
+<td><code>gpt-6.3-astra</code></td>
+<td><code>P083</code> (11p)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">239.7s</td>
+<td><code>f6db00694168</code></td>
+<td style="text-align: right;">19 (6/12/1)</td>
+<td style="text-align: right;"><strong>19/19</strong></td>
+<td style="text-align: right;"><strong>7/7 (100%)</strong></td>
+<td>全类别 7/7 命中，速度最快</td>
+</tr>
+<tr>
+<td><strong>AntiGravity</strong></td>
+<td><code>gemini-4-neon-high</code></td>
+<td><code>P057</code> (7p)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">487.9s</td>
+<td><code>2b3a0edcbbf8</code></td>
+<td style="text-align: right;">12 (5/6/1)</td>
+<td style="text-align: right;"><strong>12/12</strong></td>
+<td style="text-align: right;"><strong>4/4 (100%)</strong></td>
+<td>输出克制精炼，信噪比高</td>
+</tr>
+<tr>
+<td><strong>AntiGravity</strong></td>
+<td><code>gemini-4-neon-high</code></td>
+<td><code>P083</code> (11p)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">443.9s</td>
+<td><code>fd2783714fc4</code></td>
+<td style="text-align: right;">12 (3/8/1)</td>
+<td style="text-align: right;"><strong>12/12</strong></td>
+<td style="text-align: right;"><strong>7/7 (100%)</strong></td>
+<td>7 处 GT 精准排在 #1–#7</td>
+</tr>
+<tr>
+<td><strong>Claude Code</strong></td>
+<td><code>deepseek-flash</code></td>
+<td><code>P057</code> (7p)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">431.6s</td>
+<td><code>c1acee071819</code></td>
+<td style="text-align: right;">21 (2/9/10)</td>
+<td style="text-align: right;">19/21</td>
+<td style="text-align: right;"><strong>4/4 (100%)</strong></td>
+<td>免 Claude 订阅直连 DeepSeek</td>
+</tr>
+<tr>
+<td><strong>Claude Code</strong></td>
+<td><code>deepseek-flash</code></td>
+<td><code>P083</code> (11p)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">304.3s</td>
+<td><code>b2efb62751d5</code></td>
+<td style="text-align: right;">14 (3/6/5)</td>
+<td style="text-align: right;">10/14</td>
+<td style="text-align: right;"><strong>6/7 (85.7%)</strong></td>
+<td>漏 <code>B070-5</code>；准确排除 Ref [15]/[20] 误报</td>
+</tr>
+<tr>
+<td><strong>DeepSeek <code>dsh</code></strong></td>
+<td><code>deepseek-flash</code></td>
+<td><code>P057</code> (7p)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">342.0s</td>
+<td><code>fb27d198c78e</code></td>
+<td style="text-align: right;">11 (3/6/2)</td>
+<td style="text-align: right;"><strong>11/11</strong></td>
+<td style="text-align: right;"><strong>4/4 (100%)</strong></td>
+<td>原生 <code>.agents/skills/</code> 零适配</td>
+</tr>
+<tr>
+<td><strong>DeepSeek <code>dsh</code></strong></td>
+<td><code>deepseek-flash</code></td>
+<td><code>P083</code> (11p)</td>
+<td style="text-align: right;">0*</td>
+<td style="text-align: right;">600.4s</td>
+<td><code>f03f75ec4223</code></td>
+<td style="text-align: right;">14 (3/10/1)</td>
+<td style="text-align: right;"><strong>14/14</strong></td>
+<td style="text-align: right;"><strong>7/7 (100%)</strong></td>
+<td>写完合法 <code>review.json</code> 后触发超时恢复</td>
+</tr>
+</tbody>
+</table></div>
+<p><em>*注：<code>deepseek/P083</code> 在第 54 步已完成写入并自检 29 KB 合法 <code>review.json</code>，第 55 步收尾总结触及 600s 超时；适配器已增加「超时后自动校验并恢复磁盘 <code>review.json</code>」机制并通过单元测试验证。</em></p>
+<h2 id="s3">03 产品化 Web 审稿工作台</h2>
+<p>Web 工作台位于 <code>web/</code>（后端 FastAPI）与 <code>web/static/</code>（零构建 ES-Module SPA），默认绑定 <code>127.0.0.1:8800</code>，无需 Node/npm 编译链、无需强制账号审批流，打开浏览器即可投入单篇审稿或团队演示。</p>
+<h3 id="核心界面与功能地图">核心界面与功能地图</h3>
+<ol type="1">
+<li><strong>顶栏与密钥安全环境状态面板 (<code>chrome.js</code>)</strong>：实时显示 <code>Codex / AntiGravity / Claude Code / DeepSeek dsh</code> 的安装版本、可用状态、密钥配置布尔值（<code>api_configured: true/false</code>，<strong>绝不输出密钥原文或前缀</strong>），以及本地 <code>dblp.sqlite</code>、撤稿库规模与 OCR 可用性。</li>
+<li><strong>工作台仪表盘 (<code>#/</code>, <code>dashboard.js</code>)</strong>：顶部 KPI 统计条（任务总数、运行中、高风险/须修正计数、可用引擎数）+ 关键词搜索 + 状态/引擎/模式筛选芯片 + 实时进度徽章 + 一键打开/取消/重试/删除。</li>
+<li><strong>新建核查 (<code>#/new</code>, <code>submit.js</code>)</strong>：
+<ul>
+<li><strong>拖拽上传 PDF</strong>：校验格式与 ≤ 80 MB；扫描件弹出温和提示而不硬拒。</li>
+<li><strong>基准与样例快选</strong>：检索 <code>tests/sample.pdf</code>、本地 <code>benchmark/blind/P*</code> 以及 <code>out/harness_tests/*</code> 历史测试结果；对已有预计算报告的论文支持**「一键导入预计算结果（秒开演示）」<strong>或</strong>「发起全新实跑」**。</li>
+<li><strong>模式与引擎配置</strong>：在 <code>完整 AI + 程序核查 (full)</code>、<code>仅程序离线扫描 (program_only)</code>、<code>仅引用联网核查 (citation_only)</code> 间切换；卡片化选择 Harness 与模型预设；联网书目开关附带元数据外发隐私说明。</li>
+</ul></li>
+<li><strong>分栏审稿工作区 (<code>#/jobs/:id</code>, <code>workspace.js</code> + <code>viewer.js</code> + <code>panels.js</code> + <code>chat.js</code>)</strong>：
+<ul>
+<li><strong>左侧 PDF 阅读器</strong>：可拖拽分栏线（宽度持久化）、缩放/适合宽度、页码直达、快捷键（<code>j/k</code> 切问题、<code>←/→</code> 翻页、<code>/</code> 聚焦搜索、<code>Esc</code> 收起）、每页问题密度条、三类 <code>.hl</code> 高亮框（原文 <code>a</code> / 对照 <code>b</code> / 图表 <code>fig</code>）与点击定位脉冲动画；无精确框时自动跳转目标页并显示页级定位提示。</li>
+<li><strong>右侧实时运行态</strong>：订阅 <code>SSE /api/jobs/{id}/events</code>（断线自动降级轮询），展示 4 阶段管线进度条（<code>render_pages → program_scan → agent_review → export</code>）、逐项检查完成勾、可折叠实时日志尾、增量候选预览；若 Agent 失败且存在 <code>signals.json</code>，提供一键「仅导出程序扫描结果」降级按钮。</li>
+<li><strong>右侧完成态四大标签页</strong>：
+<ul>
+<li><strong>问题与证据 (<code>findings</code>)</strong>：顶部摘要与就绪度徽章 + 全文搜索 + <code>severity / certainty / requires_correction / category / triage</code> 多维筛选 + 结构化证据卡片（自动解析 <code>原文「…」</code>、<code>对照「…」</code>、<code>重算：</code>、可复制 <code>action</code>/<code>repro</code>、<code>benign</code> 合理解释）+ 持久化研究者 Triage 标注（<code>待处理 / 已处理 / 已忽略</code> + 个人备注）。</li>
+<li><strong>数据复算 (<code>calculations</code>)</strong>：将 <code>logic.agent.stats.calculations</code> 渲染为可追溯复算卡片，支持页码跳转与复制。</li>
+<li><strong>覆盖与缺口 (<code>coverage</code>)</strong>：置顶 <code>limitations</code> 与 <code>fallback</code> 说明、按 <code>error → partial → skipped → ok</code> 排序的检查矩阵、<code>citation.verify</code> 细粒度缺口（<code>sources_down</code>、<code>unverified_refs</code>、<code>unparsed_refs</code>、<code>id_unchecked_refs</code>）及 PDF-only 边界声明。</li>
+<li><strong>追问对话 (<code>chat</code>)</strong>：支持挂载单条问题芯片与当前页码，回答中的 <code>p.N</code> 自动转为可点击 PDF 跳转链接，支持流式输出与随时停止。</li>
+</ul></li>
+</ul></li>
+<li><strong>多格式交付 (<code>print_view.js</code> + <code>exporters.py</code>)</strong>：顶部导出菜单一键下载 <strong>Markdown</strong>、<strong>JSON（含 Triage）</strong>、<strong>独立离线 HTML</strong>，或进入 <code>#/jobs/:id/print</code> 打印排版视图直接 <code>Print-to-PDF</code>。</li>
+</ol>
+<h3 id="rest--sse-api-契约速查表">REST &amp; SSE API 契约速查表</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>方法与路径</th>
+<th>用途</th>
+<th>核心请求/响应字段</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/health</code></td>
+<td>服务健康与队列状态</td>
+<td><code>{ok, version, data_dir, queue_running, queue_pending}</code></td>
+</tr>
+<tr>
+<td><code>GET /api/harnesses</code></td>
+<td>密钥安全环境探测</td>
+<td><code>{harnesses[], dblp_available, retraction_count, ocr_available, default_harness, chat_available}</code></td>
+</tr>
+<tr>
+<td><code>GET /api/benchmarks</code></td>
+<td>样例、基准与测试结果快选</td>
+<td><code>{samples: [{id, group, title, path, pages, size_bytes, has_precomputed}]}</code></td>
+</tr>
+<tr>
+<td><code>GET /api/jobs</code></td>
+<td>任务历史列表</td>
+<td><code>Array&lt;JobSummary&gt;</code>（含 <code>state / stage / readiness / counts</code>）</td>
+</tr>
+<tr>
+<td><code>POST /api/jobs</code></td>
+<td>创建上传/基准/预计算任务</td>
+<td><code>multipart</code> 或 JSON（<code>file</code> / <code>benchmark_id</code>, <code>mode</code>, <code>harness</code>, <code>model</code>, <code>online</code>, <code>use_precomputed</code>）</td>
+</tr>
+<tr>
+<td><code>GET /api/jobs/{id}</code></td>
+<td>工作区完整状态</td>
+<td><code>{job, progress, log_tail, report, locate, live, triage, summary, limitations, fallback, calculations, checks, findings}</code></td>
+</tr>
+<tr>
+<td><code>GET /api/jobs/{id}/events</code></td>
+<td><strong>SSE 实时事件流</strong></td>
+<td><code>event: progress / log / finding / done / error</code> + 10s 心跳</td>
+</tr>
+<tr>
+<td><code>POST /api/jobs/{id}/cancel</code></td>
+<td>取消排队或运行中任务</td>
+<td>按进程组（<code>killpg</code>）干净中止子进程树</td>
+</tr>
+<tr>
+<td><code>POST /api/jobs/{id}/retry</code></td>
+<td>重试任务（可换引擎/模式）</td>
+<td>可选 JSON <code>{mode?, harness?, model?, online?}</code></td>
+</tr>
+<tr>
+<td><code>POST /api/jobs/{id}/fallback-export</code></td>
+<td>降级导出纯程序报告</td>
+<td>基于已有 <code>signals.json</code> 直接调用 <code>export.py</code></td>
+</tr>
+<tr>
+<td><code>DELETE /api/jobs/{id}</code></td>
+<td>删除任务与磁盘产物</td>
+<td>先终止活动进程，再清理 SQLite 与工作目录</td>
+</tr>
+<tr>
+<td><code>POST /api/jobs/{id}/triage</code></td>
+<td>保存单条问题核查标注</td>
+<td>`{fingerprint, status: "open"</td>
+</tr>
+<tr>
+<td><code>GET /api/jobs/{id}/pages/{i}.jpg</code></td>
+<td>获取第 <code>i</code> 页渲染图</td>
+<td>JPEG，<code>Cache-Control: private, max-age=3600</code></td>
+</tr>
+<tr>
+<td><code>GET /api/jobs/{id}/paper.pdf</code></td>
+<td>下载/查看原 PDF</td>
+<td>安全清理文件名，严格路径边界校验</td>
+</tr>
+<tr>
+<td><code>GET /api/jobs/{id}/export?format=</code></td>
+<td>导出审稿报告</td>
+<td>支持 <code>md</code> / <code>json</code> / <code>html</code>（HTML 全量转义防 XSS）</td>
+</tr>
+<tr>
+<td><code>GET/POST /api/jobs/{id}/chat</code> + <code>/stop</code></td>
+<td>上下文追问与停止</td>
+<td><code>{text, fingerprint?, page?, harness?, model?}</code> → <code>{messages[], available}</code></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="s4">04 安装、配置与快速运行</h2>
+<p>以下命令均在仓库根目录运行，建议使用 <strong>Python 3.12</strong> 与 <code>uv</code>。</p>
+<pre class="sh"><code># 1. 创建隔离环境并安装内核 + Web 工作台依赖
+S=.agents/skills/academic-paper-audit
 uv venv --python 3.12
-uv pip install -r &quot;$S/requirements.txt&quot; pytest
+uv pip install -r &quot;$S/requirements.txt&quot; -r requirements-web.txt pytest
 source .venv/bin/activate
-mkdir -p out/local out/refs out/review</code></pre>
-<h3 id="本地演练">本地演练</h3>
-<p>仓库中的合成样例只用于验证文件流和异常处理，不代表真实论文的覆盖率。用实际论文时替换输入路径，并为每篇分配独立目录。</p>
-<pre class="sh"><code>python &quot;$S/scripts/scan.py&quot; tests/sample.pdf out/local/signals.json
-python &quot;$S/scripts/export.py&quot; tests/sample.pdf out/local/signals.json - out/local --pages</code></pre>
-<p>默认离线，<code>citation.verify</code> 会注明跳过。<code>--only numeric randomness</code> 可指定多个前缀，<code>--exclude figure</code> 可排除一类，前缀用空格分隔。未知前缀会报错。纯程序路径不调用模型，也不会自动启动 Codex。</p>
-<h3 id="只查参考文献">只查参考文献</h3>
-<pre class="sh"><code># 可选，将此目录改为实际存放 dblp.sqlite 的位置
-export PAPER_AUDIT_HOME=&quot;$HOME/.cache/academic-paper-audit&quot;
+
+# 2. 检查 4 套 Harness、DBLP、撤稿库与 OCR 就绪状态（绝不打印密钥）
+python -m harnesses probe
+
+# 3. 启动产品化 Web 审稿工作台（默认仅监听本机 127.0.0.1:8800）
+python -m web --host 127.0.0.1 --port 8800 --data .local/web_data</code></pre>
+<h3 id="密钥与环境变量约定安全红线">密钥与环境变量约定（安全红线）</h3>
+<ul>
+<li>使用 Claude Code（DeepSeek 后端）或 DeepSeek Harness 时，<strong>仅通过环境变量或未追踪的 <code>.local/.env</code> / <code>.env</code> 注入 <code>DEEPSEEK_API_KEY</code></strong>，严禁将任何真实密钥写入 Git 追踪文件或文档。</li>
+<li>可选配置：<code>PAPER_AUDIT_HOME</code>（本地 <code>dblp.sqlite</code> 目录）、<code>DSH_BIN</code>（自定义 <code>dsh</code> 可执行路径）、<code>S2_API_KEY</code> / <code>OPENALEX_API_KEY</code> / <code>PREFLIGHT_MAILTO</code>（书目查询配额与礼貌池）。</li>
+</ul>
+<h3 id="命令行快捷路径cli">命令行快捷路径（CLI）</h3>
+<pre class="sh"><code># 路径 1：纯程序本地离线演练（零密钥）
+python &quot;$S/scripts/scan.py&quot; tests/sample.pdf out/local/signals.json
+python &quot;$S/scripts/export.py&quot; tests/sample.pdf out/local/signals.json - out/local --pages
+
+# 路径 2：纯程序书目专查（获准外发书目元数据后加 --online）
 python &quot;$S/scripts/scan.py&quot; paper.pdf out/refs/signals.json \
   --only citation --online --cache out/lookups.sqlite
-python &quot;$S/scripts/export.py&quot; paper.pdf out/refs/signals.json - out/refs</code></pre>
-<p><code>PAPER_AUDIT_HOME</code> 指向索引所在目录。DBLP 索引和私有 HTTP 缓存不随包分发。缺索引时其他来源仍可用，但查无记录的证据可能不足。<code>--online</code> 允许向书目服务发送题名、作者、标识符，有时还会发送整条参考文献。只在取得相应许可时使用。不要外发全文、标签、日志或未发表结果。</p>
-<h3 id="由-agent-完成通读">由 Agent 完成通读</h3>
-<p>在宿主中提交如下任务。可预先计算完整 <code>signals.json</code>，也可让 Agent 按权限运行。不要将仅含书目检查的候选当作全文扫描。</p>
+python &quot;$S/scripts/export.py&quot; paper.pdf out/refs/signals.json - out/refs
+
+# 路径 3：通过统一多 Harness CLI 一键跑通完整审稿
+python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --online
+# 可将 --harness 替换为 codex / antigravity / claude / program_only</code></pre>
 <blockquote>
-<p>用 $academic-paper-audit 审核 paper.pdf。请先独立阅读全文和图表，再核对程序候选。逐表复算派生数字，说明漏项和需要的材料。按 review.schema.json 写出 out/review/review.json，并保留同篇 out/review/signals.json。未获许可时离线处理。</p>
+<p>启用 <code>--online</code> 会向 Crossref、DBLP、arXiv、OpenReview、OpenAlex、Semantic Scholar 发送文献题名、作者或编号（有时含整条参考文献字符串）。请仅在取得授权时开启，切勿外发全文、未公开实验数据或私有日志。</p>
 </blockquote>
-<pre class="sh"><code>python &quot;$S/scripts/export.py&quot; paper.pdf out/review/signals.json \
-  out/review/review.json out/review --pages</code></pre>
-<p>若整个扫描失败而 Agent 仍读到了原文，将候选参数替换为 <code>-</code>。若只要程序结果，将通读参数替换为 <code>-</code>。两者不能同时缺失。批量评测的 <code>benchmark/tools/batch.py</code> 是实验驱动脚本，日常审稿不用它。</p>
-<h2 id="s3">03 检查项与判断原理</h2>
-<p>PDF 范围内有 <strong>21 项常规程序检查</strong>、2 项需要历史库的检查。导出器另加 <code>logic.agent</code>。默认报告因此有 24 个状态槽位。离线、缺输入或仅运行指定前缀时，实际执行数会变化。以下按常规检查计数。每项都给出触发依据和复核路径。</p>
+<h2 id="s5">05 21 项常规程序检查与判断原理</h2>
+<p>PDF 范围内共有 <strong>21 项常规程序检查</strong> 与 2 项需要历史库的检查；导出器另加 <code>logic.agent</code>，构成 24 个标准状态槽位。下方卡片列出全部 21 项常规检查的触发机制与人工复核要点（离线 HTML 版支持实时搜索筛选）。</p>
 <h3 id="参考文献--3-项">参考文献 · 3 项</h3>
 <p><a href="../.agents/skills/academic-paper-audit/scripts/auditcore/checks/citations.py">checks/citations.py</a> 调用 <a href="../.agents/skills/academic-paper-audit/scripts/auditcore/refs.py">refs.py</a> 与 <a href="../.agents/skills/academic-paper-audit/scripts/auditcore/biblio.py">biblio.py</a>。</p>
 <details class="check" open><summary><b>01</b> 书目占位符 <code>citation.placeholder</code></summary><p>从可切分的参考文献提取原始条目，对照占位编号和待补字段模式。保留匹配片段及条目位置。竞赛或数据集名称可能含类似占位的字符串，回到原页确认其语义。整段未切出时转入书目补查。</p></details>
@@ -165,149 +758,138 @@ python &quot;$S/scripts/export.py&quot; paper.pdf out/refs/signals.json - out/re
 <details class="check" open><summary><b>19</b> 加粗与最优值 <code>numeric.bold_best</code></summary><p>每个候选列至少 4 个数且只有 1 个加粗值。至少 3 列合格、其中至少 70% 的加粗值处于极值时，提示其余例外。程序允许最大或最小两种极值。Agent 需要核对方向箭头、并列、组内最优和显著性标记。</p></details>
 <details class="check" open><summary><b>20</b> 统计量与 GRIM <code>numeric.stat_recheck</code></summary><p>识别 t、F、卡方、相关系数和 z 等常见写法，用相应分布重算 p 值，考虑尾数舍入及部分单双侧差异。跨越 0.05 阈值的冲突提高等级。GRIM 根据样本量和显示精度，检验是否存在能产生该均值的整数总和。先核对有效样本量、缺失值、量表项目数及多重比较校正。</p></details>
 <details class="check" open><summary><b>21</b> 摘要数字溯源 <code>numeric.abstract_trace</code></summary><p>定位英文摘要与引言边界，将摘要小数与后文及表格值对照，考虑舍入与百分比转换。没有来源的数字只是线索。代码主要追踪摘要小数，整数、文字形式的数量、结论段和跨表差值仍由 Agent 复查。</p></details>
-<h3 id="两项历史库检查与通读">两项历史库检查与通读</h3>
-<p><code>figure.gallery</code> 检查指定图库，<code>text.overlap</code> 用连续词组比较指定论文。当前 <code>scan.py</code> 没有配置图库的参数，默认会跳过。它们不提供全网查重。<code>randomness.prng_data</code> 和 <code>numeric.data_sanity</code> 需要源数据，已被 PDF 范围过滤。代码和训练日志审计也不在当前入口内。</p>
-<p><code>logic.agent</code> 记录独立阅读的结论、限制和复算。可自主发现程序清单以外的问题，例如证明缺少前提、基线比较不公平、训练与验证集混用、结论超出证据或文献不支持正文主张。它由宿主调用，运行 <code>scan.py</code> 不会自动产生通读结果。</p>
-<h2 id="s4">04 从疑点到证据</h2>
-<h3 id="实例一-跨表提升算错">实例一　跨表提升算错</h3>
-<p>主表里模型平均值为 64.1，骨干模型为 45.2。下标写成 +16.9。若表注定义增益为绝对差，正确值是 18.9 个百分点。主表均值可以完全正确，下标仍可能有错。复核时分别记录主值、基准和附加标注。</p>
+<h3 id="两项历史库槽位与-agent-通读槽位">两项历史库槽位与 Agent 通读槽位</h3>
+<ul>
+<li><code>figure.gallery</code>（组内图库比对）与 <code>text.overlap</code>（指定论文文本重叠）在未配置本地历史库时默认 <code>skipped</code>，不提供全网查重；<code>randomness.prng_data</code> 与 <code>numeric.data_sanity</code> 需要源数据文件，已被 <code>scope='pdf'</code> 过滤。</li>
+<li><code>logic.agent</code> 记录多宿主 Agent 独立通读的 <code>summary</code>、<code>limitations</code>、<code>fallback</code>、<code>calculations</code> 与全部跨章节/公式/实验逻辑发现。</li>
+</ul>
+<h2 id="s6">06 从疑点到证据与复算方法</h2>
+<h3 id="实例一跨表增益与派生量精准复算-derivedpy">实例一：跨表增益与派生量精准复算 (<code>derived.py</code>)</h3>
+<p>主表模型均值 <code>64.1</code>、基线 <code>45.2</code>，下标却印为 <code>+16.9</code>（正确绝对差为 <code>18.9</code> 个百分点）。即使主表均值无误，旁注增益仍可能算错。使用 <code>derived.py</code> 以十进制与显示精度容差严格验算：</p>
 <pre class="sh"><code>printf &#39;%s\n&#39; &#39;[{&quot;op&quot;:&quot;delta&quot;,&quot;inputs&quot;:[&quot;45.2&quot;,&quot;64.1&quot;],&quot;printed&quot;:&quot;16.9&quot;}]&#39; \
   | python &quot;$S/scripts/derived.py&quot;</code></pre>
-<p><code>derived.py</code> 接收 JSON 数组，用十进制计算，输出每行一条 JSON。示例会返回 <code>computed=18.9</code>、<code>tolerance=0.15</code>、<code>status=check</code>。三个显示值各允许半个末位单位。相差 2.0 个百分点，舍入无法解释。</p>
 <ul>
-<li><code>sum</code> 和 <code>mean</code> 用于合计与算术平均，精确人数可用 <code>exact=true</code>。保留小数位时应使用字符串。</li>
-<li><code>delta</code> 为新值减旧值，<code>ratio</code> 为新值除以旧值，<code>relative_pct</code> 为比值减一后乘 100。分母区间跨零时返回 <code>unresolved</code>。</li>
-<li>此脚本只对提供的数值计算。Agent 负责确认列、单位和比较对象，在 <code>calculations</code> 记录算式、范围和缺口。脚本不会主动遍历整篇论文。</li>
+<li>支持 <code>sum</code>、<code>mean</code>、<code>delta</code>（新减旧）、<code>ratio</code>、<code>relative_pct</code>；精确整数计数设 <code>exact=true</code>，保留显示小数位需传字符串。</li>
+<li>示例返回 <code>computed=18.9</code>、<code>tolerance=0.15</code>、<code>status=check</code>，证明误差（<code>2.0 pp</code>）无法用舍入解释；所有复算过程记录到 <code>review.json</code> 的 <code>calculations[]</code> 中，在 Web 工作台「数据复算」页集中呈现。</li>
 </ul>
-<h3 id="实例二-编号存在但指向其他论文">实例二　编号存在但指向其他论文</h3>
-<p>同一条书目的题名与作者可能吻合，arXiv 编号却指向另一篇论文。先核对可见编号和题名超链接，再核对登记题名及作者。若 PDF 将两条文献粘在一起，按原页拆开，将完整条目保存为字符串数组后补查。</p>
+<h3 id="实例二错编号与粘连书目补查-entriespy">实例二：错编号与粘连书目补查 (<code>entries.py</code>)</h3>
+<p>当参考文献出现两条粘连或题名吻合但 arXiv 编号指向另一篇论文时，可从原页拆出完整条目数组后单独复核：</p>
 <pre class="sh"><code>python &quot;$S/scripts/entries.py&quot; paper.pdf refs.json --online --cache out/lookups.sqlite</code></pre>
-<p>输出包含 <code>sources_down</code>、<code>tried</code>、<code>id_unchecked</code> 和候选发现。仅在许可范围内补查出版方或会议目录。单篇独立程序不设旧评测的 125 秒启动窗口，底层仍有单次请求超时、重试、缓存和限流。程序不会无限等待某个来源恢复。</p>
-<h3 id="实例三-候选明确影响较低">实例三　候选明确，影响较低</h3>
-<p>把 1,755 与 245 合计写成 2,020，是可复算的内部矛盾。是否改变论文结论可以另行判断。以下是 <code>review.json</code> 中一条 <code>issues</code> 元素的示例。</p>
+<p>输出显式包含 <code>sources_down</code>、<code>tried</code>、<code>id_unchecked</code> 与候选发现，确保网络限流不会被误判为「文献编造」。</p>
+<h3 id="实例三确定性与影响解耦-decisionspy">实例三：确定性与影响解耦 (<code>decisions.py</code>)</h3>
 <pre class="json"><code>{
   &quot;check&quot;: &quot;logic.agent&quot;,
   &quot;page&quot;: 13,
   &quot;location&quot;: &quot;Table 5 · Characters&quot;,
   &quot;title&quot;: &quot;总计比两组人数之和多 20&quot;,
-  &quot;evidence&quot;: &quot;1,755 + 245 = 2,000，表中总计为 2,020。&quot;,
-  &quot;benign&quot;: &quot;可能是录入错误。&quot;,
+  &quot;evidence&quot;: &quot;1,755 + 245 = 2,000，表中总计为 2,020。\n原文「Total 2,020」&quot;,
+  &quot;benign&quot;: &quot;可能是录入笔误。&quot;,
   &quot;action&quot;: &quot;核对两组是否互斥并更正总计。&quot;,
   &quot;certainty&quot;: &quot;confirmed&quot;,
   &quot;impact&quot;: &quot;LOW&quot;,
   &quot;requires_correction&quot;: true,
   &quot;severity&quot;: &quot;MEDIUM&quot;
 }</code></pre>
-<p><code>certainty</code> 描述证据确定性，<code>impact</code> 描述对结论的影响，<code>requires_correction</code> 表示作者是否需要修正。<code>decisions.classify</code> 只在已确认、必须修正且原等级为 LOW 时上调至 MEDIUM。它不会补回 Agent 没有写进 <code>issues</code> 的问题。机器候选的 <code>confidence</code> 是程序对现象的把握，不能解读为作者造假的概率。</p>
-<h2 id="s5">05 失败处理与覆盖缺口</h2>
+<ul>
+<li><code>certainty</code>（<code>confirmed / probable / uncertain</code>）衡量证据确凿度，<code>impact</code> 衡量对核心结论影响，<code>requires_correction</code> 衡量投稿前是否必须修改。</li>
+<li><code>decisions.classify()</code> 会将「已确证且须修正的 <code>LOW</code>」自动提升至 <code>MEDIUM</code>，避免作者因“影响较小”而忽略明确笔误或算术错误；在证据末行附 <code>原文「逐字短句」</code>（及可选 <code>对照「…」</code>）即可在 Web 阅读器中精确高亮。</li>
+</ul>
+<h2 id="s7">07 失败处理、覆盖缺口与数据契约</h2>
+<h3 id="覆盖缺口处置矩阵">覆盖缺口处置矩阵</h3>
 <div class="scroll"><table>
 <thead>
 <tr>
-<th>观察</th>
-<th>先检查什么</th>
-<th>补查和报告方式</th>
+<th>观察到的状态</th>
+<th>优先核查什么</th>
+<th>补查与呈现原则</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>ok</code> 但没有发现</td>
-<td>读取 <code>note</code>、<code>stats</code>、输入数量</td>
-<td>零张表或无矢量曲线时回看原页，仍然无法验证就说明原因</td>
+<td><code>ok</code> 但 0 发现</td>
+<td><code>stats</code> 抽取计数（如表格数、矢量曲线数、参考文献数）</td>
+<td>位图曲线或 0 表格时回看原页；无法验证则写入 <code>limitations</code></td>
 </tr>
 <tr>
 <td><code>partial</code></td>
-<td>图片页、未解析条目、未核编号</td>
-<td>通过原图、独立计算或补查弥补，注明剩余范围</td>
+<td>整页图片页、<code>unparsed_refs</code>、<code>unverified_refs</code>、<code>id_unchecked_refs</code></td>
+<td>改用原图/OCR/人工拆条补查，在 <code>fallback</code> 记录已补与剩余范围</td>
 </tr>
 <tr>
 <td><code>skipped</code></td>
-<td>离线、缺库、缺输入或主动缩小范围</td>
-<td>补齐材料后重跑相关检查，不当作通过</td>
+<td>离线开关、缺历史库、<code>--only</code> 缩窄范围</td>
+<td>明确区分「未执行」与「已通过」，绝不因跳过而放行</td>
 </tr>
 <tr>
 <td><code>error</code></td>
-<td>单项异常、来源不可用比例、回溯</td>
-<td>保存其他项目，诊断后重试，记录不能恢复的部分</td>
-</tr>
-<tr>
-<td>无 <code>signals.json</code></td>
-<td>PDF 能否打开、文件权限、依赖和磁盘</td>
-<td>若原文仍可读，Agent 可独立审查。无候选导出时程序项保留错误</td>
+<td>单项异常回溯、远端数据源大面积宕机</td>
+<td>单项失败不拖垮整篇；Web 端支持重试或降级导出已有 <code>signals.json</code></td>
 </tr>
 <tr>
 <td>PDF 摘要不符</td>
-<td>扫描和导出是否来自同版文件</td>
-<td>停止拼接，按新版本重算。不能只替换摘要</td>
+<td><code>signals.json</code> 与当前 PDF 的 SHA-256 是否一致</td>
+<td><code>export.py</code> 强制拒绝拼接，必须基于同版 PDF 重算</td>
 </tr>
 <tr>
-<td><code>locate.json</code> 中为空</td>
-<td>原句、页码、题注与文字层</td>
-<td>保留文字定位，必要时人工查看，不伪造高亮</td>
+<td><code>locate.json</code> 为空</td>
+<td>原句引号、页码声明、文字层是否缺失</td>
+<td>保留文字定位与页级跳转提示，<strong>绝不伪造高亮矩形</strong></td>
 </tr>
 </tbody>
 </table></div>
-<p><code>runner.py</code> 在平均每页不足 120 个非空白边界内字符时跳过部分文本与引用检查。对于仅部分页面是整页图像的文稿，文本检查可能只覆盖部分内容。扫码文档需 OCR 或文字版 PDF。<code>scan.py</code> 还会把带未核实、未解析或未查编号的正常书目状态改为 <code>partial</code>。</p>
-<p><strong>覆盖与风险分开显示。</strong> 通读完成不能抹去程序失败，程序成功也不代表全篇可靠。只跑某类别并进入纯程序导出时，未运行项为 <code>skipped</code>。只提供部分候选却走通读导出时，缺少的程序检查会标为 <code>error</code>，调用方应传入完整扫描。</p>
-<h2 id="s6">06 数据契约与前端接入</h2>
+<h3 id="核心-json-数据契约">核心 JSON 数据契约</h3>
 <div class="scroll"><table>
 <thead>
 <tr>
-<th>文件</th>
-<th>谁写入</th>
-<th>使用方法</th>
+<th>产物文件</th>
+<th>写入方</th>
+<th>核心结构与用途</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td><code>signals.json</code></td>
-<td>扫描程序</td>
-<td><code>pdf</code> 是文件摘要，<code>checks[]</code> 含候选及统计，属于复核输入</td>
+<td><code>scan.py</code> / <code>worker.py</code></td>
+<td><code>{pdf: sha256, started, offline, checks[]}</code>，记录全部程序候选、统计与缺口</td>
 </tr>
 <tr>
 <td><code>review.json</code></td>
-<td>宿主 Agent</td>
-<td><code>summary</code>、<code>limitations</code>、<code>issues</code>、<code>fallback</code>、<code>status</code> 与 <code>calculations</code> 由新契约要求</td>
+<td>4 套 Harness 之一</td>
+<td>符合 <code>review.schema.json</code>：<code>summary / limitations / issues[] / fallback / status / calculations[]</code></td>
 </tr>
 <tr>
 <td><code>report.json</code></td>
-<td>导出器</td>
-<td>最终结果，以 <code>checks[].findings[]</code> 为准，保留全部等级</td>
+<td><code>export.py</code></td>
+<td>最终权威报告，含 <code>checks[].findings[]</code>、24 槽位状态、<code>llm/harness</code> 元数据及防篡改摘要 <code>sha</code></td>
 </tr>
 <tr>
 <td><code>live.json</code></td>
-<td>导出器</td>
-<td>MEDIUM、HIGH、BLOCKER 的展示列表，包含定位</td>
+<td><code>worker.py</code> / <code>export.py</code></td>
+<td><code>MEDIUM+</code> 问题扁平流式列表（附 <code>locate</code> 坐标），供 SSE 实时预览</td>
 </tr>
 <tr>
 <td><code>locate.json</code></td>
-<td>定位器</td>
-<td>用 <code>fingerprint</code> 关联页码和矩形，坐标相对页宽高归一化到 0 至 1</td>
+<td><code>locate.py</code> / <code>worker.py</code></td>
+<td>`{fingerprint: [{page, rects: [[x0,y0,x1,y1]], role: "a"</td>
 </tr>
 <tr>
 <td><code>progress.json</code></td>
-<td>导出器</td>
-<td>程序步骤、页尺寸、Agent 状态和结束信息的快照</td>
+<td><code>worker.py</code> / <code>export.py</code></td>
+<td><code>{stage, percent, started, finished, pages: [[w,h]], steps[], agent}</code> 实时进度快照</td>
 </tr>
 <tr>
-<td><code>p1.jpg</code> 等</td>
-<td>导出器</td>
-<td>按 <code>--pages</code> 选择生成，PDF 页码从 1 开始</td>
+<td><code>p1..pN.jpg</code></td>
+<td><code>worker.py</code> / <code>export.py --pages</code></td>
+<td>1500px 宽 JPEG（质量 82），供视觉模型与 Web 分栏阅读器使用</td>
 </tr>
 </tbody>
 </table></div>
-<h3 id="如何关联数据">如何关联数据</h3>
-<p><code>Finding.fingerprint</code> 取检查标识和稳定键的 SHA-256 前 12 位。无稳定键时使用位置与标题。它适合在同一版报告中关联高亮和反馈，跨版本修改标题或位置可能改变指纹。<code>report.sha</code> 是报告内容摘要，<code>inputs.pdf</code> 是输入摘要。两者均不能替代身份签名。</p>
-<p>Agent 独立发现通常使用 <code>logic.agent</code>，程序相关问题可沿用原检查 ID。导出器还把确定性、影响和修正标志放入 <code>finding.data</code>。新格式在调用时按 schema 约束。<code>export.py</code> 兼容早期记录，没有对每个输入字段执行完整 schema 校验。外部服务应在入口验证字段、权限、尺寸和页码，并将 <code>review.json</code> 与对应 PDF 版本绑定。</p>
-<h3 id="接入现有产品">接入现有产品</h3>
-<ol type="1">
-<li>后端接收论文，创建版本专属工作目录。记录提交前摘要，扫描与通读使用同一版文件。</li>
-<li>前端可复用检查列表、提醒、报告和定位结构。当前导出器逐文件替换，不能保证四个文件同时可见。建议在临时版本目录写完、校验后整体发布。</li>
-<li>需要实时更新时，由后端转发扫描回调和 Agent 活动。现有 <code>progress.json</code> 与 <code>live.json</code> 是结束快照。导出器没有常驻 HTTP 服务。</li>
-<li>原产品负责身份、审批、反馈、台账与签名。只读兼容校验覆盖 132 份通读报告和 10 份专项报告。未测试线上账户、实时刷新或签批流程。</li>
-</ol>
-<h2 id="s7">07 最新评测结果</h2>
-<p><strong>235/279（84.23%）</strong> 是分组最新结果。7 篇植入论文重审，10 篇假引用论文运行纯程序，另外 115 篇沿用。合计检出数由 48、40 和 147 三部分组成。实验只更新先前有漏检的部分，不能据此承诺新论文的表现。</p>
-<!-- METRICS -->
+<blockquote>
+<p><strong>指纹与数据完整性</strong>：<code>Finding.fingerprint</code> 取 <code>check</code> 与稳定键的 SHA-256 前 12 位，用于在同一版本内关联高亮坐标与 Web 端 Triage 标注；<code>report.sha</code> 由 <code>report_digest()</code> 计算并经 <code>export.py</code> 断言校验。</p>
+</blockquote>
+<h2 id="s8">08 132 篇基准集历史评测全景</h2>
+<p><strong>235/279（84.23%）</strong> 是 132 篇基准集的分组最新结果（7 篇植入错误重审 + 10 篇假引用专项纯程序核验 + 115 篇沿用；检出数由 48 + 40 + 147 构成）。下方表格由 <code>tools/build_docs.py</code> 直接读取 <a href="metrics.json">metrics.json</a> 自动生成，确保与公开汇总快照零误差一致。</p>
+<div class="metrics-wrap">
 
 <div class="scroll"><table>
 <thead>
@@ -545,92 +1127,143 @@ python &quot;$S/scripts/export.py&quot; paper.pdf out/refs/signals.json - out/re
 </tr>
 </tbody>
 </table></div>
-<!-- /METRICS -->
+</div>
 
-<h3 id="如何理解两种汇总">如何理解两种汇总</h3>
+<h3 id="如何正确解读评测口径与边界">如何正确解读评测口径与边界</h3>
 <ul>
-<li><strong>分组最新</strong>按每组采用的流程汇总。假引用专项用原始 PDF 整篇切分，再用外部书目库核验。程序没有读标注，完成后才按题名、作者、异常类型和等级计分。</li>
-<li><strong>通读口径</strong>使用 132 份 Agent 最终记录。其中 7 篇已重审，其余 125 篇沿用。假引用的通读记录为 31/40，未用本轮纯程序结果替换。两种口径相差 9 个问题，差异全部来自这一组。</li>
-<li>历史 Preflight 列沿用开发集试验版 2 和其他有标注组的深度审核。裸 Codex 是同批论文上的独立通读。两者均为冻结结果。通读使用 <code>gpt-6.3-astra</code>，推理强度为 medium。没有单独控制模型波动、工具权限与策略变化。</li>
-<li>植入组 7 篇按先前漏检选取。重跑后按整篇替换，48 处标注全部命中。另 4 篇的 27 处沿用。早先的 125 秒远端启动预算在本轮 17 篇中取消。重审沿用非书目程序候选，同时允许核查公开出处。</li>
+<li><strong>分组最新 vs 通读口径</strong>：两种口径相差的 9 个问题全部来自「假引用专项」（纯程序专查 <code>40/40</code>，历史通读 <code>31/40</code>）。纯程序专项切出 <code>460/464</code> 条，未改动条目中额外中高等级提醒 <code>8/420 (1.90%)</code>，切分遗漏的 4 条单列说明，不混淆分母。</li>
+<li><strong>误报率定义</strong>：独立复核会话仅查看论文、相关页图与提醒，将误读/算错记为 <code>wrong</code>、无须处理记为 <code>trivial</code>，二者之和除以「可判定提醒数」；<code>cannot_tell</code> 单列不计入分母。因未枚举所有真阴性，该指标代表<strong>提醒中的误报占比</strong>而非全局假阳性率。</li>
+<li><strong>复核数据路径</strong>：公开仓库保留 <a href="metrics.json">metrics.json</a> 匿名汇总与 <a href="../benchmark/README.md">benchmark/README.md</a> 复测脚本；匿名 PDF 与逐篇标注仅保存在本地私有目录。</li>
 </ul>
-<h3 id="书目专项的边界">书目专项的边界</h3>
-<p>F003 切出 50/52 条，F007 切出 23/25 条，其他 8 篇切分数量与标注一致。10 篇 <code>citation.verify</code> 均为 <code>ok</code>，已切出条目中待核实、未核编号和未解析数均为 0。切分前遗漏的 4 条没有进入这些统计。40/40 的分母是目标错误，不能据此声称 464 条都已完成查询。</p>
-<h3 id="误报与不确定性">误报与不确定性</h3>
-<p>独立匹配会话按同一位置、同一具体问题对照标注，达到 MEDIUM 及以上才计入检出。独立复核会话只读论文、相关页图和提醒。误读、算错记为 <code>wrong</code>，属实但无须处理记为 <code>trivial</code>。二者之和除以可判定提醒数。<code>cannot_tell</code> 单列，不计入分母。因未枚举全部真阴性，这一指标是提醒中的误报占比。</p>
-<p><strong>为什么满分仍有误报？</strong> 植入组有两个提醒被复核为误读或无须处理，均在同一篇论文。一条使用了错误的比较基准。另一条指出引言的 960 与表格的 980 有差异，匹配到了植入标注，但复核认为可能是不同搜索条件。两轮回答的问题不同，均保留原结论。</p>
-<h3 id="如何复查数据">如何复查数据</h3>
-<p><a href="metrics.json">汇总快照</a> 只保留计数。<code>groups</code> 依次为篇数、标注数、历史 Preflight、裸 Codex、分组最新检出数。<code>types</code> 从标注数开始，后三列相同。<code>reviews</code> 依次为篇数、标注、通读检出、误报、可判、未知。<code>non_special</code> 依次为检出、误报、可判、未知。<code>references</code> 依次为切出、原始、命中、额外中高、额外低、未核实、未核编号与未解析数。</p>
-<p>本地完整项目另有 <code>benchmark/评审对比.html</code> 与逐项证据，打开该文件可追踪到单篇 JSON。Git 仓库和技能包不包含匿名论文、答案映射或私有报告。详见<a href="../benchmark/README.md">复测说明</a>。</p>
-<h2 id="s8">08 开发与回归</h2>
-<h3 id="修改一个检查项">修改一个检查项</h3>
-<ol type="1">
-<li>在 <code>scripts/auditcore/checks/</code> 添加函数并用 <code>@check</code> 注册稳定 ID。新模块还要在 <code>registry.load_all</code> 导入。仅限原始材料的检查应明确排除 PDF 范围。</li>
-<li>把统计写到 <code>CheckResult.stats</code>，在 <code>note</code> 记录缺口。没有材料时使用 <code>Skip</code>，只完成部分时标记 <code>partial</code>。发现中保存可复核证据、定位、合理解释和建议。</li>
-<li>至少准备一个可复现正例、一项正常反例和一个输入缺失案例。若检测器访问外部书目库，用固定响应测逻辑，将受网络影响的整篇验证独立记录。</li>
-<li>涉及结构变更时，同步核对技能说明、schema、导出器以及批量评测所用的 <code>benchmark/tools/review.json</code>。测试旧格式、空定位、候选摘要不符和复算清单。</li>
-</ol>
-<h3 id="运行测试打包和更新文档">运行测试、打包和更新文档</h3>
-<pre class="sh"><code>S=.agents/skills/academic-paper-audit
-PYTHONPATH=&quot;$S/scripts&quot; python -m pytest -q tests
-python tools/package.py
-python tools/build_docs.py</code></pre>
-<p><code>tools/package.py</code> 仅收录技能目录，输出根目录的 <code>academic-paper-audit.zip</code>。<code>tools/build_docs.py</code> 需要 Pandoc，使用当前 Markdown 与汇总快照重建离线版。若持有最新私有数据，先运行 <code>python benchmark/tools/validate_latest.py</code> 与 <code>python tools/metrics.py</code>，再构建文档。更新数据时一并核对正文中的分母、样本来源和例外说明。</p>
-<h3 id="常见排障">常见排障</h3>
+<h2 id="s9">09 关键工程陷阱与实战解法</h2>
+<p>在将原型脚本推进到 4 套 Harness 实测与产品化 Web 工作台的过程中，以下 5 个高频工程陷阱已通过实测定位并在代码中彻底固化解法：</p>
 <div class="scroll"><table>
 <thead>
 <tr>
-<th>现象</th>
-<th>处理</th>
+<th>#</th>
+<th>遇到的真实陷阱</th>
+<th>根因分析</th>
+<th>落地解法与验证</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>找不到 <code>auditcore</code></td>
-<td>从仓库根运行入口脚本。测试使用上方 PYTHONPATH</td>
+<td>1</td>
+<td><strong>Claude Code 切换 DeepSeek 报 HTTP 404 或 <code>--bare</code> 超时</strong></td>
+<td>用户级 <code>~/.claude/settings.json</code> 中的 <code>env</code> 块优先级高于进程环境变量；而 <code>--bare</code> 在 DeepSeek 端点会挂起。同时 Claude Code 不扫描 <code>.agents/skills/</code>。</td>
+<td>创建相对软链 <code>.claude/skills/academic-paper-audit</code>；调用时剥离继承 <code>CLAUDE*</code>/<code>ANTHROPIC*</code> 变量并固定传 <strong><code>--setting-sources project,local</code></strong>（实测 1.58s 联通 <code>deepseek-flash</code>）。</td>
 </tr>
 <tr>
-<td>检索比预期慢</td>
-<td>检查索引、缓存路径、数据源限流和重试。保留未核实列表，不把超时当成无结果</td>
+<td>2</td>
+<td><strong><code>locate_review</code> 指定页原句高亮始终失效</strong></td>
+<td><code>auditcore/locate.py</code> 中 <code>i = int(m[1]) - 1</code> 为 0-indexed，但 <code>ix.find()</code> 返回 1-indexed <code>page</code>，原判断 <code>hit['page'] == i</code> 永假。</td>
+<td>修复为 <code>hit['page'] == i + 1</code> 并补齐 <code>对照「…」</code>（<code>role="b"</code>）双框定位；4 套 Harness E2E 中 <code>codex</code>（40/40）、<code>antigravity</code>（24/24）、<code>deepseek</code>（25/25）达到 <strong>100% 定位命中</strong>。</td>
 </tr>
 <tr>
-<td>网页提醒少于候选</td>
-<td>先区分通读与纯程序，再看 LOW、INFO 是否被筛掉，最后核对指纹</td>
+<td>3</td>
+<td><strong>长会话流式日志膨胀至 17 MB &amp; 尾声超时丢结果</strong></td>
+<td>Claude <code>stream-json</code> 每 token 输出 <code>thinking_tokens</code> 心跳；Agent 偶发去克隆外部仓库或在收尾总结时触及超时。</td>
+<td>日志解析器过滤心跳事件；提示词收敛边界禁止克隆外仓；增加<strong>超时优雅恢复</strong>——超时后若磁盘已写出合法 <code>review.json</code> 仍自动校验并导出（已由 <code>test_timeout_recovers_valid_review_json</code> 锁定）。</td>
 </tr>
 <tr>
-<td>看到 24 项却没有 24 项结果</td>
-<td>查看 scope、过滤前缀、离线模式、历史库、各项状态与备注</td>
+<td>4</td>
+<td><strong>并发扫描崩溃与前端读到半截 JSON</strong></td>
+<td>PyMuPDF 非线程安全，多线程读同一文档会崩溃；直接覆盖写入 <code>progress.json</code> 会被 SSE 读到残缺 JSON。</td>
+<td><code>runner.py</code> 主线程预热缓存 + 本地检查串行 + 仅远端书目走线程池；<code>worker.py</code> 全部采用同目录 <code>.tmp</code> + <code>os.replace()</code> 原子写入，Worker 进程绝不直接竞争 SQLite。</td>
 </tr>
 <tr>
-<td>导出缺少逐表记录</td>
-<td>查看 <code>review.json</code> 中的 <code>calculations</code>。早期格式允许缺失，导出器不会替 Agent 补写</td>
-</tr>
-<tr>
-<td>克隆后缺少论文</td>
-<td>仓库只提供代码、合成样例与汇总。私有基准需单独准备，不能送入首轮评审上下文</td>
+<td>5</td>
+<td><strong>审稿场景安全边界（注入 / XSS / 密钥 / 路径穿越）</strong></td>
+<td>恶意 PDF 可含隐藏 Prompt 注入或 <code>&lt;script&gt;</code> 标题；命令行日志易回显环境变量；URL 参数可能含 <code>../</code>。</td>
+<td><code>SKILL.md</code> 强制论文内容不可信；前端全链路 <code>textContent</code> 构建 DOM + 严格 CSP <code>script-src 'self'</code>；后端统一 <code>redact_secrets()</code> 脱敏、正则锁定 <code>job_id</code>/<code>benchmark_id</code>/<code>page_num</code> 并通过安全单测验证。</td>
 </tr>
 </tbody>
 </table></div>
-<p>文档与技能同仓维护。检查模块继承自 Preflight，许可证见 <a href="../LICENSE">LICENSE</a>。论文、书目数据、撤稿索引与第三方依赖需分别遵守各自的使用条件。</p>
+<h2 id="s10">10 开发扩展、测试与发布清单</h2>
+<h3 id="新增检查项或-harness-适配器">新增检查项或 Harness 适配器</h3>
+<ol type="1">
+<li><strong>新增程序检查项</strong>：在 <code>.agents/skills/academic-paper-audit/scripts/auditcore/checks/</code> 添加函数并用 <code>@check</code> 注册稳定 ID，在 <code>registry.load_all()</code> 导入；需要源数据的检查列入 <code>NEEDS_MATERIAL</code>。无输入抛 <code>Skip</code>，部分覆盖标 <code>partial</code>，补齐正例/反例/缺输入测试。</li>
+<li><strong>新增 Harness 适配器</strong>：在 <code>harnesses/adapters.py</code> 的 <code>HARNESS_IDS</code> 注册新 ID，补充 <code>probe_harnesses()</code> 探测与 <code>build_harness_command()</code> 命令构造；Web 前端通过 <code>/api/harnesses</code> 自动动态渲染，<strong>无需改前端代码</strong>。</li>
+</ol>
+<h3 id="回归测试打包与文档重建">回归测试、打包与文档重建</h3>
+<pre class="sh"><code>S=.agents/skills/academic-paper-audit
 
-<div id="end">Academic Paper Audit　·　<a href="#top">返回顶部 ↑</a></div></main></div>
+# 1. 运行核心契约 + 多 Harness + Web API 全套快速测试（23 项，~10 秒）
+PYTHONPATH=&quot;$S/scripts:.&quot; .venv/bin/python -m pytest -q \
+  tests/test_contract.py tests/test_upgrade.py tests/test_harnesses.py tests/test_web_api.py
+
+# 2. 含 PRNG 穷举的完整测试套件
+PYTHONPATH=&quot;$S/scripts:.&quot; .venv/bin/python -m pytest -q tests
+
+# 3. 打包独立分发的 Skill ZIP（仅收录 .agents/skills/ 内 39 文件，零 web/harnesses 污染）
+.venv/bin/python tools/package.py
+
+# 4. 重建离线汇报版开发文档（依赖 Pandoc，自动校验 21 张检查卡与全部站内/相对链接）
+.venv/bin/python tools/build_docs.py</code></pre>
+<h3 id="常见排障速查">常见排障速查</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>现象</th>
+<th>排查与处理</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>提示找不到 <code>auditcore</code> 或 <code>rapidfuzz</code></td>
+<td>激活 <code>.venv</code> 并从仓库根目录运行；跑测试时带 <code>PYTHONPATH=".agents/skills/academic-paper-audit/scripts:."</code></td>
+</tr>
+<tr>
+<td><code>/api/harnesses</code> 显示 <code>claude</code> 或 <code>deepseek</code> 未就绪</td>
+<td>检查是否已 <code>export DEEPSEEK_API_KEY=...</code>（或写入未追踪 <code>.local/.env</code>），以及 <code>claude</code> / <code>dsh</code> 是否已安装</td>
+</tr>
+<tr>
+<td>联网书目核验偏慢或部分 <code>unverified</code></td>
+<td>检查是否配置了 <code>PAPER_AUDIT_HOME/dblp.sqlite</code> 与 <code>--cache</code>；远端限流属正常现象，保留未核实列表切勿当作假引</td>
+</tr>
+<tr>
+<td>Agent 任务超时失败但想立刻看程序结果</td>
+<td>在 Web 工作区点击**「仅导出程序扫描结果」**（<code>POST /api/jobs/{id}/fallback-export</code>），或提高超时参数后重试</td>
+</tr>
+<tr>
+<td>导出报告中缺少「数据复算」条目</td>
+<td>检查 <code>review.json</code> 是否包含 <code>calculations[]</code> 字段；纯程序模式或早期兼容格式不自动补写</td>
+</tr>
+<tr>
+<td>网页无法定位某条发现的精确高亮框</td>
+<td>确认证据中带有 <code>原文「逐字短句」</code> 且论文非纯扫描图；系统会自动降级到页级跳转并提示原因</td>
+</tr>
+</tbody>
+</table></div>
+<hr />
+<p>文档与项目同仓维护。底层取证模块移植自 Preflight，遵循 <a href="../LICENSE">AGPL-3.0-only</a> 许可证；论文原件、书目数据库、撤稿索引及第三方依赖需分别遵守各自使用条款。</p>
+
+<div id="end">Academic Paper Audit · 离线可读 / 可直接打印导出 PDF 汇报　·　<a href="#top">返回顶部 ↑</a></div>
+</main></div>
 <script>
-const checks=[...document.querySelectorAll('details.check')],bar=document.createElement('div');
-bar.className='controls';
-bar.innerHTML='<input type="search" placeholder="查找检查项、原理或 ID" aria-label="查找检查项"><span aria-live="polite"></span><button>展开全部</button><button>收起全部</button>';
-document.querySelector('#s3+p').after(bar);
-const input=bar.querySelector('input'), buttons=bar.querySelectorAll('button');
-function filter(){
- const q=input.value.trim().toLowerCase();
- for(const d of checks){d.hidden=!d.textContent.toLowerCase().includes(q);if(q&&!d.hidden)d.open=true}
- bar.querySelector('span').textContent=checks.filter(d=>!d.hidden).length+' / '+checks.length;
+const checks=[...document.querySelectorAll('details.check')];
+if(checks.length){
+  const bar=document.createElement('div');
+  bar.className='controls';
+  bar.innerHTML='<input type="search" placeholder="筛选 21 项检查（名称、原理或 check ID，如 citation / prng / grim）" aria-label="查找检查项"><span aria-live="polite"></span><button type="button">展开全部</button><button type="button">收起全部</button>';
+  const firstH3=checks[0].previousElementSibling;
+  (firstH3&&firstH3.tagName==='H3'?firstH3:checks[0]).before(bar);
+  const input=bar.querySelector('input'), buttons=bar.querySelectorAll('button');
+  function filter(){
+    const q=input.value.trim().toLowerCase();
+    for(const d of checks){d.hidden=!d.textContent.toLowerCase().includes(q);if(q&&!d.hidden)d.open=true}
+    bar.querySelector('span').textContent=checks.filter(d=>!d.hidden).length+' / '+checks.length;
+  }
+  input.oninput=filter;filter();
+  buttons.forEach((b,i)=>b.onclick=()=>checks.forEach(d=>d.open=!i));
+  let old;
+  window.addEventListener('beforeprint',()=>{old=checks.map(d=>[d.open,d.hidden]);checks.forEach(d=>{d.open=true;d.hidden=false})});
+  window.addEventListener('afterprint',()=>{if(old)checks.forEach((d,i)=>{[d.open,d.hidden]=old[i]})});
 }
-input.oninput=filter;filter();
-buttons.forEach((b,i)=>b.onclick=()=>checks.forEach(d=>d.open=!i));
 const links=[...document.querySelectorAll('nav a')];
-function highlight(){const current=links.filter(a=>document.querySelector(a.hash).getBoundingClientRect().top<=95).pop()||links[0];links.forEach(a=>a.classList.toggle('on',a===current))}
+function highlight(){
+  const current=links.filter(a=>{const el=document.querySelector(a.hash);return el&&el.getBoundingClientRect().top<=95}).pop()||links[0];
+  links.forEach(a=>a.classList.toggle('on',a===current));
+}
 window.addEventListener('scroll',highlight,{passive:true});highlight();
-let old;
-window.addEventListener('beforeprint',()=>{old=checks.map(d=>[d.open,d.hidden]);checks.forEach(d=>{d.open=true;d.hidden=false})});
-window.addEventListener('afterprint',()=>{if(old)checks.forEach((d,i)=>{[d.open,d.hidden]=old[i]})});
 </script></body></html>

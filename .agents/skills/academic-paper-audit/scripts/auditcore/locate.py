@@ -149,7 +149,12 @@ def locate_review(ix: Index,f: dict) -> list[dict]:
         q=_n(quote)
         if len(q)>=8 and page.count(q)==1:
             hit=ix.find(quote,i)
-            if hit and hit['page']==i:
+            if hit and hit['page']==i+1:
                 out.append(dict(hit,role='a'))
                 break
+    for quote in re.findall(r'对照「(.+?)」(?=\n|$)',f['evidence'],re.S):
+        hit=ix.find(quote)
+        if hit and all(hit['rects']!=o.get('rects') or hit['page']!=o.get('page') for o in out):
+            out.append(dict(hit,role='b'))
+            break
     return out or locate(ix,f)

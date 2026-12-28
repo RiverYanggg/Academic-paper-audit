@@ -1,0 +1,104 @@
+/* Academic Paper Audit · Design Tokens */
+:root {
+  /* Surfaces */
+  --bg: #f4f5f2;
+  --bg-subtle: #ecefe9;
+  --card: #ffffff;
+  --card-hover: #fafbf9;
+  --paper-canvas: #d9ded9;
+
+  /* Ink */
+  --ink: #17201b;
+  --ink-2: #344039;
+  --sub: #59655e;
+  --faint: #849089;
+
+  /* Hairlines */
+  --line: #dfe4df;
+  --line-2: #edf0ec;
+  --line-strong: #c6cec8;
+
+  /* Primary Brand (Editorial Forest Emerald) */
+  --brand: #0b6b4f;
+  --brand-hover: #08543d;
+  --brand-soft: #e6f2ed;
+  --brand-border: #b8dacb;
+
+  /* Semantic Severities */
+  --sev-blocker: #b42318;
+  --sev-blocker-soft: #feeeed;
+  --sev-blocker-border: #f3c1bc;
+
+  --sev-high: #b45309;
+  --sev-high-soft: #fef3e4;
+  --sev-high-border: #f2cf9f;
+
+  --sev-medium: #856404;
+  --sev-medium-soft: #fcf6d8;
+  --sev-medium-border: #e7d88a;
+
+  --sev-low: #475569;
+  --sev-low-soft: #eff3f7;
+  --sev-low-border: #cfd8e3;
+
+  --sev-info: #64748b;
+  --sev-info-soft: #f3f5f7;
+
+  /* Secondary Accents */
+  --blue: #255ca8;
+  --blue-soft: #edf4fc;
+  --blue-border: #bdd4f2;
+
+  --purple: #6b46c1;
+  --purple-soft: #f4effe;
+
+  /* Radii & Elevation */
+  --r-xs: 5px;
+  --r-sm: 7px;
+  --r-md: 10px;
+  --r-lg: 13px;
+  --shadow-sm: 0 1px 2px rgba(20, 32, 26, 0.05);
+  --shadow-md: 0 2px 6px rgba(20, 32, 26, 0.06), 0 10px 26px -14px rgba(20, 32, 26, 0.18);
+  --shadow-lg: 0 18px 48px -16px rgba(15, 28, 22, 0.3);
+
+  /* Typography */
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+  /* Layout */
+  --top-h: 54px;
+  --side-w: minmax(430px, 38%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  .top, .noprint, #toasts, dialog {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+    font-size: 12px !important;
+  }
+  .page, .print-wrap {
+    padding: 0 !important;
+    max-width: none !important;
+    margin: 0 !important;
+  }
+  .sheet {
+    border: 0 !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+  .print-card {
+    break-inside: avoid;
+  }
+}

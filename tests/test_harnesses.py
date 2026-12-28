@@ -1,0 +1,286 @@
+"""Unit tests for multi-harness adapters, secret redaction, review extraction, and locate_review fix."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS_DIR = REPO_ROOT / ".agents/skills/academic-paper-audit/scripts"
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from auditcore.context import Paper
+from auditcore.locate import Index, locate_review
+from export import export
+from harnesses import adapters
+
+
+SAMPLE_PDF = Path(__file__).parent / "sample.pdf"
+
+
+def test_secret_redaction_never_leaks():
+    fake_key = "sk-1234567890abcdef1234567890abcdef"
+    raw = f"ANTHROPIC_AUTH_TOKEN={fake_key} Bearer eyJhbGciOiJIUzI1NiJ9.abcdefg {fake_key}"
+    redacted = adapters.redact_secrets(raw, extra_secrets=[fake_key])
+    assert fake_key not in redacted
+    assert "sk-1234" not in redacted
+    assert "eyJhbGciOi" not in redacted
+    assert "***REDACTED***" in redacted
+
+
+def test_probe_harnesses_shape_and_secret_safety(tmp_path):
+    fake_key = "sk-testsecretvalue9876543210"
+    rows = adapters.probe_harnesses(REPO_ROOT, env={"PATH": "", "DEEPSEEK_API_KEY": fake_key})
+    assert [r["id"] for r in rows] == list(adapters.HARNESS_IDS)
+    serialized = json.dumps(rows, ensure_ascii=False)
+    assert fake_key not in serialized
+    assert "sk-test" not in serialized
+    required_keys = {
+        "id",
+        "name",
+        "available",
+        "binary",
+        "version",
+        "models",
+        "default_model",
+        "api_configured",
+        "requires_api_key",
+        "env_var",
+        "note",
+    }
+    for row in rows:
+        assert required_keys.issubset(row.keys())
+    by_id = {r["id"]: r for r in rows}
+    assert by_id["program_only"]["available"] is True
+    assert by_id["claude"]["default_model"] == "deepseek-flash"
+    assert by_id["deepseek"]["default_model"] == "deepseek-flash"
+    assert by_id["deepseek"]["models"] == ["deepseek-flash", "deepseek-v4-pro"]
+
+
+def test_build_claude_command_isolates_env_and_setting_sources(monkeypatch, tmp_path):
+    monkeypatch.setattr(adapters, "resolve_claude_binary", lambda env=None: "/usr/local/bin/claude")
+    fake_key = "sk-deepseekfakekey1234567890"
+    base_env = {
+        "PATH": "/usr/bin",
+        "CLAUDECODE": "1",
+        "ANTHROPIC_BASE_URL": "https://wrong.example.com",
+        "ANTHROPIC_AUTH_TOKEN": "sk-wrongtoken9999999999",
+        "ANTHROPIC_MODEL": "claude-opus-5",
+        "DEEPSEEK_API_KEY": fake_key,
+    }
+    cmd, child_env, temp_files, eff_model = adapters.build_harness_command(
+        "claude",
+        "audit this paper",
+        repo_root=REPO_ROOT,
+        pdf_path=SAMPLE_PDF,
+        out_dir=tmp_path,
+        model="deepseek-flash",
+        env=base_env,
+    )
+    assert eff_model == "deepseek-flash"
+    assert temp_files == []
+    assert "--setting-sources" in cmd
+    idx = cmd.index("--setting-sources")
+    assert cmd[idx + 1] == "project,local"
+    assert "--bare" not in cmd
+    assert "--dangerously-skip-permissions" in cmd
+    assert "CLAUDECODE" not in child_env
+    assert child_env["ANTHROPIC_BASE_URL"] == "https://api.deepseek.com/anthropic"
+    assert child_env["ANTHROPIC_AUTH_TOKEN"] == fake_key
+    assert child_env["ANTHROPIC_MODEL"] == "deepseek-flash"
+    assert child_env["CLAUDE_CODE_SUBAGENT_MODEL"] == "deepseek-flash"
+
+
+def test_build_deepseek_command_with_custom_model_patch(monkeypatch, tmp_path):
+    monkeypatch.setattr(adapters, "resolve_dsh_command", lambda env=None: (["/opt/dsh"], "/opt/dsh"))
+    fake_key = "sk-deepseekfakekey1234567890"
+    cmd, child_env, temp_files, eff_model = adapters.build_harness_command(
+        "deepseek",
+        "audit this paper",
+        repo_root=REPO_ROOT,
+        pdf_path=SAMPLE_PDF,
+        out_dir=tmp_path,
+        model="deepseek-v4-pro",
+        env={"DEEPSEEK_API_KEY": fake_key},
+    )
+    assert eff_model == "deepseek-v4-pro"
+    assert child_env["DEEPSEEK_API_KEY"] == fake_key
+    assert cmd[:2] == ["/opt/dsh", "headless"]
+    assert "--patch" in cmd
+    assert "--json" in cmd
+    assert len(temp_files) == 1
+    assert "deepseek-v4-pro" in temp_files[0].read_text(encoding="utf-8")
+
+
+def test_build_codex_and_antigravity_commands(monkeypatch, tmp_path):
+    monkeypatch.setattr(adapters, "resolve_codex_binary", lambda env=None: "/opt/codex")
+    monkeypatch.setattr(adapters, "resolve_agy_binary", lambda env=None: "/opt/agy")
+
+    codex_cmd, _, _, _ = adapters.build_harness_command(
+        "codex",
+        "audit paper",
+        repo_root=REPO_ROOT,
+        pdf_path=SAMPLE_PDF,
+        out_dir=tmp_path,
+        model="gpt-6.3-astra",
+        env={"PATH": "/usr/bin"},
+    )
+    assert codex_cmd[:4] == ["/opt/codex", "exec", "--ephemeral", "--json"]
+    assert "sandbox_workspace_write.network_access=true" in codex_cmd
+    assert "--model" in codex_cmd
+
+    agy_cmd, _, _, eff_agy = adapters.build_harness_command(
+        "antigravity",
+        "audit paper",
+        repo_root=REPO_ROOT,
+        pdf_path=SAMPLE_PDF,
+        out_dir=tmp_path,
+        model="gemini-4-neon-high",
+        timeout_sec=300,
+        env={"PATH": "/usr/bin"},
+    )
+    assert eff_agy == "gemini-4-neon-high"
+    assert agy_cmd[:2] == ["/opt/agy", "-p"]
+    assert "--dangerously-skip-permissions" in agy_cmd
+    assert "--output-format" in agy_cmd
+    assert "stream-json" in agy_cmd
+
+
+def test_extract_and_validate_review_json(tmp_path):
+    schema_path = REPO_ROOT / ".agents/skills/academic-paper-audit/review.schema.json"
+    fenced = """Here is the audit output:
+```json
+{
+  "summary": "Found one table arithmetic issue.",
+  "limitations": "Offline run.",
+  "issues": [
+    {
+      "location": "p.1 Table 1",
+      "page": 1,
+      "severity": "high",
+      "title": "Sum mismatch",
+      "evidence": "原文「Recovered 70 patients」",
+      "check": "numeric.table_mean",
+      "action": "Fix sum",
+      "benign": "",
+      "certainty": "confirmed",
+      "impact": "high",
+      "requires_correction": true,
+      "extra_field_should_be_stripped": 123
+    }
+  ],
+  "fallback": "",
+  "status": "ok",
+  "calculations": ["Table 1: 30+35=65 != 70"],
+  "model": "deepseek-flash"
+}
+```
+"""
+    extracted = adapters.extract_review_json(tmp_path / "missing.json", final_text=fenced)
+    assert extracted is not None
+    cleaned = adapters.validate_review_payload(extracted, schema_path=schema_path)
+    assert set(cleaned.keys()) == {"summary", "limitations", "issues", "fallback", "status", "calculations"}
+    assert cleaned["issues"][0]["severity"] == "HIGH"
+    assert "extra_field_should_be_stripped" not in cleaned["issues"][0]
+
+
+def test_locate_review_one_indexed_page_fix():
+    paper = Paper(pdf=SAMPLE_PDF)
+    ix = Index(paper)
+    # Quote-only finding stating p.1 (no Figure/Table caption, no 原文 prefix)
+    quote_only = {
+        "check": "logic.agent",
+        "location": "p.1 Results",
+        "title": "Sum mismatch",
+        "evidence": "表格中记录了「Recovered 70 patients」但分项之和不符。",
+    }
+    hits = locate_review(ix, quote_only)
+    assert len(hits) == 1
+    assert hits[0]["page"] == 1
+    assert hits[0]["role"] == "a"
+    assert len(hits[0]["rects"]) >= 1
+
+    # Table + quote finding returns both fig box and quote box on p.1
+    table_and_quote = {
+        "check": "numeric.table_mean",
+        "location": "p.1 Table 1",
+        "title": "Sum mismatch",
+        "evidence": "表格中记录了「Recovered 70 patients」但分项之和不符。",
+    }
+    hits2 = locate_review(ix, table_and_quote)
+    roles = {h["role"] for h in hits2}
+    assert {"fig", "a"}.issubset(roles)
+    assert all(h["page"] == 1 for h in hits2)
+
+
+def test_export_preserves_harness_and_llm_metadata(tmp_path):
+    review = json.loads((Path(__file__).parent / "example.json").read_text(encoding="utf-8"))
+    rep = export(SAMPLE_PDF, {}, review, tmp_path, pages=False, llm="deepseek/deepseek-flash", harness="deepseek")
+    assert rep["llm"] == "deepseek/deepseek-flash"
+    agent_check = [c for c in rep["checks"] if c["check"] == "logic.agent"][0]
+    assert agent_check["stats"]["harness"] == "deepseek"
+    assert agent_check["stats"]["model"] == "deepseek/deepseek-flash"
+
+
+def test_claude_skill_symlink_exists():
+    link = REPO_ROOT / ".claude/skills/academic-paper-audit"
+    assert link.is_symlink()
+    assert (link / "SKILL.md").is_file()
+    assert (link / "review.schema.json").is_file()
+
+
+def test_timeout_recovers_valid_review_json(monkeypatch, tmp_path):
+    """If a harness writes a valid review.json before timing out on final prose, adapter recovers & exports."""
+    review_obj = {
+        "summary": "Recovered after timeout.",
+        "limitations": "Offline test.",
+        "issues": [
+            {
+                "location": "p.1 Table 1",
+                "page": 1,
+                "severity": "HIGH",
+                "title": "合计错误",
+                "evidence": "原文「Recovered 70 patients」",
+                "check": "numeric.table_mean",
+                "action": "修正合计",
+                "benign": "",
+                "certainty": "confirmed",
+                "impact": "HIGH",
+                "requires_correction": True,
+            }
+        ],
+        "fallback": "",
+        "status": "ok",
+        "calculations": ["Table 1: 30+35=65 != 70"],
+    }
+    monkeypatch.setattr(
+        adapters,
+        "build_harness_command",
+        lambda *a, **kw: (["/bin/true"], {}, [], "deepseek-flash"),
+    )
+
+    real_run = adapters._run_subprocess_streaming
+
+    def fake_run(cmd, **kwargs):
+        if cmd == ["/bin/true"]:
+            (tmp_path / "review.json").write_text(json.dumps(review_obj, ensure_ascii=False), encoding="utf-8")
+            return 124, "", "", False, True
+        return real_run(cmd, **kwargs)
+
+    monkeypatch.setattr(adapters, "_run_subprocess_streaming", fake_run)
+    res = adapters.run_harness_audit(
+        "deepseek",
+        SAMPLE_PDF,
+        tmp_path,
+        repo_root=REPO_ROOT,
+        timeout_sec=10,
+    )
+    assert res["ok"] is True
+    assert Path(res["report_path"]).is_file()
+    rep = json.loads(Path(res["report_path"]).read_text(encoding="utf-8"))
+    assert rep["llm"] == "deepseek/deepseek-flash"
