@@ -169,7 +169,7 @@ def run_job(job_dir: Path) -> int:
     mode = str(cfg.get("mode") or "full")
     harness = str(cfg.get("harness") or "program_only")
     model = str(cfg.get("model") or "")
-    online = bool(cfg.get("online", False))
+    online = bool(cfg.get("online", True))
     cache_db = cfg.get("cache_db") or ""
     log_path = job_dir / "worker.log"
     progress_path = job_dir / "progress.json"

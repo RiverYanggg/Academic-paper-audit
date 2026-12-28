@@ -21,7 +21,7 @@ export async function submitView() {
   let mode = 'full'; // 'full' | 'program_only' | 'citation_only'
   let harness = '';
   let model = '';
-  let online = false;
+  let online = true;
   let customTitle = '';
   let envInfo = null;
 
@@ -235,7 +235,7 @@ export async function submitView() {
       type: 'button',
       disabled: !canSubmit(),
       onclick: e => doSubmit(e.target),
-    }, isPrecomp ? '导入预计算报告' : mode === 'full' ? `开始核查 (${HARNESS_LABEL[harness] || harness})` : mode === 'citation_only' ? '开始书目核验' : '开始离线程序扫描');
+    }, isPrecomp ? '导入预计算报告' : mode === 'full' ? `开始核查 (${HARNESS_LABEL[harness] || harness})` : mode === 'citation_only' ? '开始书目核验' : (online ? '开始程序扫描' : '开始离线程序扫描'));
 
     set(root,
       h('div.row.wrap', { style: 'margin-bottom:1.15rem' },
@@ -349,7 +349,7 @@ export async function submitView() {
                     h('span',
                       h('b', { style: 'font-size:.88rem' }, '启用联网参考文献核验 (--online)'),
                       h('span.sub.xs', { style: 'display:block;margin-top:.15rem' },
-                        '仅向 Crossref、DBLP、arXiv、OpenAlex、Semantic Scholar 发送参考文献题名、作者与标识符元数据，不上传论文正文。默认关闭以保护未公开稿件。'))))
+                        '仅向 Crossref、DBLP、arXiv、OpenAlex、Semantic Scholar 发送参考文献题名、作者与标识符元数据，不上传论文正文。默认开启；若需严格离线处理未公开稿件可取消勾选。'))))
               ],
           h('div.row', { style: 'justify-content:flex-end;margin-top:.4rem' },
             h('a.btn', { href: '#/' }, '取消'),

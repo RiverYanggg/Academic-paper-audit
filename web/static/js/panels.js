@@ -43,7 +43,7 @@ export function openRetryModal(job, onSubmitted) {
   let mode = job.mode || 'full';
   let harness = job.harness && job.harness !== 'program_only' ? job.harness : (harnesses.find(x => x.available)?.id || 'codex');
   let model = job.model || harnesses.find(x => x.id === harness)?.default_model || '';
-  let online = !!job.online;
+  let online = job.online == null ? true : Boolean(job.online);
 
   const box = h('div.col', { style: 'gap:.85rem' });
   const paintForm = () => {
@@ -63,7 +63,7 @@ export function openRetryModal(job, onSubmitted) {
       `${x.name || HARNESS_LABEL[x.id] || x.id}${x.available ? '' : '（不可用）'}`)));
 
     const mIn = h('input', { type: 'text', value: model, placeholder: '留空使用默认模型', oninput: e => { model = e.target.value; } });
-    const onCb = h('input', { type: 'checkbox', checked: online, disabled: mode === 'citation_only', onchange: e => { online = e.target.checked; } });
+    const onCb = h('input', { type: 'checkbox', checked: mode === 'citation_only' ? true : online, disabled: mode === 'citation_only', onchange: e => { online = e.target.checked; } });
 
     set(box,
       h('p.sub.small', '可保持原配置重试，或切换至其他 AI Harness / 核查模式重新执行。'),

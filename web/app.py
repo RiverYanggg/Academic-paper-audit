@@ -613,7 +613,7 @@ def create_app(
             raise _bad(f"不支持的 Harness：{harness}")
 
         model = str(fields.get("model") or "").strip()[:120]
-        online = _as_bool(fields.get("online"), default=(mode == "citation_only"))
+        online = _as_bool(fields.get("online"), default=True)
         use_precomputed = _as_bool(fields.get("use_precomputed"), default=False)
         custom_title = str(fields.get("title") or "").strip()[:300]
         benchmark_id = str(fields.get("benchmark_id") or "").strip()

@@ -228,6 +228,27 @@ def test_precomputed_benchmark_import_if_available(client: TestClient):
     assert client.get(f"/api/jobs/{jid}/pages/1.jpg").status_code == 200
 
 
+def test_online_defaults_to_true_and_can_be_disabled(client: TestClient):
+    # Omitting `online` in JSON defaults to True
+    r_json = client.post("/api/jobs", json={"benchmark_id": "sample", "mode": "program_only"})
+    assert r_json.status_code == 200
+    assert r_json.json()["job"]["online"] is True
+
+    # Omitting `online` in multipart upload defaults to True
+    r_mp = client.post(
+        "/api/jobs",
+        files={"file": ("sample.pdf", SAMPLE_PDF.read_bytes(), "application/pdf")},
+        data={"mode": "program_only"},
+    )
+    assert r_mp.status_code == 200
+    assert r_mp.json()["job"]["online"] is True
+
+    # Explicit offline ("0" / False) is respected
+    r_off = client.post("/api/jobs", json={"benchmark_id": "sample", "mode": "program_only", "online": False})
+    assert r_off.status_code == 200
+    assert r_off.json()["job"]["online"] is False
+
+
 def test_chat_endpoints_validation(client: TestClient):
     r = client.post("/api/jobs", json={"benchmark_id": "sample", "mode": "program_only"})
     jid = r.json()["id"]
