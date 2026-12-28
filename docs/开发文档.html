@@ -722,14 +722,14 @@ python &quot;$S/scripts/export.py&quot; paper.pdf out/refs/signals.json - out/re
 python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --online
 # 可将 --harness 替换为 codex / antigravity / claude / program_only</code></pre>
 <blockquote>
-<p>启用 <code>--online</code> 会向 Crossref、DBLP、arXiv、OpenReview、OpenAlex、Semantic Scholar 发送文献题名、作者或编号（有时含整条参考文献字符串）。请仅在取得授权时开启，切勿外发全文、未公开实验数据或私有日志。</p>
+<p>启用 <code>--online</code> 会向 Crossref、DBLP、arXiv、OpenReview、OpenAlex、Semantic Scholar 及 Hugging Face（Models / Datasets / Papers）发送文献题名、作者、仓库名或编号（有时含整条参考文献字符串）。请仅在取得授权时开启，切勿外发全文、未公开实验数据或私有日志。</p>
 </blockquote>
 <h2 id="s5">05 21 项常规程序检查与判断原理</h2>
 <p>PDF 范围内共有 <strong>21 项常规程序检查</strong> 与 2 项需要历史库的检查；导出器另加 <code>logic.agent</code>，构成 24 个标准状态槽位。下方卡片列出全部 21 项常规检查的触发机制与人工复核要点（离线 HTML 版支持实时搜索筛选）。</p>
 <h3 id="参考文献--3-项">参考文献 · 3 项</h3>
 <p><a href="../.agents/skills/academic-paper-audit/scripts/auditcore/checks/citations.py">checks/citations.py</a> 调用 <a href="../.agents/skills/academic-paper-audit/scripts/auditcore/refs.py">refs.py</a> 与 <a href="../.agents/skills/academic-paper-audit/scripts/auditcore/biblio.py">biblio.py</a>。</p>
 <details class="check" open><summary><b>01</b> 书目占位符 <code>citation.placeholder</code></summary><p>从可切分的参考文献提取原始条目，对照占位编号和待补字段模式。保留匹配片段及条目位置。竞赛或数据集名称可能含类似占位的字符串，回到原页确认其语义。整段未切出时转入书目补查。</p></details>
-<details class="check" open><summary><b>02</b> 多源书目核验 <code>citation.verify</code></summary><p>先消除页边行号干扰，按版面与缩进切分，必要时退回纯文本，再拆题名、年份、作者姓氏、DOI 和 arXiv 编号。<code>_title_links</code> 还能读取题名超链接中的标识符。<code>_verify</code> 先核编号对应的记录，再综合 DBLP、Crossref、arXiv、OpenReview、OpenAlex 和 Semantic Scholar 候选。比较规范化题名、作者覆盖、题名差异和编号冲突。</p></details>
+<details class="check" open><summary><b>02</b> 多源书目核验 <code>citation.verify</code></summary><p>先消除页边行号干扰，按版面与缩进切分，必要时退回纯文本，再拆题名、年份、作者姓氏、DOI 和 arXiv 编号。<code>_title_links</code> 还能读取题名超链接中的 arXiv 与 Hugging Face 标识符。<code>_verify</code> 先核编号对应的记录，再综合 DBLP、Crossref、arXiv、OpenReview、OpenAlex、Semantic Scholar 和 Hugging Face（Models / Datasets / Papers）候选，并支持断连快速熔断与实时重试提示。比较规范化题名、作者覆盖、题名差异和编号冲突。</p></details>
 <p>同题异作者、同作者改名、假题名和错编号的证据不同。编号指向另一篇文章时要显示对应题名。预印本改名、机构署名和短题重名会影响等级。来源覆盖不足记为 <code>unverified</code>。只有满足跨来源覆盖条件才给出 <code>missing</code>，其含义是已查来源没有匹配，仍可能有未被收录的作品。书目真实也不保证正文准确转述了文献。</p>
 <details class="check" open><summary><b>03</b> 撤稿与关注声明 <code>citation.retracted</code></summary><p><a href="../.agents/skills/academic-paper-audit/scripts/auditcore/retraction.py">retraction.py</a> 用 DOI 或规范化题名查询随包索引。联网时可结合候选 DOI 和出版方撤稿通告，部分期刊记录会补查 Crossref。区分撤稿、关注声明和更正。复核作者是否明确讨论撤稿事件，并检查结论是否依赖该工作。离线未命中受索引时效限制。</p></details>
 <h3 id="曲线与散点--3-项">曲线与散点 · 3 项</h3>

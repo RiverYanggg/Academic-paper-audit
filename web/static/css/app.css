@@ -556,6 +556,7 @@ label.f > small { display: block; color: var(--sub); font-size: 0.82rem; margin-
 .tick-row:first-child { border-top: 0; }
 .tick-icon { font-style: normal; text-align: center; font-weight: 700; }
 .tick-icon.ok { color: var(--brand); }
+.tick-icon.running { color: var(--blue); }
 .tick-icon.partial { color: var(--sev-high); }
 .tick-icon.error { color: var(--sev-blocker); }
 .tick-icon.skipped { color: var(--faint); }

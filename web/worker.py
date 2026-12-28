@@ -250,8 +250,36 @@ def run_job(job_dir: Path) -> int:
     ix = Index(paper)
     scan_lock = threading.Lock()
     done_steps = [0]
+    last_ev_flush = [0.0]
     total_steps = max(1, len(sel))
     scan_span = 30 if is_full else 75
+
+    def _on_check_start(chk):
+        with scan_lock:
+            step = next((s for s in pg["steps"] if s["id"] == chk.id), None)
+            if step is not None and step["state"] == "wait":
+                step["state"] = "running"
+                atomic_write_json(progress_path, pg)
+
+    def _on_check_event(chk_id: str, payload: dict[str, Any]):
+        msg = str(payload.get("message") or "").strip()
+        if not msg:
+            return
+        now = time.time()
+        should_flush = False
+        with scan_lock:
+            step = next((s for s in pg["steps"] if s["id"] == chk_id), None)
+            if step is not None and step["state"] in ("wait", "running"):
+                step["state"] = "running"
+                step["note"] = msg[:180]
+                if payload.get("log") or (now - last_ev_flush[0] >= 1.0):
+                    last_ev_flush[0] = now
+                    should_flush = True
+                    pg_snap = json.loads(json.dumps(pg))
+        if should_flush:
+            atomic_write_json(progress_path, pg_snap)
+        if payload.get("log"):
+            append_log(log_path, f"  [{chk_id}] {msg}")
 
     def _on_check_done(chk, res):
         with scan_lock:
@@ -281,7 +309,16 @@ def run_job(job_dir: Path) -> int:
         append_log(log_path, f"  [{res.status}] {chk.name} ({res.seconds:.1f}s, {n_med} 条中高等级线索)")
 
     scan_started = time.time()
-    check_results = [c.to_dict() for c in run_checks(prj, only=only, progress=_on_check_done)]
+    check_results = [
+        c.to_dict()
+        for c in run_checks(
+            prj,
+            only=only,
+            progress=_on_check_done,
+            on_start=_on_check_start,
+            on_event=_on_check_event,
+        )
+    ]
     for c in check_results:
         st = c.get("stats") or {}
         if c["check"] == "citation.verify" and c["status"] == "ok" and any(

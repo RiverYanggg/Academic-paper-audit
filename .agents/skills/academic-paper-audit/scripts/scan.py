@@ -1,4 +1,4 @@
-import argparse,json,time
+import argparse,json,sys,time
 from pathlib import Path
 from auditcore.context import Project,Paper
 from auditcore.runner import run_checks
@@ -9,7 +9,10 @@ def scan(pdf,out,online=False,only=None,exclude=None,cache=None):
     if cache: p.config['cache_db']=str(cache)
     prng.search.__kwdefaults__['workers']=2
     started=time.time()
-    checks=[c.to_dict() for c in run_checks(p,only,exclude)]
+    def _cli_ev(cid, payload):
+        if online and payload.get('log') and payload.get('message'):
+            print(f'[{cid}] {payload["message"]}', file=sys.stderr, flush=True)
+    checks=[c.to_dict() for c in run_checks(p,only,exclude,on_event=_cli_ev if online else None)]
     for c in checks:
         st=c['stats']
         if c['check']=='citation.verify' and c['status']=='ok' and any(st.get(k) for k in ('unverified_refs','unparsed_refs','id_unchecked_refs')):

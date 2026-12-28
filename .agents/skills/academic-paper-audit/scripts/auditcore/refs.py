@@ -485,10 +485,12 @@ def parse_ref(idx: int, raw: str, page: int = -1) -> Ref:
     r.authors = _surnames(a)
     low = raw.lower()
     if r.url and not (r.doi or r.arxiv) and re.search(r"(?i)\baccessed\b|\bretrieved\b|last visited|访问", raw):
-        r.kind = "software" if "github" in low else "web"
+        r.kind = "software" if ("github" in low or "huggingface" in low or "hugging face" in low) else "web"
     elif r.url and not (r.doi or r.arxiv) and not re.search(r"(?i)proceedings|conference|journal|transactions|advances in|openreview|aclanthology|arxiv|proc\.", raw):
-        r.kind = "software" if "github" in low else "web"
+        r.kind = "software" if ("github" in low or "huggingface" in low or "hugging face" in low) else "web"
     elif re.search(r"(?i)\bzenodo\b|github\.com|\bversion:? v?\d+\.", raw):
+        r.kind = "software"
+    elif re.search(r"(?i)hugging\s*face|huggingface\.co|hf\.co/", raw) and not (r.doi or r.arxiv) and not re.search(r"(?i)proceedings|conference|journal|transactions|advances in|openreview|arxiv|proc\.", raw):
         r.kind = "software"
     elif re.search(r";\s*[A-Z][^;:]{2,60}:\s*[A-Z][^;:]{2,60},\s*(19|20)\d\d", raw):
         r.kind = "book"
@@ -669,35 +671,45 @@ def refs_from_bib(bibs: dict, cited: set[str] | None) -> list[Ref]:
 
 
 def _title_links(paper, refs: list[Ref]) -> None:
-    """只读取题名上的 arXiv 链接，不访问 PDF 提供的 URL。可见编号优先。"""
-    for p in {r.page for r in refs if r.page >= 0 and not r.arxiv}:
+    """读取题名上的 arXiv 编号与 Hugging Face 链接，不访问其他任意外部 URL。可见编号优先。"""
+    for p in {r.page for r in refs if r.page >= 0 and (not r.arxiv or not r.url)}:
         page = paper.doc[p]
         titles = [(r, norm(r.title)) for r in refs if r.page == p]
         matches = {}
+        hf_matches: dict[int, set[str]] = {}
         words = None
         try:
             links = page.get_links()
         except (RuntimeError, ValueError):
             continue
         for link in links:
-            m = re.fullmatch(r"https?://(?:www\.)?arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?/?",
-                             link.get("uri") or "", re.I)
-            if not m:
+            uri = (link.get("uri") or "").strip()
+            m_ax = re.fullmatch(r"https?://(?:www\.)?arxiv\.org/(?:abs|pdf)/(\d{4}\.\d{4,5})(?:v\d+)?(?:\.pdf)?/?", uri, re.I)
+            m_hf = None if m_ax else re.fullmatch(r"https?://(?:www\.)?(?:huggingface\.co|hf\.co)/([^\s?#]+)", uri, re.I)
+            if not m_ax and not m_hf:
                 continue
             if words is None:
                 words = page.get_text("words")
             box = link["from"]
             anchor = norm(" ".join(w[4] for w in words if box.x0 <= (w[0]+w[2])/2 <= box.x1
                                    and box.y0 <= (w[1]+w[3])/2 <= box.y1))
-            if len(anchor) < 15 or len(anchor.split()) < 3:
-                continue
-            hits = [r for r, title in titles if f" {anchor} " in f" {title} "]
-            if len(hits) == 1:
-                matches.setdefault(hits[0].idx, set()).add(m[1])
+            if m_ax:
+                if len(anchor) < 15 or len(anchor.split()) < 3:
+                    continue
+                hits = [r for r, title in titles if f" {anchor} " in f" {title} "]
+                if len(hits) == 1:
+                    matches.setdefault(hits[0].idx, set()).add(m_ax[1])
+            elif m_hf and len(anchor) >= 4:
+                hits = [r for r, title in titles if (f" {anchor} " in f" {title} " or f" {anchor} " in f" {norm(r.raw)} ")]
+                if len(hits) == 1:
+                    hf_matches.setdefault(hits[0].idx, set()).add(uri.rstrip("/"))
         for r, _ in titles:
             ids = matches.get(r.idx, set())
             if not r.arxiv and len(ids) == 1:
                 r.arxiv = next(iter(ids))
+            hfs = hf_matches.get(r.idx, set())
+            if not r.url and len(hfs) == 1:
+                r.url = next(iter(hfs))
 
 
 def extract_refs(paper) -> tuple[list[Ref], str]:

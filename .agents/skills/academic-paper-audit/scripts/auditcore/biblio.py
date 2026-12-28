@@ -1,4 +1,4 @@
-"""书目检索：arXiv / Crossref / OpenAlex / DBLP / Semantic Scholar。
+"""书目检索：arXiv / Crossref / OpenAlex / DBLP / Semantic Scholar / Hugging Face。
 
 * 只发送参考文献的标题 / DOI / arXiv 编号，不发送论文正文，不携带任何用户身份信息。
 * 所有响应落盘缓存；任何一个源失败都会记录，绝不把"没查到"和"没查成"混为一谈。
@@ -15,6 +15,7 @@ import time
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 import requests
 from rapidfuzz import fuzz
@@ -25,7 +26,9 @@ from .refs import norm
 UA = "preflight-citation-checker/0.1"
 # 各站公开的匿名限额：Crossref 1 次/秒且并发 1；arXiv 3 秒 1 次；OpenAlex 匿名每日约 100 次检索（设 OPENALEX_API_KEY 可提高）
 RATE = {"api.openalex.org": 0.15, "api.crossref.org": 1.05, "api2.openreview.net": 0.6, "export.arxiv.org": 3.1,
-        "api.semanticscholar.org": 1.2, "doi.org": 0.3}
+        "api.semanticscholar.org": 1.2, "doi.org": 0.3, "huggingface.co": 0.25}
+_FAIL_TRIP = 4
+_REQ_TIMEOUT = (8, 20)  # (connect, read) 秒；避免不可达站点单次连接卡死 30s
 
 
 class SourceDown(Exception):
@@ -46,7 +49,7 @@ class Rec:
 
 
 class Http:
-    def __init__(self, cache: Path):
+    def __init__(self, cache: Path, on_event: Callable[[dict], None] | None = None):
         cache.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(cache, check_same_thread=False, timeout=60)
         self.db.execute("create table if not exists c(k text primary key, t real, s int, b text)")
@@ -54,8 +57,28 @@ class Http:
         self.host_lock: dict[str, threading.Lock] = {}
         self.last: dict[str, float] = {}
         self.fail: dict[str, int] = {}
+        self.inflight: dict[str, int] = {}
+        self.down_notified: set[str] = set()
+        self.on_event = on_event
         self.sess = requests.Session()
         self.sess.headers["User-Agent"] = UA
+
+    def _emit(self, kind: str, **data) -> None:
+        if self.on_event is None:
+            return
+        try:
+            self.on_event({"kind": kind, **data})
+        except Exception:
+            pass
+
+    def _trip(self, host: str, reason: str, count: int = 99) -> None:
+        with self.lock:
+            self.fail[host] = max(self.fail.get(host, 0), count)
+            first = host not in self.down_notified
+            if first:
+                self.down_notified.add(host)
+        if first:
+            self._emit("source_down", host=host, reason=reason)
 
     def get(self, url: str, params=None, ttl=30 * 86400, headers=None, tries=3) -> tuple[int, str]:
         k = hashlib.sha256((url + json.dumps(params or {}, sort_keys=True)).encode()).hexdigest()
@@ -64,37 +87,61 @@ class Http:
         if row and time.time() - row[0] < ttl:
             return row[1], row[2]
         host = url.split("/")[2]
-        if self.fail.get(host, 0) >= 8:
+        if self.fail.get(host, 0) >= _FAIL_TRIP:
             raise SourceDown(host)
         with self.lock:
             hl = self.host_lock.setdefault(host, threading.Lock())
+        eff_tries = min(tries, 2) if self.fail.get(host, 0) >= 1 else tries
         err = ""
-        for a in range(tries):
+        for a in range(eff_tries):
+            if self.fail.get(host, 0) >= _FAIL_TRIP:
+                raise SourceDown(host)
             with hl:
                 w = RATE.get(host, 0.3) - (time.time() - self.last.get(host, 0))
                 if w > 0:
                     time.sleep(w)
                 self.last[host] = time.time()
+                with self.lock:
+                    self.inflight[host] = self.inflight.get(host, 0) + 1
                 try:                          # 持锁请求：每个站点并发为 1
-                    r = self.sess.get(url, params=params, timeout=30, headers=headers or {})
+                    r = self.sess.get(url, params=params, timeout=_REQ_TIMEOUT, headers=headers or {})
                 except requests.RequestException as e:
                     r, err = None, type(e).__name__
+                finally:
+                    with self.lock:
+                        cur = self.inflight.get(host, 1) - 1
+                        if cur <= 0:
+                            self.inflight.pop(host, None)
+                        else:
+                            self.inflight[host] = cur
             if r is None:
-                time.sleep(1.5 * (a + 1))
+                if a + 1 < eff_tries:
+                    wait_s = 1.5 * (a + 1)
+                    self._emit("retry", host=host, attempt=a + 2, tries=eff_tries, wait=wait_s, reason=err)
+                    time.sleep(wait_s)
                 continue
             if r.status_code in (200, 404, 400):
                 with self.lock:
                     self.db.execute("insert or replace into c values(?,?,?,?)", (k, time.time(), r.status_code, r.text))
                     self.db.commit()
-                self.fail[host] = 0
+                    self.fail[host] = 0
                 return r.status_code, r.text
             err = str(r.status_code)
             ra = float(r.headers.get("Retry-After", 0) or 0) if (r.headers.get("Retry-After") or "0").replace(".", "").isdigit() else 0
-            if ra > 120:                      # 日额度用尽，本次运行不再尝试
-                self.fail[host] = 99
+            low_body = (r.text or "")[:300].lower()
+            quota_exhausted = r.status_code == 429 and ("insufficient budget" in low_body or "daily" in low_body or "quota" in low_body)
+            if ra > 120 or quota_exhausted:   # 日额度用尽，本次运行不再尝试
+                self._trip(host, "限额已用尽" if quota_exhausted else f"限流 Retry-After={int(ra)}s")
                 raise SourceDown(f"{host}: 限额已用尽")
-            time.sleep(min(20, ra or 2.5 * (a + 1)))
-        self.fail[host] = self.fail.get(host, 0) + 1
+            if a + 1 < eff_tries:
+                wait_s = min(12.0, ra or (1.5 if self.fail.get(host, 0) >= 1 else 2.5) * (a + 1))
+                self._emit("retry", host=host, attempt=a + 2, tries=eff_tries, wait=wait_s, reason=f"HTTP {err}")
+                time.sleep(wait_s)
+        with self.lock:
+            n_fail = self.fail.get(host, 0) + 1
+            self.fail[host] = n_fail
+        if n_fail >= _FAIL_TRIP:
+            self._trip(host, err, count=n_fail)
         raise SourceDown(f"{host}: {err}")
 
 
@@ -104,9 +151,16 @@ def _last(name: str) -> str:
     return norm(n)
 
 
+def hf_clean_title(title: str) -> str:
+    """剥离 Hugging Face Model/Dataset Card 引用常见的尾缀，便于匹配仓库 slug。"""
+    t = re.sub(r"(?i)\s*(?:[-:|·,]\s*)?(?:model\s+card|dataset\s+card|system\s+card|on\s+hugging\s*face|hugging\s*face(?:\s+(?:model|dataset|card|hub))?)\s*$", "", title or "").strip()
+    t = re.sub(r"(?i)\s+(?:model\s+card|dataset\s+card|system\s+card)\s*$", "", t).strip()
+    return t.strip(" .,:;\"“”")
+
+
 class Biblio:
-    def __init__(self, cache: Path):
-        self.h = Http(cache)
+    def __init__(self, cache: Path, on_event: Callable[[dict], None] | None = None):
+        self.h = Http(cache, on_event=on_event)
         self.s2key = os.environ.get("S2_API_KEY", "")
         self.oakey = os.environ.get("OPENALEX_API_KEY", "")
         self.mailto = os.environ.get("PREFLIGHT_MAILTO", "")     # 仅当用户主动设置时才附带（Crossref 礼貌池）
@@ -317,6 +371,110 @@ class Biblio:
             e = p.get("externalIds") or {}
             out.append(Rec(p.get("title") or "", [_last(n) for n in names], p.get("year"), (e.get("DOI") or "").lower(), e.get("ArXiv", ""),
                            "SemanticScholar", p.get("url", ""), names=names))
+        return out
+
+    @staticmethod
+    def _hf_hub_rec(item: dict, kind: str = "models") -> Rec | None:
+        repo_id = str(item.get("id") or item.get("modelId") or "").strip()
+        if not repo_id:
+            return None
+        owner = str(item.get("author") or (repo_id.split("/")[0] if "/" in repo_id else "")).strip()
+        slug = repo_id.split("/")[-1]
+        ts = str(item.get("createdAt") or item.get("lastModified") or "")[:4]
+        year = int(ts) if ts.isdigit() else None
+        aid = ""
+        for tag in item.get("tags") or []:
+            m = re.fullmatch(r"arxiv:(\d{4}\.\d{4,5})", str(tag).strip(), re.I)
+            if m:
+                aid = m.group(1)
+                break
+        prefix = "datasets/" if kind == "datasets" else ("spaces/" if kind == "spaces" else "")
+        return Rec(
+            slug,
+            [_last(owner)] if owner else [],
+            year,
+            arxiv=aid,
+            source="HuggingFace",
+            url=f"https://huggingface.co/{prefix}{repo_id}",
+            names=[owner] if owner else [],
+        )
+
+    @staticmethod
+    def _hf_paper_rec(item: dict) -> Rec | None:
+        p = item.get("paper") if isinstance(item.get("paper"), dict) else item
+        pid = str(p.get("id") or "").strip()
+        title = str(p.get("title") or item.get("title") or "").strip()
+        if not title:
+            return None
+        names = []
+        for a in p.get("authors") or []:
+            n = str(a.get("name") or (a.get("user") or {}).get("fullname") or "").strip()
+            if n:
+                names.append(n)
+        pub = str(p.get("publishedAt") or "")[:4]
+        aid = pid if re.fullmatch(r"\d{4}\.\d{4,5}", pid) else ""
+        return Rec(
+            title,
+            [_last(n) for n in names],
+            int(pub) if pub.isdigit() else None,
+            arxiv=aid,
+            source="HuggingFace(Papers)",
+            url=f"https://huggingface.co/papers/{pid}" if pid else "",
+            names=names,
+        )
+
+    def huggingface(self, title: str, raw: str = "", url: str = "") -> list[Rec]:
+        """检索 Hugging Face Hub（Models / Datasets / Papers）。"""
+        out: list[Rec] = []
+        seen: set[str] = set()
+
+        def add(rec: Rec | None) -> None:
+            if rec and rec.title:
+                key = f"{rec.source}|{rec.url}|{norm(rec.title)}"
+                if key not in seen:
+                    seen.add(key)
+                    out.append(rec)
+
+        # 1. 若已知 huggingface.co / hf.co URL，先直查对应实体
+        m_url = re.search(r"https?://(?:www\.)?(?:huggingface\.co|hf\.co)/([^\s?#]+)", url or raw, re.I)
+        if m_url:
+            parts = [p for p in m_url.group(1).strip("/").split("/") if p]
+            if len(parts) >= 2 and parts[0].lower() == "papers" and re.fullmatch(r"\d{4}\.\d{4,5}", parts[1]):
+                s, txt = self.h.get(f"https://huggingface.co/api/papers/{parts[1]}")
+                if s == 200:
+                    add(self._hf_paper_rec(json.loads(txt)))
+            elif len(parts) >= 3 and parts[0].lower() in ("datasets", "spaces"):
+                kind = parts[0].lower()
+                s, txt = self.h.get(f"https://huggingface.co/api/{kind}/{parts[1]}/{parts[2]}")
+                if s == 200:
+                    add(self._hf_hub_rec(json.loads(txt), kind))
+            elif len(parts) >= 2 and parts[0].lower() not in ("blog", "docs", "learn", "models", "datasets", "papers", "spaces", "collections", "organizations"):
+                for kind in ("models", "datasets"):
+                    s, txt = self.h.get(f"https://huggingface.co/api/{kind}/{parts[0]}/{parts[1]}")
+                    if s == 200:
+                        add(self._hf_hub_rec(json.loads(txt), kind))
+                        break
+
+        # 2. 按清洗后的标题搜 Models / Datasets
+        q = hf_clean_title(title)[:160]
+        if q and len(norm(q)) >= 3:
+            s, txt = self.h.get("https://huggingface.co/api/models", {"search": q, "limit": 5})
+            if s == 200:
+                for it in json.loads(txt):
+                    add(self._hf_hub_rec(it, "models"))
+            if "dataset" in (raw or "").lower() or not out:
+                s, txt = self.h.get("https://huggingface.co/api/datasets", {"search": q, "limit": 5})
+                if s == 200:
+                    for it in json.loads(txt):
+                        add(self._hf_hub_rec(it, "datasets"))
+
+        # 3. 若未命中且像论文标题，补充检索 Hugging Face Papers
+        if not out and len(norm(title).split()) >= 3:
+            s, txt = self.h.get("https://huggingface.co/api/papers/search", {"q": title[:200], "limit": 5})
+            if s == 200:
+                for it in json.loads(txt):
+                    add(self._hf_paper_rec(it))
+
         return out
 
     def author_works(self, author_surname: str, year: int | None = None, title_hint: str = "") -> list[Rec]:

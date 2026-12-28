@@ -29,7 +29,7 @@ def _image_pages(prj) -> list[int]:
 
 
 def run_checks(prj: Project, only: list[str] | None = None, exclude: list[str] | None = None,
-               progress=lambda *_: None) -> list[CheckResult]:
+               progress=lambda *_: None, on_start=None, on_event=None) -> list[CheckResult]:
     checks = load_all()
     bad = [o for o in (only or []) + (exclude or []) if not any(c.startswith(o) for c in checks)]
     if bad:                     # 写错检查名不能悄悄变成"什么都没查"
@@ -37,10 +37,17 @@ def run_checks(prj: Project, only: list[str] | None = None, exclude: list[str] |
     sel = [c for c in checks.values()
            if in_scope(c.id, prj.scope) and (not only or any(c.id.startswith(o) for o in only))
            and not (exclude and any(c.id.startswith(o) for o in exclude))]
+    if on_event is not None:
+        prj.__dict__["_progress_cb"] = on_event
 
     def run(c):
         r = CheckResult(c.id, c.name, "ok", required=c.required)
         t = time.time()
+        if on_start is not None:
+            try:
+                on_start(c)
+            except Exception:
+                pass
         try:
             if c.network and prj.offline and not c.offline_ok:
                 raise Skip("离线模式，未联网核验")

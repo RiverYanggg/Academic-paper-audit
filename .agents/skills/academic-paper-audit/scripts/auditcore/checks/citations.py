@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from .. import retraction
-from ..biblio import Biblio, Rec, SourceDown, title_diff, title_flip, title_sim
+from ..biblio import Biblio, Rec, SourceDown, hf_clean_title, title_diff, title_flip, title_sim
 from ..context import Project
 from ..models import CheckResult, Finding, Severity
 from ..refs import Ref, coverage, extract_refs, norm
@@ -143,6 +144,31 @@ def _misspelt(r: Ref, c: Rec) -> list[str]:
     return bad
 
 
+def _is_hf_ref(r: Ref) -> bool:
+    low = r.raw.lower()
+    ulow = (r.url or "").lower()
+    return "huggingface" in low or "hugging face" in low or "huggingface.co" in ulow or "hf.co/" in ulow
+
+
+def _cand_title_sim(r: Ref, c: Rec) -> float:
+    s = title_sim(r.title, c.title)
+    if c.source == "HuggingFace":
+        core = hf_clean_title(r.title)
+        if core:
+            s = max(s, title_sim(core, c.title))
+            if c.names:
+                s = max(s, title_sim(core, f"{c.names[0]} {c.title}"))
+    return s
+
+
+def _cand_title_diff(r: Ref, c: Rec) -> list[str]:
+    if c.source == "HuggingFace":
+        core = hf_clean_title(r.title)
+        if core:
+            return title_diff(core, c.title)
+    return title_diff(r.title, c.title)
+
+
 def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
     """返回 verdict: ok | authors | altered | missing | wrong_id | web | unverified"""
     out = {"ref": r, "cands": [], "tried": [], "id_rec": None, "id_issue": ""}
@@ -203,18 +229,27 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
                     out["id_rec"] = rec
 
     def good():
-        g = [c for c in cands if title_sim(r.title, c.title) >= 90 or _in_raw(r, c)]
+        g = [c for c in cands if _cand_title_sim(r, c) >= 90 or _in_raw(r, c)]
         return any(author_overlap(r, c)[0] >= 0.75 for c in g)
 
     # 没写出处、但明显是论文（多位作者 + 长题名）：仍按论文核验
+    hf_ref = _is_hf_ref(r)
+    hf_card_hint = hf_ref or bool(re.search(r"(?i)\b(?:model|dataset|system)\s+card\b", r.raw))
     paperlike = r.kind == "misc" and len(r.authors) >= 2 and len(norm(r.title).split()) >= 5
-    if len(norm(r.title).split()) >= 2 and not good():
-        # 本地 DBLP 最快且不外发；其余按覆盖面与限额排序
-        plan = [("DBLP", bib.dblp, r.title), ("Crossref", bib.crossref, r.raw if len(r.raw) < 400 else r.title),
-                ("arXiv", lambda t: bib.arxiv_title(t, r.authors[0].split()[-1] if r.authors else ""), r.title), ("OpenReview", bib.openreview, r.title),
-                ("OpenAlex", bib.openalex, r.title), ("SemanticScholar", bib.s2, r.title)]
+    if (len(norm(r.title).split()) >= 2 or hf_ref) and not good():
+        # 本地 DBLP 最快且不外发；Hugging Face 明确来源先查 HF Hub / Papers；其余按覆盖面与限额排序
+        plan = [("DBLP", bib.dblp, r.title)]
+        if hf_ref:
+            plan.append(("HuggingFace", lambda t: bib.huggingface(t, r.raw, r.url), r.title))
+        plan += [("Crossref", bib.crossref, r.raw if len(r.raw) < 400 else r.title),
+                 ("arXiv", lambda t: bib.arxiv_title(t, r.authors[0].split()[-1] if r.authors else ""), r.title),
+                 ("OpenReview", bib.openreview, r.title),
+                 ("OpenAlex", bib.openalex, r.title),
+                 ("SemanticScholar", bib.s2, r.title)]
+        if not hf_ref and hf_card_hint:
+            plan.append(("HuggingFace", lambda t: bib.huggingface(t, r.raw, r.url), r.title))
         for name, fn, arg in plan:
-            titled = any(title_sim(r.title, c.title) >= 90 for c in cands)
+            titled = any(_cand_title_sim(r, c) >= 90 for c in cands)
             if titled and name in ("OpenReview", "OpenAlex", "SemanticScholar") and len(out["tried"]) >= 3:
                 break                              # 题名已确认存在，只是作者不符，三个源足够
             if (r.kind in ("web", "software") or r.kind == "misc" and not paperlike) and name in ("OpenReview", "OpenAlex", "SemanticScholar"):
@@ -225,7 +260,7 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
                 cands.extend(c for c in v if c.names)
                 if good():
                     break
-    if out["tried"] and not any(title_sim(r.title, c.title) >= 90 for c in cands) and "Crossref" in out["tried"] and len(r.raw) < 400 \
+    if out["tried"] and not any(_cand_title_sim(r, c) >= 90 for c in cands) and "Crossref" in out["tried"] and len(r.raw) < 400 \
             and not (r.kind in ("web", "software") or r.kind == "misc" and not paperlike):
         cands += attempt("Crossref", bib.crossref, r.title) or []      # 整条检索没中，再按题名查一次，避免误判
     out["tried"] = list(dict.fromkeys(out["tried"]))
@@ -234,7 +269,7 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
     # 选最佳
     best, bs = None, (-1.0, -1.0)
     for c in cands:
-        s = title_sim(r.title, c.title)
+        s = _cand_title_sim(r, c)
         ov = author_overlap(r, c)[0]
         nt = norm(c.title)
         if _in_raw(r, c) or nt in norm(r.raw) and len(nt) >= 8 and ov >= 0.75 and r.authors:
@@ -250,7 +285,7 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
     enough = bool(T & {"Crossref", "OpenAlex", "SemanticScholar"}) and len(T & {"DBLP", "arXiv", "OpenReview"}) >= 1 and \
         len(T & {"Crossref", "OpenAlex", "SemanticScholar", "DBLP", "arXiv", "OpenReview"}) >= 3
     def tsim(c):          # 与上面同一口径：题名完整出现在条目原文里也算吻合
-        return 97.0 if _in_raw(r, c) else title_sim(r.title, c.title)
+        return 97.0 if _in_raw(r, c) else _cand_title_sim(r, c)
 
     if "Crossref" not in T and not r.arxiv and not _COVERED.search(r.raw.replace(r.title, " ")):
         enough = False                             # 期刊文章以 Crossref 收录最全，它没响应时不能说“查无此文”
@@ -263,7 +298,7 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
         out["verdict"], out["known"], out["best"] = "ok", known, None
     elif not out["tried"] and not best and not out["id_issue"]:
         out["verdict"] = "unparsed" if r.kind not in ("web", "software") else "web"
-    elif best and s >= 90 and not (ov < 0.5 and r.authors and s < 97 and title_diff(r.title, best.title)):
+    elif best and s >= 90 and not (ov < 0.5 and r.authors and s < 97 and _cand_title_diff(r, best)):
         org = len(best.names) == 1 and (_ORG.search(norm(best.names[0])) or len(norm(best.names[0]).split()) >= 4 or norm(best.names[0]) in norm(best.title))
         out["verdict"] = "ok" if ov >= 0.5 or not r.authors or org else "authors"      # 数据库只登记了机构作者，无从比对
         # 列出的作者大多对，但混入多个不存在的人
@@ -273,10 +308,10 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
         out["miss"] = miss
         if out["verdict"] == "ok":
             same = [c for c in cands if tsim(c) >= 90]
-            out["diff"] = min((title_diff(r.title, c.title) for c in same), key=len, default=[])
+            out["diff"] = min((_cand_title_diff(r, c) for c in same), key=len, default=[])
             full = [c for c in same if len(c.names) >= len(r.authors)]          # 数据库作者表至少和引用一样长才可比
             one = min((author_overlap(r, c)[1] for c in full), key=len, default=[])
-            flips = [title_flip(r.title, c.title) for c in same]
+            flips = [title_flip(r.title, c.title) for c in same if c.source != "HuggingFace"]
             out["flip"] = "" if not all(flips) else min(flips, key=len, default="")
             if out["diff"] and s < 97 or out["flip"]:
                 out["verdict"] = "altered"
@@ -319,8 +354,8 @@ def verify_all(prj: Project, res: CheckResult):
         return _verify_all(prj)
 
 
-def _bib(prj) -> Biblio:
-    return Biblio(Path(prj.config["cache_db"]) if prj.config.get("cache_db") else prj.workdir / "biblio_cache.sqlite")
+def _bib(prj, on_event=None) -> Biblio:
+    return Biblio(Path(prj.config["cache_db"]) if prj.config.get("cache_db") else prj.workdir / "biblio_cache.sqlite", on_event=on_event)
 
 
 def _verify_all(prj: Project):
@@ -328,17 +363,110 @@ def _verify_all(prj: Project):
     if c is not None:
         return c
     refs, _ = get_refs(prj)
-    bib = _bib(prj)
+    cb = prj.__dict__.get("_progress_cb")
+    total = len(refs)
+    prog_lock = threading.Lock()
+    t0 = time.time()
+    state = {"done": 0, "last_emit": 0.0, "last_log": t0, "last_retry": {}, "finished": False}
+
+    def emit(kind: str, message: str, log: bool = False) -> None:
+        if cb is None:
+            return
+        try:
+            cb("citation.verify", {"kind": kind, "message": message, "done": state["done"], "total": total, "log": log})
+        except Exception:
+            pass
+
+    def _net_down() -> list[str]:
+        return sorted(d for d in down if "DBLP" not in d)
+
+    def _format_progress(done_n: int) -> str:
+        elapsed = int(time.time() - t0)
+        parts = [f"核验进度 {done_n}/{total}（{elapsed}s）"]
+        active = sorted(bib.h.inflight.keys())
+        if active:
+            parts.append(f"正在等待：{'、'.join(active)}")
+        nd = _net_down()
+        if nd:
+            parts.append(f"已熔断跳过：{'、'.join(nd)}")
+        return " · ".join(parts)
+
+    def on_http_event(ev: dict) -> None:
+        kind = ev.get("kind")
+        host = ev.get("host", "")
+        if kind == "retry":
+            now = time.time()
+            with prog_lock:
+                prev = state["last_retry"].get(host, 0.0)
+                if now - prev < 8.0 and ev.get("attempt", 0) <= 2:
+                    return
+                state["last_retry"][host] = now
+                state["last_log"] = now
+            msg = f"来源 {host} 响应异常（{ev.get('reason', '')}），正等待 {ev.get('wait', 0):.0f}s 后第 {ev.get('attempt')}/{ev.get('tries')} 次重试…"
+            emit("retry", f"已核 {state['done']}/{total} · {msg}", log=True)
+        elif kind == "source_down":
+            with prog_lock:
+                state["last_log"] = time.time()
+            msg = f"来源 {host} 已自动熔断（{ev.get('reason', '不可达')}），剩余文献将跳过该来源并继续使用其他数据源"
+            emit("source_down", f"已核 {state['done']}/{total} · {msg}", log=True)
+
+    bib = _bib(prj, on_event=on_http_event)
     down: set = set()
     ax: dict = {}
+    emit("start", f"开始联网核验 {total} 条参考文献…", log=total >= 10)
     ids = [r.arxiv for r in refs if r.arxiv]
     if ids:
+        emit("progress", f"正在批量核验 {len(ids)} 条 arXiv 编号…", log=True)
         try:
             ax = bib.arxiv_ids(ids)
         except SourceDown as e:
             down.add(str(e).split(":")[0])
-    with ThreadPoolExecutor(6) as ex:
-        out = list(ex.map(lambda r: _verify(r, bib, ax, down), refs))
+
+    # 后台看门狗：即使某一步卡在慢请求里（如 Crossref 连续等待），每 10 秒也会同步一次当前等待来源与耗时
+    stop_watch = threading.Event()
+
+    def _watchdog() -> None:
+        while not stop_watch.wait(5.0):
+            now = time.time()
+            with prog_lock:
+                if state["finished"]:
+                    return
+                due_log = (now - state["last_log"]) >= 12.0
+                due_note = (now - state["last_emit"]) >= 4.0
+                if due_log:
+                    state["last_log"] = now
+                if due_note:
+                    state["last_emit"] = now
+                d = state["done"]
+            if due_log or due_note:
+                emit("progress", _format_progress(d), log=due_log)
+
+    if cb is not None and total > 0:
+        threading.Thread(target=_watchdog, daemon=True, name="citation-progress-watch").start()
+
+    def run_one(r: Ref) -> dict:
+        res_one = _verify(r, bib, ax, down)
+        now = time.time()
+        with prog_lock:
+            state["done"] += 1
+            d = state["done"]
+            due_log = d < total and (now - state["last_log"]) >= 12.0
+            should_note = d == total or due_log or (now - state["last_emit"]) >= 2.0
+            if due_log:
+                state["last_log"] = now
+            if should_note:
+                state["last_emit"] = now
+        if should_note:
+            emit("progress", _format_progress(d), log=due_log)
+        return res_one
+
+    try:
+        with ThreadPoolExecutor(6) as ex:
+            out = list(ex.map(run_one, refs))
+    finally:
+        with prog_lock:
+            state["finished"] = True
+        stop_watch.set()
     prj.__dict__["_verified"] = (out, down)
     return out, down
 
