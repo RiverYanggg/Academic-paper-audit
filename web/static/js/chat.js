@@ -1,9 +1,22 @@
-// Editorial Follow-up Q&A Chat linked to current job, finding chip, and PDF page jumps.
-// Uses pure-DOM renderMarkdown for AI replies and incremental in-place streaming updates.
+// Multi-Session Editorial "问问 AI" Chat linked to current job, finding chip, and PDF page jumps.
+// Features a clean 38px session switcher bar (.chat-bar) + "+ 新对话", pure-DOM renderMarkdown
+// for AI replies, and race-safe incremental streaming updates.
 import { api, busy, toast } from './api.js';
-import { SEV_META, h, renderMarkdown, set, sevLabel } from './dom.js';
+import { SEV_META, h, popMenu, renderMarkdown, set, sevLabel } from './dom.js';
+
+function fmtShortTime(ts) {
+  if (!ts) return '';
+  const d = new Date(typeof ts === 'number' ? (ts > 1e12 ? ts : ts * 1000) : ts);
+  if (Number.isNaN(d.getTime())) return '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
 
 export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
+  const encJob = encodeURIComponent(jobId);
+  let sessions = [];
+  let activeSessionId = null;
   let messages = [];
   let available = true;
   let about = null;
@@ -13,21 +26,74 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
   let timer = null;
   let lastSig = '';
   let renderedCount = 0;
+  let reqEpoch = 0;
+
+  // 38px Multi-Session Bar (.chat-bar)
+  const sessLabelEl = h('span.chat-sess-label', '新对话');
+  const sessCountEl = h('span.faint.xs.num', { hidden: true });
+  const sessTrigger = h('button.chat-sess-btn', {
+    type: 'button',
+    title: '切换或管理历史对话',
+  }, sessLabelEl, sessCountEl, h('span.faint.xs', '▾'));
+
+  const sessPop = popMenu(sessTrigger, close => {
+    if (!sessions.length) {
+      return h('div.sub.xs', { style: 'padding:.35rem .5rem' }, '暂无历史对话，发送首条问题将自动创建会话。');
+    }
+    return [
+      h('div.pop-head', `历史会话 (${sessions.length})`),
+      sessions.map(s => {
+        const isCur = s.id === activeSessionId;
+        const meta = [
+          `${s.message_count || 0} 条`,
+          fmtShortTime(s.updated || s.created),
+        ].filter(Boolean).join(' · ');
+        return h('div.chat-sess-row' + (isCur ? '.active' : ''),
+          h('span.dot' + (isCur ? '.ok' : '')),
+          h('button.chat-sess-main', {
+            type: 'button',
+            onclick: () => {
+              close();
+              if (s.id !== activeSessionId) switchSession(s.id);
+            },
+          },
+            h('span.chat-sess-title', s.title || '新对话'),
+            h('span.chat-sess-meta', meta)),
+          h('button.chat-sess-del', {
+            type: 'button',
+            title: '删除此会话',
+            'aria-label': `删除会话 ${s.title || '新对话'}`,
+            onclick: e => {
+              e.stopPropagation();
+              deleteSession(s.id, close);
+            },
+          }, '×'));
+      }),
+    ];
+  }, { align: 'left', wide: true });
+
+  const newSessBtn = h('button.btn.soft.xs', {
+    type: 'button',
+    title: '开启一段全新的 AI 对话',
+    onclick: () => createNewSession(),
+  }, '+ 新对话');
+
+  const sessionBar = h('div.chat-bar', sessPop.wrap, newSessBtn);
 
   const log = h('div.chat-l', { tabIndex: 0, 'aria-live': 'polite' });
   const chipWrap = h('div');
   const ta = h('textarea', {
     rows: 1,
     maxLength: 4000,
-    placeholder: '围绕这篇论文或核查发现提问（Enter 发送，Shift+Enter 换行）',
-    'aria-label': '输入追问问题',
+    placeholder: '围绕这篇论文或核查发现向 AI 提问（Enter 发送，Shift+Enter 换行）',
+    'aria-label': '向 AI 提问',
   });
   const sendBtn = h('button.send', { type: 'button', 'aria-label': '发送' }, '↑');
   const composer = h('div.chat-c',
     chipWrap,
     h('div.chat-i', ta, sendBtn),
     h('p.faint.xs', { style: 'margin-top:.36rem;text-align:center' }, 'AI 回答仅供参考，修改论文前请回到原文与原始数据亲自核实。'));
-  const el = h('div.chat', log, composer);
+  const el = h('div.chat', sessionBar, log, composer);
 
   const isRunning = () => messages.length > 0 && messages[messages.length - 1].state === 'running';
 
@@ -46,8 +112,23 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
     : [
         '哪几个高危问题最应该优先处理？',
         '摘要和正文表格里的关键数字是否全部一致？',
-        '本次核查有哪些未覆盖缺口需要我人工补查？',
+        '本次核查有哪些盲区需要我投稿前人工补查？',
       ];
+
+  function paintSessionBar() {
+    const cur = sessions.find(s => s.id === activeSessionId);
+    const rawTitle = cur?.title || '新对话';
+    sessLabelEl.textContent = rawTitle.length > 16 ? rawTitle.slice(0, 16) + '…' : rawTitle;
+    sessLabelEl.title = rawTitle;
+    if (sessions.length > 1) {
+      sessCountEl.hidden = false;
+      sessCountEl.textContent = `(${sessions.length})`;
+    } else {
+      sessCountEl.hidden = true;
+      sessCountEl.textContent = '';
+    }
+    newSessBtn.disabled = !available || isRunning();
+  }
 
   function buildMessageNode(m, idx) {
     if (m.role === 'user') {
@@ -107,6 +188,7 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
     sendBtn.textContent = isRunning() ? '■' : '↑';
     sendBtn.setAttribute('aria-label', isRunning() ? '停止生成' : '发送问题');
     sendBtn.classList.toggle('stop', isRunning());
+    paintSessionBar();
     autoGrow();
   }
 
@@ -116,10 +198,11 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
     if (!available) {
       renderedCount = 0;
       set(log, h('div.chat-0',
-        h('h2', '追问对话暂未启用'),
+        h('h2', '问问 AI 暂未启用'),
         h('p.sub.small', '当前环境未检测到可用的 AI 审稿引擎。请先在首页右上角「环境状态」中检查引擎配置后刷新页面。')));
       set(chipWrap);
       ta.disabled = true;
+      paintSessionBar();
       autoGrow();
       return;
     }
@@ -130,9 +213,8 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
       renderedCount = 0;
       set(log, h('div.chat-0',
         h('h2', about ? '想进一步探讨这条发现？' : '对核查结果有疑问？'),
-        h('p.sub.small', '可以追问问题依据、修改建议或定位原文页码。回答中的 p.N / 第N页 可直接点击跳转左侧原文。')));
+        h('p.sub.small', '可以询问问题依据、修改建议或定位原文页码。回答中的 p.N / 第N页 可直接点击跳转左侧原文。')));
     } else {
-      // Incremental in-place update when only the tail message changed
       const existingNodes = log.querySelectorAll(':scope > .me, :scope > .ai');
       if (renderedCount > 0 && existingNodes.length === renderedCount && messages.length >= renderedCount) {
         const lastIdx = renderedCount - 1;
@@ -154,21 +236,26 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
   }
 
   const ingest = res => {
+    if (Array.isArray(res?.sessions)) sessions = res.sessions;
+    if ('session_id' in (res || {})) activeSessionId = res.session_id || null;
     messages = res?.messages || [];
     if (typeof res?.available === 'boolean') available = res.available;
     else if (typeof getData()?.chat_available === 'boolean') available = getData().chat_available;
-    lastSig = JSON.stringify([available, messages]);
+    lastSig = JSON.stringify([activeSessionId, available, messages]);
     loaded = true;
   };
 
   function poll() {
     clearTimeout(timer);
     if (dead || !isRunning()) return;
+    const pollSid = activeSessionId;
+    const epoch = reqEpoch;
     timer = setTimeout(async () => {
       try {
-        const res = await api(`/jobs/${encodeURIComponent(jobId)}/chat`);
-        if (dead) return;
-        const sig = JSON.stringify([res?.available, res?.messages || []]);
+        const qs = pollSid ? `?session_id=${encodeURIComponent(pollSid)}` : '';
+        const res = await api(`/jobs/${encJob}/chat${qs}`);
+        if (dead || epoch !== reqEpoch || pollSid !== activeSessionId) return;
+        const sig = JSON.stringify([res?.session_id || null, res?.available, res?.messages || []]);
         if (sig !== lastSig) {
           ingest(res);
           paint(undefined);
@@ -176,8 +263,63 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
       } catch {
         // transient network hiccup
       }
-      poll();
+      if (!dead && epoch === reqEpoch && pollSid === activeSessionId) poll();
     }, 800);
+  }
+
+  async function switchSession(sid) {
+    reqEpoch++;
+    const epoch = reqEpoch;
+    clearTimeout(timer);
+    renderedCount = 0;
+    activeSessionId = sid;
+    about = null;
+    paintSessionBar();
+    try {
+      const res = await api(`/jobs/${encJob}/chat?session_id=${encodeURIComponent(sid)}`);
+      if (dead || epoch !== reqEpoch) return;
+      ingest(res);
+      paint(true);
+      poll();
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+
+  async function createNewSession() {
+    if (isRunning() || !available) return;
+    await busy(newSessBtn, async () => {
+      reqEpoch++;
+      const epoch = reqEpoch;
+      clearTimeout(timer);
+      const res = await api(`/jobs/${encJob}/chat/sessions`, {});
+      if (dead || epoch !== reqEpoch) return;
+      renderedCount = 0;
+      about = null;
+      ingest(res);
+      paint(true);
+      ta.focus({ preventScroll: true });
+      toast('已开启新对话');
+    });
+  }
+
+  async function deleteSession(sid, closeMenu) {
+    try {
+      reqEpoch++;
+      const epoch = reqEpoch;
+      clearTimeout(timer);
+      const res = await api(`/jobs/${encJob}/chat/sessions/${encodeURIComponent(sid)}`, undefined, 'DELETE');
+      if (dead || epoch !== reqEpoch) return;
+      renderedCount = 0;
+      about = null;
+      ingest(res);
+      closeMenu?.();
+      paint(true);
+      poll();
+      toast('已删除对话');
+    } catch (e) {
+      toast(e.message, true);
+    }
   }
 
   async function send(textArg) {
@@ -186,10 +328,14 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
     const saved = ta.value;
     ta.value = '';
     autoGrow();
+    reqEpoch++;
+    const epoch = reqEpoch;
     try {
       const payload = { text: q, page: getPage?.() || 1 };
+      if (activeSessionId) payload.session_id = activeSessionId;
       if (about?.fingerprint) payload.fingerprint = about.fingerprint;
-      const res = await api(`/jobs/${encodeURIComponent(jobId)}/chat`, payload);
+      const res = await api(`/jobs/${encJob}/chat`, payload);
+      if (dead || epoch !== reqEpoch) return;
       about = null;
       ingest(res);
       paint(true);
@@ -204,7 +350,8 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
   sendBtn.onclick = () => {
     if (isRunning()) {
       busy(sendBtn, async () => {
-        const res = await api(`/jobs/${encodeURIComponent(jobId)}/chat/stop`, {});
+        const body = activeSessionId ? { session_id: activeSessionId } : {};
+        const res = await api(`/jobs/${encJob}/chat/stop`, body);
         ingest(res);
         paint(false);
       });
@@ -229,7 +376,7 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
     if (loadPromise) return loadPromise;
     loadPromise = (async () => {
       try {
-        const res = await api(`/jobs/${encodeURIComponent(jobId)}/chat`);
+        const res = await api(`/jobs/${encJob}/chat`);
         ingest(res);
       } catch (e) {
         available = false;
@@ -275,6 +422,7 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
     destroy() {
       dead = true;
       clearTimeout(timer);
+      sessPop.destroy();
     },
   };
 }

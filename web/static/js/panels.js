@@ -139,6 +139,7 @@ export function createFindingsPanel(actions) {
     sort: 'severity',
   };
   const triageDrafts = new Map();
+  const noteOpenFps = new Set();
   const cardMap = new Map(); // fp -> { card, headBtn, triTag, finding }
 
   const getTriage = f => (D?.triage || {})[f.fingerprint] || f.triage || { status: 'open', note: '' };
@@ -215,7 +216,7 @@ export function createFindingsPanel(actions) {
       ],
       h('div.pop-head', '处理状态'),
       h('div.chips',
-        [['', '全部'], ['open', '待处理'], ['resolved', '已解决'], ['dismissed', '误报忽略']].map(([k, zh]) =>
+        [['', '全部'], ['open', '待处理'], ['resolved', '已解决'], ['dismissed', '忽略误报']].map(([k, zh]) =>
           h('button.chip' + (state.triageF === k ? '.on' : ''), {
             type: 'button',
             onclick: () => applyAndRefresh(() => { state.triageF = k; }),
@@ -292,9 +293,9 @@ export function createFindingsPanel(actions) {
           onclick: () => {
             summaryExpanded = !summaryExpanded;
             paintSummaryBody();
-            toggleBtn.textContent = summaryExpanded ? '收起 ▴' : '展开完整综述 ▾';
+            toggleBtn.textContent = summaryExpanded ? '收起 ▴' : '展开综述 ▾';
           },
-        }, summaryExpanded ? '收起 ▴' : '展开完整综述 ▾')
+        }, summaryExpanded ? '收起 ▴' : '展开综述 ▾')
       : null;
 
     const pillsWrap = all.length > 0
@@ -401,15 +402,21 @@ export function createFindingsPanel(actions) {
     const fp = f.fingerprint;
     const tr = getTriage(f);
     const trSt = tr.status || 'open';
-    const idx = visibleFps.indexOf(fp);
     const statedPage = extractPageFromLocation(f.location, f.page);
-    const draftNote = triageDrafts.has(fp) ? triageDrafts.get(fp) : (tr.note || '');
+    const savedNote = tr.note || '';
+    const draftNote = triageDrafts.has(fp) ? triageDrafts.get(fp) : savedNote;
     const onPage = p => actions.goPage(p);
+    let noteOpen = noteOpenFps.has(fp);
 
-    const saveTriageAction = async (nextStatus, nextNote, btn) => {
+    const saveTriageAction = async (nextStatus, nextNote, btn, closeEditor = false) => {
       await busy(btn, async () => {
         await actions.saveTriage(fp, nextStatus, nextNote);
         triageDrafts.delete(fp);
+        if (closeEditor) {
+          noteOpenFps.delete(fp);
+          noteOpen = false;
+          syncNoteUI();
+        }
       });
     };
 
@@ -424,7 +431,12 @@ export function createFindingsPanel(actions) {
         if (e.key === 'Enter') {
           e.preventDefault();
           const curStatus = getTriage(f).status || 'open';
-          saveTriageAction(curStatus, noteIn.value, saveNoteBtn);
+          saveTriageAction(curStatus, noteIn.value, saveNoteBtn, true);
+        } else if (e.key === 'Escape') {
+          e.stopPropagation();
+          noteOpenFps.delete(fp);
+          noteOpen = false;
+          syncNoteUI();
         }
       },
     });
@@ -432,12 +444,35 @@ export function createFindingsPanel(actions) {
       type: 'button',
       onclick: () => {
         const curStatus = getTriage(f).status || 'open';
-        saveTriageAction(curStatus, noteIn.value, saveNoteBtn);
+        saveTriageAction(curStatus, noteIn.value, saveNoteBtn, true);
       },
     }, '保存');
 
+    const noteEditorEl = h('div.tri-note-editor.row', { hidden: !noteOpen, style: 'gap:.38rem' }, noteIn, saveNoteBtn);
+    const notePreviewEl = h('div.tri-note-preview', { hidden: noteOpen || !savedNote }, savedNote ? `备注：${savedNote}` : '');
+    const noteToggleBtn = h('button.linkbtn.xs', {
+      type: 'button',
+      dataset: { noteToggle: fp },
+      onclick: () => {
+        noteOpen = !noteOpen;
+        if (noteOpen) noteOpenFps.add(fp);
+        else noteOpenFps.delete(fp);
+        syncNoteUI();
+        if (noteOpen) noteIn.focus();
+      },
+    }, savedNote ? '编辑备注' : '+ 备注');
+
+    function syncNoteUI() {
+      const curNote = getTriage(f).note || '';
+      noteEditorEl.hidden = !noteOpen;
+      notePreviewEl.hidden = noteOpen || !curNote;
+      notePreviewEl.textContent = curNote ? `备注：${curNote}` : '';
+      noteToggleBtn.textContent = noteOpen ? '收起备注' : (curNote ? '编辑备注' : '+ 备注');
+    }
+
+    // Zone 1: Clean 1-row action bar (max 2 locate chips + 问问 AI + 复制)
     const locButtons = (f.locate || []).length > 0
-      ? (f.locate || []).map((l, li) =>
+      ? (f.locate || []).slice(0, 2).map((l, li) =>
           h('button.chip', {
             type: 'button',
             onclick: () => actions.locateAt(f, li),
@@ -446,40 +481,45 @@ export function createFindingsPanel(actions) {
           ? [h('button.chip', { type: 'button', onclick: () => actions.locateAt(f, 0) }, `跳转 p.${statedPage}`)]
           : []);
 
-    const prevNext = visibleFps.length > 1
-      ? [
-          h('button.btn.quiet.xs', {
-            type: 'button',
-            title: '上一条 (k)',
-            disabled: idx <= 0,
-            onclick: () => idx > 0 && actions.onSelect(visibleFps[idx - 1], true),
-          }, '‹'),
-          h('span.faint.xs.num', `${idx + 1}/${visibleFps.length}`),
-          h('button.btn.quiet.xs', {
-            type: 'button',
-            title: '下一条 (j)',
-            disabled: idx < 0 || idx >= visibleFps.length - 1,
-            onclick: () => idx >= 0 && idx < visibleFps.length - 1 && actions.onSelect(visibleFps[idx + 1], true),
-          }, '›'),
-        ]
-      : null;
+    // Zone 2: Flat evidence surface (no bulky outer .ev-box) + concise suggestion + single collapsed drawer
+    const evEl = renderEvidence(f.evidence, onPage, { foldLong: true });
+    evEl.classList.remove('ev-box');
+    evEl.classList.add('ev-flat');
 
+    const checkZh = CHECK_ZH[f.check] || f.check_name || '';
+    const hasMore = Boolean(f.benign || f.repro || f.location || checkZh);
+    const moreDrawer = hasMore && h('details.iss-more',
+      h('summary', '查看合理解释与技术来源 ▾'),
+      h('div.iss-more-body',
+        f.benign && h('div.ev-benign',
+          h('b', '可能的合理解释：'),
+          renderMarkdown(f.benign, { onPage, compact: true })),
+        f.repro && h('div.col', { style: 'gap:.24rem' },
+          h('div.row', { style: 'justify-content:space-between' },
+            h('span.faint.xs', { style: 'font-weight:600' }, '复现命令 / 脚本'),
+            h('button.linkbtn.xs', { type: 'button', onclick: () => copyText(f.repro, toast, '已复制复现代码') }, '复制')),
+          h('pre.repro-box', f.repro)),
+        (f.location || checkZh) && h('div.faint.xs',
+          f.location ? `位置：${f.location}` : '',
+          f.location && checkZh ? ' · ' : '',
+          checkZh ? `来源：${checkZh}` : ''))
+    );
+
+    // Zone 3: Minimal 1-row triage bar with hidden-by-default note input
     const triPills = h('div.tri-pills',
-      [['open', '待处理', ''], ['resolved', '已解决', 'ok'], ['dismissed', '误报忽略', 'info']].map(([k, zh, tone]) =>
+      [['open', '待处理', ''], ['resolved', '✓ 已解决', 'ok'], ['dismissed', '— 忽略误报', 'info']].map(([k, zh, tone]) =>
         h('button.tri-pill' + (tone ? '.' + tone : '') + (trSt === k ? '.on' : ''), {
           type: 'button',
           dataset: { tri: k },
-          onclick: e => saveTriageAction(k, noteIn.value, e.target),
+          onclick: e => saveTriageAction(k, noteIn.value, e.target, false),
         }, zh))
     );
-
-    const checkZh = CHECK_ZH[f.check] || f.check_name || '';
 
     return h('div.iss-b',
       h('div.iss-act-bar',
         locButtons,
         h('span.grow'),
-        h('button.btn.soft.xs', { type: 'button', onclick: () => actions.askAbout(f) }, '追问 AI'),
+        h('button.btn.soft.xs', { type: 'button', onclick: () => actions.askAbout(f) }, '问问 AI'),
         h('button.btn.quiet.xs', {
           type: 'button',
           onclick: () => copyText(
@@ -487,31 +527,20 @@ export function createFindingsPanel(actions) {
             toast,
             '已复制问题详情'
           ),
-        }, '复制'),
-        prevNext),
-      (f.location || checkZh) && h('div.faint.xs',
-        f.location ? `位置：${f.location}` : '',
-        f.location && checkZh ? ' · ' : '',
-        checkZh),
-      renderEvidence(f.evidence, onPage),
-      f.repro && h('div.col', { style: 'gap:.28rem' },
-        h('div.row', { style: 'justify-content:space-between' },
-          h('span.faint.xs', { style: 'font-weight:600' }, '复现命令 / 脚本'),
-          h('button.linkbtn.xs', { type: 'button', onclick: () => copyText(f.repro, toast, '已复制复现代码') }, '复制')),
-        h('pre.repro-box', f.repro)),
+        }, '复制')),
+      evEl,
       f.action && h('div.ev-action',
-        h('div.row', { style: 'justify-content:space-between;margin-bottom:.16rem' },
-          h('b', { style: 'margin:0' }, '修改与核对建议'),
+        h('div.row', { style: 'justify-content:space-between;margin-bottom:.14rem' },
+          h('b', { style: 'margin:0' }, '修改建议'),
           h('button.linkbtn.xs', { type: 'button', onclick: () => copyText(f.action, toast, '已复制修改建议') }, '复制')),
         renderMarkdown(f.action, { onPage, compact: true })),
-      f.benign && h('div.ev-benign',
-        h('b', '可能的合理解释：'),
-        renderMarkdown(f.benign, { onPage, compact: true })),
+      moreDrawer,
       h('div.tri-row',
-        h('div.row.wrap', { style: 'justify-content:space-between' },
-          h('span.faint.xs', { style: 'font-weight:600' }, '处置状态'),
-          triPills),
-        h('div.row', { style: 'gap:.38rem' }, noteIn, saveNoteBtn))
+        h('div.row.wrap', { style: 'justify-content:space-between;gap:.4rem' },
+          triPills,
+          noteToggleBtn),
+        notePreviewEl,
+        noteEditorEl)
     );
   }
 
@@ -520,22 +549,21 @@ export function createFindingsPanel(actions) {
     const tr = getTriage(f);
     const trSt = tr.status || 'open';
     const sm = SEV_META[f.severity] || { label: sevLabel(f.severity), cls: f.severity || 'INFO' };
-    const cm = f.certainty ? CERTAINTY_META[f.certainty] : null;
     const catZh = f.category ? (CATEGORY_ZH[f.category] || f.category) : '';
     const locPages = [...new Set((f.locate || []).map(l => l.page))];
     const statedPage = extractPageFromLocation(f.location, f.page);
     const pageLabel = locPages.length ? `p.${locPages[0]}` : (statedPage ? `p.${statedPage}` : '全文');
 
+    // Collapsed Line 2: clean category + optional 必改 (drop repetitive 已证实; show certainty only if 待核实)
     const metaTokens = [];
-    if (cm) metaTokens.push(cm.label);
     if (catZh) metaTokens.push(catZh);
-    if (metaTokens.length < 2 && f.requires_correction) metaTokens.push('需修正');
+    if (f.certainty === 'uncertain') metaTokens.push('待核实');
 
-    const tm = TRIAGE_META[trSt];
-    const triTag = h('span.badge.' + (tm?.cls || 'muted'), {
+    const triBadgeCls = trSt === 'resolved' ? 'badge badge-resolved' : trSt === 'dismissed' ? 'badge badge-dismissed' : 'badge muted';
+    const triTag = h('span', {
+      class: triBadgeCls,
       hidden: trSt === 'open',
-      style: 'font-size:.74rem;padding:.02rem .38rem',
-    }, tm?.icon ? `${tm.icon} ${tm.label}` : (tm?.label || ''));
+    }, trSt === 'resolved' ? '✓ 已解决' : trSt === 'dismissed' ? '— 忽略误报' : '');
 
     const headBtn = h('button.iss-h', {
       type: 'button',
@@ -548,11 +576,10 @@ export function createFindingsPanel(actions) {
       h('span.sv.' + sm.cls, sevLabel(f.severity)),
       h('div',
         h('div.iss-title', f.title),
-        h('div.iss-sub',
+        (metaTokens.length > 0 || f.requires_correction) && h('div.iss-sub',
           metaTokens.length > 0 && h('span', metaTokens.join(' · ')),
-          f.requires_correction && metaTokens.length >= 2 && h('span', { style: 'color:var(--sev-blocker);font-weight:600' }, '· 必改'),
-          triTag)),
-      h('span.iss-page', pageLabel)
+          f.requires_correction && h('span', { style: 'color:var(--sev-blocker);font-weight:600' }, metaTokens.length ? '· 必改' : '必改'))),
+      h('div.iss-right', triTag, h('span.iss-page', pageLabel))
     );
 
     const card = h(
@@ -653,22 +680,37 @@ export function createFindingsPanel(actions) {
     actions.onStepState?.(visibleFps.indexOf(state.sel), visibleFps.length);
   }
 
-  // Pure in-place triage update — zero scroll jump, card stays open
+  // Pure in-place triage update — instant unmistakable color transition, zero scroll jump
   function updateTriageInPlace(fp, trInfo) {
     if (!D) return;
     D.triage = { ...(D.triage || {}), [fp]: trInfo };
     const status = trInfo?.status || 'open';
+    const note = trInfo?.note || '';
     const entry = cardMap.get(fp);
     if (entry) {
       entry.card.classList.toggle('resolved', status === 'resolved');
       entry.card.classList.toggle('dismissed', status === 'dismissed');
-      const tm = TRIAGE_META[status];
       entry.triTag.hidden = status === 'open';
-      entry.triTag.className = 'badge ' + (tm?.cls || 'muted');
-      entry.triTag.textContent = tm?.icon ? `${tm.icon} ${tm.label}` : (tm?.label || '');
+      entry.triTag.className = status === 'resolved'
+        ? 'badge badge-resolved'
+        : status === 'dismissed'
+          ? 'badge badge-dismissed'
+          : 'badge muted';
+      entry.triTag.textContent = status === 'resolved' ? '✓ 已解决' : status === 'dismissed' ? '— 忽略误报' : '';
       entry.card.querySelectorAll('.tri-pill').forEach(btn => {
         btn.classList.toggle('on', btn.dataset.tri === status);
       });
+      const previewEl = entry.card.querySelector('.tri-note-preview');
+      const editorEl = entry.card.querySelector('.tri-note-editor');
+      const toggleBtn = entry.card.querySelector(`[data-note-toggle="${fp}"]`);
+      const isEditorOpen = editorEl && !editorEl.hidden;
+      if (previewEl) {
+        previewEl.hidden = isEditorOpen || !note;
+        previewEl.textContent = note ? `备注：${note}` : '';
+      }
+      if (toggleBtn && !isEditorOpen) {
+        toggleBtn.textContent = note ? '编辑备注' : '+ 备注';
+      }
     }
     if (state.triageF && state.triageF !== status) {
       rebuildList();
@@ -1120,30 +1162,53 @@ export function createAuditDetailsPanel(actions) {
     const heroEl = h('section.det-hero',
       h('div.det-kpis', scopeTile, calcTile),
       h('p.det-guide', hasGaps
-        ? '所有已查出的异常均已汇总到「问题清单」；下方优先列出需你人工补查的盲区，其余验算与检查记录已折叠留档。'
-        : '本次关键核查均已覆盖，异常均已汇总到「问题清单」；下方为数值验算底稿与完整检查清单留档。')
+        ? '异常均已汇总至「问题清单」，此处优先列出需人工补查的盲区与验算底稿。'
+        : '异常均已汇总至「问题清单」，此处留存检查盲区、验算底稿与留档清单。')
     );
 
-    // ------------------------------------------------------------ Section 1: 需人工补查的盲区 (conditional)
-    const showSec1 = cov.gapCards.length > 0 || Boolean(cov.fallbackText);
+    // ------------------------------------------------------------ Section 1: 需人工补查的盲区 / 材料边界
+    const checkGaps = cov.gapCards.filter(g => g.id !== 'limitations');
+    const limitCard = cov.gapCards.find(g => g.id === 'limitations');
+    const showSec1 = checkGaps.length > 0 || Boolean(limitCard) || Boolean(cov.fallbackText);
+    const limitPointCount = limitCard
+      ? Math.max(1, (limitCard.detail.match(/(?:^|\n|[；;])\s*\d+[.、)）]/g) || []).length || limitCard.detail.split('\n').filter(Boolean).length)
+      : 0;
+
     const sec1 = showSec1 && h('section.det-sec',
       h('div.det-sec-head',
-        h('h3.det-sec-title', cov.gapCards.length > 0 ? '需人工补查的盲区' : 'AI 主动补查说明'),
-        cov.gapCards.length > 0 && h('span.det-sec-meta', `${cov.gapCards.length} 项`)),
-      cov.gapCards.map(g => {
+        h('h3.det-sec-title', checkGaps.length > 0 ? '需人工补查的盲区' : '材料边界与补查说明'),
+        checkGaps.length > 0 && h('span.det-sec-meta', `${checkGaps.length} 项`)),
+      checkGaps.map(g => {
         const aiPrompt = `请针对核查盲区「${g.title}」给我一份可操作的人工自查清单，说明投稿前应优先核对哪些具体内容：\n\n${g.detail.slice(0, 320)}`;
         return h('article.cov-gap-card',
           h('div.cov-gap-head',
             h('b', g.title),
             g.cta === 'retry'
               ? h('button.btn.soft.xs', { type: 'button', onclick: () => actions.openRetry?.() }, '开启联网重跑')
-              : h('button.btn.soft.xs', { type: 'button', onclick: () => actions.askWithPrompt?.(aiPrompt) }, '问 AI 协助核对')),
+              : h('button.btn.soft.xs', { type: 'button', onclick: () => actions.askWithPrompt?.(aiPrompt) }, '问问 AI')),
           renderMarkdown(g.detail, { onPage, autoStructure: true, compact: true }),
           h('div.cov-gap-action',
-            h('b', '建议怎么处理：'),
+            h('b', '建议：'),
             h('span', g.action))
         );
       }),
+      limitCard && h('details.cov-limit-card',
+        h('summary',
+          h('div.cov-limit-head',
+            h('b', `材料边界与核查局限（${limitPointCount} 条说明）`),
+            h('div.row', { style: 'gap:.45rem;flex:none' },
+              h('button.btn.soft.xs', {
+                type: 'button',
+                onclick: e => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  actions.askWithPrompt?.(`请结合这份论文的材料边界与核查局限，帮我整理一份投稿前人工自查清单：\n\n${limitCard.detail.slice(0, 320)}`);
+                },
+              }, '问问 AI'),
+              h('span.faint.xs', '展开详情 ▾'))),
+          h('div.cov-limit-preview', '缺少原始日志、代码或补充材料等外部数据，投稿前请自行核对')),
+        h('div.cov-limit-body',
+          renderMarkdown(limitCard.detail, { onPage, autoStructure: true, compact: true }))),
       cov.fallbackText && h('details.cov-fallback',
         h('summary', '✓ AI 已主动补查部分盲区 — 点击展开 ▾'),
         h('div.cov-fallback-body',
@@ -1154,13 +1219,14 @@ export function createAuditDetailsPanel(actions) {
     let calcContent;
     if (attentionCalcs.length > 0) {
       const noteText = calcSum.anomalies.length > 0
-        ? `以下 ${calcSum.anomalies.length} 项与原文不符${calcSum.uncertains.length ? `（另有 ${calcSum.uncertains.length} 项存疑）` : ''}（已同步列入「问题清单」，此处留存算式对照）`
-        : `以下 ${calcSum.uncertains.length} 项因缺少原始数据或精度不足而存疑，建议补充核对`;
+        ? `以下 ${calcSum.anomalies.length} 项与原文不符${calcSum.uncertains.length ? `（另有 ${calcSum.uncertains.length} 项存疑）` : ''}（已同步列入「问题清单」）`
+        : `以下 ${calcSum.uncertains.length} 项因缺少原始数据或精度不足而存疑`;
       calcContent = [
         h('p.det-sec-note', noteText),
         attentionCalcs.map(item => {
           const isUncertain = item.status === 'uncertain';
           const cleanRaw = stripDevTokens(item.raw);
+          const collapseTrace = item.diffPills.length > 0 && cleanRaw.length > 100;
           const prompt = `请针对「${item.target}${item.page ? ` (p.${item.page})` : ''}」的数值验算${isUncertain ? '存疑' : '不符'}进一步核实：原文印值与独立验算偏差的具体原因是什么？我应该如何修正或补充说明？\n\n验算记录：${cleanRaw.slice(0, 360)}`;
           return h('article.calc-card.' + (isUncertain ? 'uncertain' : 'anomaly'),
             h('div.calc-head',
@@ -1169,8 +1235,8 @@ export function createAuditDetailsPanel(actions) {
                 h('span.calc-target', item.target)),
               h('div.row', { style: 'gap:.42rem' },
                 item.page && h('button.linkbtn.xs', { type: 'button', onclick: () => onPage(item.page) }, `定位 p.${item.page}`),
-                h('button.btn.soft.xs', { type: 'button', onclick: () => actions.askWithPrompt?.(prompt) }, '问 AI'),
-                h('button.linkbtn.xs', { type: 'button', onclick: () => copyText(item.raw, toast, '已复制验算记录') }, '复制'))),
+                h('button.btn.soft.xs', { type: 'button', onclick: () => actions.askWithPrompt?.(prompt) }, '问问 AI'),
+                !collapseTrace && h('button.linkbtn.xs', { type: 'button', onclick: () => copyText(item.raw, toast, '已复制验算记录') }, '复制'))),
             item.diffPills.length > 0 && h('div.calc-diff-strip',
               item.diffPills.map((p, pIdx) => [
                 pIdx > 0 && !p.delta && h('span.calc-diff-arrow', '→'),
@@ -1178,10 +1244,17 @@ export function createAuditDetailsPanel(actions) {
                   h('span', p.label),
                   h('b', p.val)),
               ])),
-            h('div.calc-body', renderMarkdown(cleanRaw, { onPage, autoStructure: true, compact: true })),
-            item.actionHint && h('div.calc-action-hint',
-              h('b', '建议怎么处理：'),
-              h('span', item.actionHint))
+            item.actionHint && h('div.calc-action-line',
+              h('b', '建议：'),
+              h('span', item.actionHint)),
+            collapseTrace
+              ? h('details.calc-trace',
+                  h('summary', '查看完整验算过程 ▾'),
+                  h('div.calc-trace-body',
+                    renderMarkdown(cleanRaw, { onPage, autoStructure: true, compact: true }),
+                    h('div.row', { style: 'justify-content:flex-end;margin-top:.32rem' },
+                      h('button.linkbtn.xs', { type: 'button', onclick: () => copyText(item.raw, toast, '已复制验算记录') }, '复制算式'))))
+              : h('div.calc-body', renderMarkdown(cleanRaw, { onPage, autoStructure: true, compact: true }))
           );
         }),
         calcSum.passed.length > 0 && h('details.calc-passed-group',

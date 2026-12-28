@@ -1,6 +1,6 @@
 // Split-Pane Audit Workspace (#/jobs/:id[/:tab]):
 // - Mounted ONCE: slim 52px .ws-head, .ws-body, continuous-scroll PDF studio,
-//   3-item .ws-tabbar (Primary 问题清单 | Secondary 核查明细 | Right-aligned ✦ 追问 AI),
+//   3-item .ws-tabbar (Primary 问题清单 | Secondary 核查明细 | Right-aligned ✦ 问问 AI),
 //   and 3 pre-mounted panes (issues, details, chat) toggled in-place.
 // - Calm dynamic Running stepper (4 steps for full, 3 for rule/citation) with
 //   accurate queue_ahead copy, collapsed raw logs, and in-place SSE patching.
@@ -106,7 +106,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
   });
 
   // Clean 3-Item Right-Pane Bar (.ws-tabbar):
-  // Primary (问题清单) | Divider (.tab-sep) | Secondary (核查明细) | Right-Aligned Utility Pill (✦ 追问 AI)
+  // Primary (问题清单) | Divider (.tab-sep) | Secondary (核查明细) | Right-Aligned Utility Pill (✦ 问问 AI)
   const findingsBadge = h('i', '0');
   const findingsBtn = h('button.tab-primary', {
     type: 'button',
@@ -129,7 +129,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     role: 'tab',
     'aria-selected': String(tab === 'chat'),
     onclick: () => switchTab('chat'),
-  }, '✦ 追问 AI');
+  }, '✦ 问问 AI');
 
   const tabBtns = new Map([
     ['issues', findingsBtn],

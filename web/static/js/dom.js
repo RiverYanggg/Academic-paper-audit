@@ -177,7 +177,7 @@ export const CERTAINTY_META = {
 export const TRIAGE_META = {
   open: { label: '待处理', cls: 'muted', icon: '' },
   resolved: { label: '已解决', cls: 'ok', icon: '✓' },
-  dismissed: { label: '误报忽略', cls: 'info', icon: '—' },
+  dismissed: { label: '忽略误报', cls: 'info', icon: '—' },
 };
 
 export const STATE_META = {
@@ -356,9 +356,24 @@ export function humanApiHost(host) {
 
 // Upgraded Evidence Parser: extracts BOTH line-start and inline 原文「...」, 对照「...」, 重算：...
 // and renders remaining narrative via pure-DOM renderMarkdown(..., { onPage, compact: true }).
-export function renderEvidence(text, keyOrOnPage, maybeOnPage) {
-  const onPage = typeof keyOrOnPage === 'function' ? keyOrOnPage : maybeOnPage;
-  const key = typeof keyOrOnPage === 'string' ? keyOrOnPage : null;
+// Supports (text, onPage, { foldLong, flat }) as well as legacy (text, key, onPage).
+export function renderEvidence(text, arg2, arg3) {
+  let key = null;
+  let onPage = null;
+  let opts = {};
+  if (typeof arg2 === 'function') {
+    onPage = arg2;
+    if (arg3 && typeof arg3 === 'object') opts = arg3;
+  } else if (typeof arg2 === 'string') {
+    key = arg2;
+    if (typeof arg3 === 'function') onPage = arg3;
+    else if (arg3 && typeof arg3 === 'object') opts = arg3;
+  } else if (arg2 && typeof arg2 === 'object') {
+    opts = arg2;
+  }
+  const foldLong = Boolean(opts.foldLong);
+  const flat = opts.flat !== undefined ? Boolean(opts.flat) : foldLong;
+
   const src = String(text || '').trim();
   if (!src) return h('p.sub.small', '暂无补充证据文本');
 
@@ -395,7 +410,35 @@ export function renderEvidence(text, keyOrOnPage, maybeOnPage) {
   }
 
   const narrativeText = narrativeLines.join('\n').trim();
-  return h('div.ev-box.ev-stack', key ? { dataset: { sk: 'ev:' + key } } : {},
+  let narrativeEl = null;
+  if (narrativeText) {
+    if (foldLong && narrativeText.length > 160) {
+      const cutAt = (() => {
+        const sub = narrativeText.slice(0, 145);
+        const brk = Math.max(sub.lastIndexOf('。'), sub.lastIndexOf('；'), sub.lastIndexOf('\n'), sub.lastIndexOf('. '));
+        return brk >= 55 ? brk + 1 : 130;
+      })();
+      const shortText = narrativeText.slice(0, cutAt).trim() + (cutAt < narrativeText.length ? '…' : '');
+      const slot = h('div');
+      let expanded = false;
+      const paintNarr = () => {
+        const toggleBtn = h('button.linkbtn.ev-fold-btn', {
+          type: 'button',
+          onclick: () => { expanded = !expanded; paintNarr(); },
+        }, expanded ? '收起依据 ▴' : '展开完整依据 ▾');
+        set(slot,
+          renderMarkdown(expanded ? narrativeText : shortText, { onPage, compact: true, autoStructure: expanded }),
+          toggleBtn);
+      };
+      paintNarr();
+      narrativeEl = slot;
+    } else {
+      narrativeEl = renderMarkdown(narrativeText, { onPage, compact: true, autoStructure: true });
+    }
+  }
+
+  const containerTag = flat ? 'div.ev-flat' : 'div.ev-box.ev-stack';
+  return h(containerTag, key ? { dataset: { sk: 'ev:' + key } } : {},
     quotes.map(q =>
       h(q.kind === 'quote' ? 'div.ev-quote' : 'div.ev-ref',
         h('span.ev-lb', q.label),
@@ -404,7 +447,7 @@ export function renderEvidence(text, keyOrOnPage, maybeOnPage) {
       h('div.ev-calc',
         h('span.ev-lb', '复算'),
         h('code', c))),
-    narrativeText && renderMarkdown(narrativeText, { onPage, compact: true, autoStructure: true })
+    narrativeEl
   );
 }
 

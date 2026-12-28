@@ -408,16 +408,140 @@ def test_retired_checks_filtered_from_legacy_saved_reports(client: TestClient):
 
 
 def test_chat_endpoints_validation(client: TestClient):
-    r = client.post("/api/jobs", json={"benchmark_id": "sample", "mode": "program_only"})
+    r = client.post("/api/jobs", json={"benchmark_id": "sample", "mode": "program_only", "online": False})
     jid = r.json()["id"]
 
     rg = client.get(f"/api/jobs/{jid}/chat")
     assert rg.status_code == 200
-    assert rg.json()["messages"] == []
+    body = rg.json()
+    assert body["messages"] == []
+    assert body["sessions"] == []
+    assert body["session_id"] is None
 
     # Empty message rejected
     rb = client.post(f"/api/jobs/{jid}/chat", json={"text": "   "})
     assert rb.status_code == 400
 
+    # Backward-compatible no-body /chat/stop
     rs = client.post(f"/api/jobs/{jid}/chat/stop")
     assert rs.status_code == 200
+
+
+def test_chat_multi_session_lifecycle_and_legacy_migration(tmp_path: Path, monkeypatch):
+    import sqlite3
+    import subprocess as _sp
+
+    data_dir = tmp_path / "legacy_data"
+    data_dir.mkdir(parents=True)
+    db_path = data_dir / "studio.db"
+    jid = "aabbccddeeff"
+
+    # 1. Seed a legacy pre-session SQLite DB without chat_sessions or chat_messages.session_id
+    conn = sqlite3.connect(str(db_path))
+    conn.executescript(
+        """
+        CREATE TABLE jobs (
+            id TEXT PRIMARY KEY, title TEXT NOT NULL, filename TEXT NOT NULL,
+            pdf_sha256 TEXT NOT NULL DEFAULT '', pages INT NOT NULL DEFAULT 1,
+            scanned_warning INT NOT NULL DEFAULT 0, source TEXT NOT NULL DEFAULT 'sample',
+            benchmark_id TEXT NOT NULL DEFAULT '', mode TEXT NOT NULL DEFAULT 'program_only',
+            harness TEXT NOT NULL DEFAULT 'program_only', model TEXT NOT NULL DEFAULT '',
+            online INT NOT NULL DEFAULT 1, state TEXT NOT NULL DEFAULT 'done',
+            stage TEXT NOT NULL DEFAULT 'done', created REAL NOT NULL,
+            started REAL, finished REAL, error TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE finding_triage (
+            job_id TEXT NOT NULL, fingerprint TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open',
+            note TEXT NOT NULL DEFAULT '', updated REAL NOT NULL, PRIMARY KEY (job_id, fingerprint)
+        );
+        CREATE TABLE chat_messages (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT NOT NULL, role TEXT NOT NULL,
+            text TEXT NOT NULL, fp TEXT, fp_title TEXT, state TEXT NOT NULL DEFAULT 'done', ts REAL NOT NULL
+        );
+        """
+    )
+    conn.execute(
+        "INSERT INTO jobs(id,title,filename,created,started,finished) VALUES(?,?,?,?,?,?)",
+        (jid, "Legacy Paper", "sample.pdf", 1700000000.0, 1700000001.0, 1700000010.0),
+    )
+    conn.execute(
+        "INSERT INTO chat_messages(job_id,role,text,state,ts) VALUES(?,?,?,?,?)",
+        (jid, "user", "第一条历史提问关于表1均值", "done", 1700000100.0),
+    )
+    conn.execute(
+        "INSERT INTO chat_messages(job_id,role,text,state,ts) VALUES(?,?,?,?,?)",
+        (jid, "ai", "这是历史回答", "done", 1700000105.0),
+    )
+    conn.commit()
+    conn.close()
+
+    # Seed minimal report.json so POST /chat is allowed
+    jdir = data_dir / "jobs" / jid
+    jdir.mkdir(parents=True)
+    (jdir / "report.json").write_text(
+        json.dumps({"version": "1.0.0-skill", "created": "2026-01-01", "pdf": "sample.pdf", "title": "Legacy Paper", "inputs": {"pdf": "abc"}, "llm": "none", "offline": True, "sha": "sha1", "checks": []}),
+        encoding="utf-8",
+    )
+
+    class _DummyProc:
+        pid = 999999
+        def poll(self):
+            return None
+        def terminate(self):
+            pass
+
+    monkeypatch.setattr(_sp, "Popen", lambda *a, **kw: _DummyProc())
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-dummykey1234567890")
+
+    app = create_app(data_dir=data_dir, repo_root=REPO_ROOT, workers=1, start_worker_loop=False)
+    with TestClient(app) as tc:
+        # Legacy migration backfilled 1 session with the 2 existing messages
+        r0 = tc.get(f"/api/jobs/{jid}/chat")
+        assert r0.status_code == 200
+        d0 = r0.json()
+        legacy_sid = d0["session_id"]
+        assert legacy_sid == f"s_{jid[:8]}_0"
+        assert len(d0["sessions"]) == 1
+        assert d0["sessions"][0]["title"] == "第一条历史提问关于表1均值"
+        assert d0["sessions"][0]["message_count"] == 2
+        assert len(d0["messages"]) == 2
+
+        # Create a new empty session
+        r1 = tc.post(f"/api/jobs/{jid}/chat/sessions", json={})
+        assert r1.status_code == 200
+        d1 = r1.json()
+        new_sid = d1["session_id"]
+        assert new_sid != legacy_sid
+        assert d1["messages"] == []
+        assert len(d1["sessions"]) == 2
+        assert any(s["id"] == new_sid and s["title"] == "新对话" and s["message_count"] == 0 for s in d1["sessions"])
+
+        # Post a message into the new session -> auto-titles session and keeps legacy session isolated
+        r2 = tc.post(f"/api/jobs/{jid}/chat", json={"session_id": new_sid, "text": "请解释图2的共享噪声问题详情"})
+        assert r2.status_code == 200
+        d2 = r2.json()
+        assert d2["session_id"] == new_sid
+        assert len(d2["messages"]) == 2  # user + running ai
+        new_meta = next(s for s in d2["sessions"] if s["id"] == new_sid)
+        assert new_meta["title"] == "请解释图2的共享噪声问题详情"
+        assert new_meta["message_count"] == 2
+
+        # Stop running message in new_sid specifically
+        r_stop = tc.post(f"/api/jobs/{jid}/chat/stop", json={"session_id": new_sid})
+        assert r_stop.status_code == 200
+        assert r_stop.json()["messages"][-1]["state"] == "stopped"
+
+        # Switching back to legacy_sid returns only the 2 legacy messages
+        r_leg = tc.get(f"/api/jobs/{jid}/chat", params={"session_id": legacy_sid})
+        assert r_leg.status_code == 200
+        assert r_leg.json()["session_id"] == legacy_sid
+        assert [m["text"] for m in r_leg.json()["messages"]] == ["第一条历史提问关于表1均值", "这是历史回答"]
+
+        # Delete new_sid -> falls back cleanly to legacy_sid
+        r_del = tc.delete(f"/api/jobs/{jid}/chat/sessions/{new_sid}")
+        assert r_del.status_code == 200
+        d_del = r_del.json()
+        assert d_del["session_id"] == legacy_sid
+        assert len(d_del["sessions"]) == 1
+        assert len(d_del["messages"]) == 2
+

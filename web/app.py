@@ -294,6 +294,8 @@ def create_app(
         else:
             err = redact_secrets(str(o.get("error") or "AI 未返回有效回答，请重试"))
             db.run("UPDATE chat_messages SET state='failed', text=? WHERE id=?", err, msg_id)
+        if msg.get("session_id"):
+            db.touch_chat_session(msg["session_id"])
 
     def tick() -> None:
         with state_lock:
@@ -1003,33 +1005,88 @@ def create_app(
             return Response(content=export_html(ws).encode("utf-8"), media_type="text/html; charset=utf-8", headers=headers)
         raise _bad("导出格式仅支持 md、json 或 html")
 
-    # ------------------------------------------------------------ Follow-up Q&A Chat
-    def _chat_thread(job_id: str) -> dict[str, Any]:
+    # ------------------------------------------------------------ Follow-up Q&A Chat (Multi-Session)
+    def _chat_thread(job_id: str, session_id: str | None = None) -> dict[str, Any]:
         jdir = jobs_root / job_id
+        sessions_raw = db.list_chat_sessions(job_id)
+        session_ids = {s["id"] for s in sessions_raw}
+        if session_id and session_id in session_ids:
+            active_sid = session_id
+        elif sessions_raw:
+            active_sid = sessions_raw[0]["id"]
+        else:
+            active_sid = None
+
         msgs = []
-        for m in db.list_chat(job_id):
-            item = {
-                "id": m["id"],
-                "role": m["role"],
-                "text": m["text"],
-                "act": "",
-                "fp": m["fp"],
-                "fp_title": m["fp_title"],
-                "state": m["state"],
-                "ts": m["ts"],
+        if active_sid is not None:
+            for m in db.list_chat(job_id, active_sid):
+                item = {
+                    "id": m["id"],
+                    "session_id": m.get("session_id", active_sid),
+                    "role": m["role"],
+                    "text": m["text"],
+                    "act": "",
+                    "fp": m["fp"],
+                    "fp_title": m["fp_title"],
+                    "state": m["state"],
+                    "ts": m["ts"],
+                }
+                if m["state"] == "running":
+                    live_o = _read_json(jdir / "chat" / f"{m['id']}.json", {}) or {}
+                    item["text"] = live_o.get("text", "")
+                    item["act"] = live_o.get("act", "")
+                msgs.append(item)
+
+        sessions = [
+            {
+                "id": s["id"],
+                "title": s["title"],
+                "message_count": int(s["message_count"]),
+                "created": s["created"],
+                "updated": s["updated"],
             }
-            if m["state"] == "running":
-                live_o = _read_json(jdir / "chat" / f"{m['id']}.json", {}) or {}
-                item["text"] = live_o.get("text", "")
-                item["act"] = live_o.get("act", "")
-            msgs.append(item)
-        return {"messages": msgs, "available": bool(get_harnesses_info(root_repo).get("chat_available"))}
+            for s in sessions_raw
+        ]
+        return {
+            "session_id": active_sid,
+            "sessions": sessions,
+            "messages": msgs,
+            "available": bool(get_harnesses_info(root_repo).get("chat_available")),
+        }
 
     @app.get("/api/jobs/{job_id}/chat")
-    def api_chat_get(job_id: str):
+    def api_chat_get(job_id: str, session_id: str | None = Query(default=None)):
         job_dir(job_id)
         if not db.get_job(job_id):
             raise _bad("找不到该核查任务", 404)
+        return _chat_thread(job_id, session_id)
+
+    @app.post("/api/jobs/{job_id}/chat/sessions")
+    def api_chat_create_session(job_id: str, body: dict[str, Any] | None = Body(default=None)):
+        job_dir(job_id)
+        if not db.get_job(job_id):
+            raise _bad("找不到该核查任务", 404)
+        title = str((body or {}).get("title") or "").strip()[:60] or "新对话"
+        sess = db.create_chat_session(job_id, title=title)
+        return _chat_thread(job_id, sess["id"])
+
+    @app.delete("/api/jobs/{job_id}/chat/sessions/{session_id}")
+    def api_chat_delete_session(job_id: str, session_id: str):
+        job_dir(job_id)
+        if not db.get_job(job_id):
+            raise _bad("找不到该核查任务", 404)
+        if not db.get_chat_session(job_id, session_id):
+            raise _bad("找不到该对话会话", 404)
+        with state_lock:
+            for m in db.all(
+                "SELECT id FROM chat_messages WHERE job_id=? AND session_id=? AND state='running'",
+                job_id,
+                session_id,
+            ):
+                proc = chats.pop((job_id, m["id"]), None)
+                if proc is not None:
+                    _kill_proc_group(proc)
+            db.delete_chat_session(job_id, session_id)
         return _chat_thread(job_id)
 
     @app.post("/api/jobs/{job_id}/chat")
@@ -1044,14 +1101,24 @@ def create_app(
 
         hinfo = get_harnesses_info(root_repo)
         if not hinfo.get("chat_available"):
-            raise _bad("当前未配置可用的 AI Harness 或 DEEPSEEK_API_KEY，无法开启追问对话", 503)
+            raise _bad("当前未配置可用的 AI Harness 或 DEEPSEEK_API_KEY，无法开启问问 AI 对话", 503)
 
         ws = build_workspace(row)
         if not ws.get("report"):
-            raise _bad("请等待核查完成后再发起追问", 409)
+            raise _bad("请等待核查完成后再发起对话", 409)
 
         with state_lock:
-            if db.one("SELECT 1 FROM chat_messages WHERE job_id=? AND state='running'", job_id):
+            req_sid = str(body.get("session_id") or "").strip() or None
+            if req_sid:
+                sess = db.get_chat_session(job_id, req_sid)
+                if not sess:
+                    raise _bad("找不到该对话会话", 404)
+            else:
+                existing = db.list_chat_sessions(job_id)
+                sess = existing[0] if existing else db.create_chat_session(job_id)
+            sid = sess["id"]
+
+            if db.one("SELECT 1 FROM chat_messages WHERE job_id=? AND session_id=? AND state='running'", job_id, sid):
                 raise _bad("上一条提问正在回答中，请稍候或先点击停止", 409)
             if len(chats) >= MAX_CHATS:
                 raise _bad("当前并发提问数已满，请稍后再试", 429)
@@ -1080,8 +1147,8 @@ def create_app(
             if str(page_hint or "").isdigit():
                 ctx_parts.append(f"（用户当前正在查看第 {int(page_hint)} 页）")
 
-            # Include recent chat turns for continuity
-            hist = db.list_chat(job_id)[-6:]
+            # Include recent chat turns strictly from the active session
+            hist = db.list_chat(job_id, sid)[-6:]
             if hist:
                 hist_txt = "\n".join(
                     f"{'用户' if m['role'] == 'user' else '助手'}：{m['text'][:600]}"
@@ -1097,10 +1164,14 @@ def create_app(
                 req_harness = row["harness"] if row["harness"] in ("codex", "antigravity", "claude", "deepseek") else hinfo["default_harness"]
             req_model = str(body.get("model") or row["model"] or "").strip()
 
+            auto_title = " ".join(question.split())[:24] if sess.get("title") == "新对话" else None
+            db.touch_chat_session(sid, title=auto_title)
+
             now = time.time()
             db.insert_id(
-                "INSERT INTO chat_messages(job_id, role, text, fp, fp_title, state, ts) VALUES(?,?,?,?,?,?,?)",
+                "INSERT INTO chat_messages(job_id, session_id, role, text, fp, fp_title, state, ts) VALUES(?,?,?,?,?,?,?,?)",
                 job_id,
+                sid,
                 "user",
                 question,
                 finding["fingerprint"] if finding else None,
@@ -1109,8 +1180,9 @@ def create_app(
                 now,
             )
             ai_mid = db.insert_id(
-                "INSERT INTO chat_messages(job_id, role, text, fp, fp_title, state, ts) VALUES(?,?,?,?,?,?,?)",
+                "INSERT INTO chat_messages(job_id, session_id, role, text, fp, fp_title, state, ts) VALUES(?,?,?,?,?,?,?,?)",
                 job_id,
+                sid,
                 "ai",
                 "",
                 finding["fingerprint"] if finding else None,
@@ -1150,20 +1222,32 @@ def create_app(
                 log_fh.close()
             chats[(job_id, ai_mid)] = proc
 
-        return _chat_thread(job_id)
+        return _chat_thread(job_id, sid)
 
     @app.post("/api/jobs/{job_id}/chat/stop")
-    def api_chat_stop(job_id: str):
+    def api_chat_stop(job_id: str, body: dict[str, Any] | None = Body(default=None)):
         job_dir(job_id)
         if not db.get_job(job_id):
             raise _bad("找不到该核查任务", 404)
+        req_sid = str((body or {}).get("session_id") or "").strip() or None
         with state_lock:
-            for m in db.all("SELECT id FROM chat_messages WHERE job_id=? AND state='running'", job_id):
+            if req_sid:
+                running_rows = db.all(
+                    "SELECT id FROM chat_messages WHERE job_id=? AND session_id=? AND state='running'",
+                    job_id,
+                    req_sid,
+                )
+            else:
+                running_rows = db.all(
+                    "SELECT id FROM chat_messages WHERE job_id=? AND state='running'",
+                    job_id,
+                )
+            for m in running_rows:
                 proc = chats.pop((job_id, m["id"]), None)
                 if proc is not None:
                     _kill_proc_group(proc)
                 db.run("UPDATE chat_messages SET state='stopped', text='已停止回答' WHERE id=?", m["id"])
-        return _chat_thread(job_id)
+        return _chat_thread(job_id, req_sid)
 
     @app.api_route("/api/{rest:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
     def api_not_found(rest: str):
