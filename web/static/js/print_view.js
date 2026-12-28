@@ -14,7 +14,10 @@ export async function printView(jobId) {
 
   set(wrap, h('div.card', { style: 'padding:2rem' }, h('div.skel', { style: 'height:120px' })));
 
-  const D = await api(`/jobs/${encodeURIComponent(jobId)}`);
+  const [D, AT] = await Promise.all([
+    api(`/jobs/${encodeURIComponent(jobId)}`),
+    api(`/jobs/${encodeURIComponent(jobId)}/attest`).catch(() => null),
+  ]);
   const j = D.job || {};
   const enc = encodeURIComponent(jobId);
   const findings = [...(D.findings || [])].sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9));
@@ -30,7 +33,14 @@ export async function printView(jobId) {
 
   const tr = (k, ...v) => h('tr', h('th', k), h('td', v));
 
+  const signed = AT?.sign_state === 'valid';
   set(wrap,
+    h('div.print-attest.noprint' + (signed ? '.ok' : ''),
+      signed
+        ? [h('span', '作者自查已签署。要导出含自查清单与签名的 PDF，请打印最终报告。'),
+           h('a.btn.pri.sm', { href: `/api/jobs/${enc}/attest/export?format=html&inline=1&print=1`, target: '_blank', rel: 'noopener' }, '打印最终报告')]
+        : [h('span', '此页只含自动核查结果，不含作者自查清单与签名。完成作者自查并签署后，可打印最终报告。'),
+           h('a.btn.sm', { href: `#/jobs/${enc}/attest` }, '去作者自查 ›')]),
     h('div.row.wrap.noprint', { style: 'margin-bottom:1rem' },
       h('a.btn.quiet.sm', { href: '#/jobs/' + enc }, '← 返回审阅工作台'),
       h('span.grow'),

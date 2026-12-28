@@ -1285,3 +1285,10 @@ dialog::backdrop { background: rgba(16, 26, 21, 0.42); backdrop-filter: blur(2px
 .att-bar-sig { height: 30px; max-width: 110px; object-fit: contain; flex: none; }
 .pop-final { line-height: 1.35; padding-top: 0.5rem; padding-bottom: 0.5rem; min-width: 250px; }
 .pop-final b { font-weight: 680; }
+.print-attest {
+  display: flex; align-items: center; gap: 0.8rem; margin-bottom: 0.9rem; padding: 0.7rem 0.9rem;
+  border: 1px solid var(--sev-high-border); background: var(--sev-high-soft); border-radius: var(--r-md);
+  font-size: var(--fs-body); color: var(--ink-2);
+}
+.print-attest span { flex: 1; }
+.print-attest.ok { border-color: var(--brand-border); background: var(--brand-soft); }

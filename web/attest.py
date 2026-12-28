@@ -492,7 +492,8 @@ def _e(v: Any) -> str:
 
 
 _HTML_CSS = """
-@page { size: A4; margin: 16mm 15mm 18mm; }
+@page { size: A4; margin: 16mm 15mm 18mm;
+  @bottom-center { content: counter(page) " / " counter(pages); font-size: 9px; color: #84908a; } }
 * { box-sizing: border-box; }
 body { margin: 0; background: #f3f4f1; color: #1b231f; font: 13px/1.6 "PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif; }
 .sheet { max-width: 840px; margin: 24px auto; background: #fff; padding: 40px 48px 36px; border: 1px solid #e2e5e0; border-radius: 10px; }
@@ -541,11 +542,24 @@ table.fx { table-layout: fixed; }
 .sig { height: 64px; max-width: 240px; object-fit: contain; border-bottom: 1px solid #1b231f; padding: 0 8px 2px; }
 footer { margin-top: 22px; padding-top: 10px; border-top: 1px solid #e2e5e0; color: #84908a; font-size: 11px; }
 .c { width: 3.8em; } .a { width: 6.4em; } .n { width: 28%; } .w { width: 7.4em; } .k { width: 6.2em; }
-@media print { body { background: #fff; } .sheet { border: 0; margin: 0; padding: 0; max-width: none; } .tip { display: none; } tr { break-inside: avoid; } }
+.toolbar { max-width: 840px; margin: 16px auto 0; display: flex; align-items: center; gap: 12px; color: #5b6760; font-size: 12px; }
+.toolbar span { flex: 1; }
+.toolbar button { font: inherit; font-size: 13px; font-weight: 600; color: #fff; background: #0b6b4f; border: 0; border-radius: 7px; padding: 7px 14px; cursor: pointer; }
+.toolbar button:hover { background: #08543d; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+thead { display: table-header-group; }
+@media print {
+  body { background: #fff; font-size: 12px; }
+  .sheet { border: 0; border-radius: 0; margin: 0; padding: 0; max-width: none; }
+  .tip, .toolbar { display: none; }
+  tr, .fd, .sign, .sum, table.kv { break-inside: avoid; }
+  h2, h3 { break-after: avoid; }
+  .sign-wrap { break-inside: avoid; }
+}
 """
 
 
-def export_html(rep: dict[str, Any]) -> str:
+def export_html(rep: dict[str, Any], interactive: bool = False) -> str:
     p, au, ov, sc, ig = rep["paper"], rep["audit"], rep["overview"], rep["self_check"], rep["integrity"]
     sg = rep["signature"] or {}
     dash = "<span class='muted'>—</span>"
@@ -571,8 +585,8 @@ def export_html(rep: dict[str, Any]) -> str:
         rows = "".join(
             f"<tr><td class='cst'>{_e(c['status'])}</td><td>{_e(c['target'])}</td><td>{_e(c['page']) or dash}</td><td>{_e(c['detail']) or dash}</td></tr>"
             for c in rep["calculations"])
-        calc_html = (f"<h3>AI 数值复算（{len(rep['calculations'])}）</h3><table class='fx'><tr><th class='k'>结果</th><th>复算项</th>"
-                     f"<th class='c'>页码</th><th class='n'>说明</th></tr>{rows}</table>")
+        calc_html = (f"<h3>AI 数值复算（{len(rep['calculations'])}）</h3><table class='fx'><thead><tr><th class='k'>结果</th><th>复算项</th>"
+                     f"<th class='c'>页码</th><th class='n'>说明</th></tr></thead><tbody>{rows}</tbody></table>")
 
     ans_cls = {"yes": "yes", "na": "na", "": "no", "no": "no"}
     sc_html = []
@@ -585,14 +599,14 @@ def export_html(rep: dict[str, Any]) -> str:
             rows.append(
                 f"<tr><td><span class='lv {_e(it['level'])}'>{_e(it['level'])}</span><br>{_e(it['id'])}</td><td>{_e(it['text'])}</td>"
                 f"<td><span class='ans {ans_cls.get(it['answer_code'], '')}'>{_e(it['answer'])}</span></td><td>{note}</td><td>{_e(it['auto'])}</td></tr>")
-        sc_html.append(f"<h3>{_e(s['name'])}</h3><table class='fx'><tr><th class='c'>编号</th><th>事项</th><th class='a'>回答</th>"
-                       f"<th class='n'>说明 / 凭证</th><th class='w'>自动核查</th></tr>{''.join(rows)}</table>")
+        sc_html.append(f"<h3>{_e(s['name'])}</h3><table class='fx'><thead><tr><th class='c'>编号</th><th>事项</th><th class='a'>回答</th>"
+                       f"<th class='n'>说明 / 凭证</th><th class='w'>自动核查</th></tr></thead><tbody>{''.join(rows)}</tbody></table>")
 
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>{_e(rep['title'])} · {_e(p['title'])}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1"><style>{_HTML_CSS}</style></head>
 <body>
-<p class="tip">提示：使用浏览器的「打印」（⌘P / Ctrl+P）并选择「存储为 PDF」，即可得到签署版 PDF。</p>
+{'<div class="toolbar"><span>在打印窗口中选择「存储为 PDF」即可得到签署版 PDF（含作者自查清单与签名）。</span><button type="button" id="print-btn">打印 / 存为 PDF</button></div>' if interactive else '<p class="tip">提示：使用浏览器的「打印」（⌘P / Ctrl+P）并选择「存储为 PDF」，即可得到签署版 PDF。</p>'}
 <main class="sheet">
 <header>
   <span class="stamp{'' if ig['valid'] else ' bad'}">{'已签署' if ig['valid'] else '签名已失效'}</span>
@@ -622,7 +636,7 @@ def export_html(rep: dict[str, Any]) -> str:
 {findings_html}
 
 <h2>四、自动核查执行的检查项（{ov['checks']}）</h2>
-<table class="fx"><tr><th>检查项</th><th class="k">结果</th><th class="k">发现问题</th><th class="n">说明</th></tr>{check_rows}</table>
+<table class="fx"><thead><tr><th>检查项</th><th class="k">结果</th><th class="k">发现问题</th><th class="n">说明</th></tr></thead><tbody>{check_rows}</tbody></table>
 {calc_html}
 
 <h2>五、作者自查清单</h2>
@@ -631,18 +645,19 @@ def export_html(rep: dict[str, Any]) -> str:
 <h3>AI 使用声明</h3>
 <table class="kv"><tr><th>参与环节</th><td>{_e('、'.join(sc['ai_stages']) or '未填写')}</td></tr>{f"<tr><th>补充说明</th><td>{_e(sc['ai_note'])}</td></tr>" if sc['ai_note'] else ''}</table>
 
-<h2>六、声明与签署</h2>
+<div class="sign-wrap"><h2>六、声明与签署</h2>
 <div class="sign">
   <blockquote>{_e(sg.get('statement', ''))}</blockquote>
   <div class="who">
     <div class="sig-cell"><span>签名</span>{f'<img class="sig" alt="签名" src="{_e(sg.get("image", ""))}">' if sg.get("image") else '—'}</div>
     <div>身份　{_e(sg.get('role', '—'))}</div><div>日期　{_e(sg.get('signed_at', '—'))}</div>
   </div>
-</div>
+</div></div>
 <footer>
   校验信息：自查清单摘要 <span class="mono">{_e(ig['answers_digest'][:16])}</span> · 核查报告摘要 <span class="mono">{_e(ig['audit_report_digest'][:16])}</span> · 签名指纹 <span class="mono">{_e(sg.get('image_sha256', '')[:16])}</span><br>
   自动核查仅基于 PDF 内容，可能存在遗漏或误报；原始数据、代码与 AI 使用情况由作者自查确认。签署后修改任何回答、问题处理状态或重新核查，签名即失效。由 Academic Paper Audit 生成。
 </footer>
 </main>
+{'<script src="/static/js/report_print.js"></script>' if interactive else ''}
 </body></html>
 """

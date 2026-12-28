@@ -1018,7 +1018,8 @@ def create_app(
         if fmt == "md":
             return Response(content=attest.export_markdown(rep).encode("utf-8"), media_type="text/markdown; charset=utf-8", headers=headers)
         if fmt == "html":
-            return Response(content=attest.export_html(rep).encode("utf-8"), media_type="text/html; charset=utf-8", headers=headers)
+            return Response(content=attest.export_html(rep, interactive=disp == "inline").encode("utf-8"),
+                            media_type="text/html; charset=utf-8", headers=headers)
         raise _bad("导出格式仅支持 md、json 或 html")
 
     # ------------------------------------------------------------ Assets & Exports

@@ -26,8 +26,11 @@ export function buildExportMenu(jobId, { getAttest, goAttest } = {}) {
     h('a.pop-item', { href: `/api/jobs/${enc}/export?format=json`, download: '', onclick: close },
       h('span', '结构化数据'), h('span.faint.xs', '.json')),
     h('div.pop-div'),
-    h('a.pop-item', { href: `#/jobs/${enc}/print`, onclick: close },
-      h('span', '打印 / 存为 PDF'), h('span.faint.xs', '排版页')),
+    getAttest?.()?.sign_state === 'valid'
+      ? h('a.pop-item', { href: `/api/jobs/${enc}/attest/export?format=html&inline=1&print=1`, target: '_blank', rel: 'noopener', onclick: close },
+        h('span', '打印 / 存为 PDF'), h('span.faint.xs', '含自查与签名'))
+      : h('a.pop-item', { href: `#/jobs/${enc}/print`, onclick: close },
+        h('span', '打印 / 存为 PDF'), h('span.faint.xs', '仅核查结果')),
     h('a.pop-item', { href: `/api/jobs/${enc}/paper.pdf`, download: '', onclick: close },
       h('span', '下载原始论文 PDF'), h('span.faint.xs', 'PDF')),
   ], { align: 'right' });
