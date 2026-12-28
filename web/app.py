@@ -393,6 +393,7 @@ def create_app(
     async def lifespan(_app: FastAPI):
         if start_worker_loop:
             threading.Thread(target=loop, daemon=True, name="audit-queue").start()
+            threading.Thread(target=lambda: get_harnesses_info(root_repo), daemon=True, name="harness-warmup").start()
         yield
         stop_ev.set()
         with state_lock:
@@ -597,8 +598,8 @@ def create_app(
         }
 
     @app.get("/api/harnesses")
-    def api_harnesses():
-        return get_harnesses_info(root_repo)
+    def api_harnesses(refresh: bool = False):
+        return get_harnesses_info(root_repo, force=refresh)
 
     @app.get("/api/benchmarks")
     def api_benchmarks():

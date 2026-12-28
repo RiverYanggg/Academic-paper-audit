@@ -62,17 +62,19 @@ export function openRetryModal(job, onSubmitted) {
       mode === 'full' && harnesses.length > 0 && h('div.col', { style: 'gap:.38rem' },
         h('span.small', { style: 'font-weight:600;color:var(--ink-2)' }, 'AI 审稿引擎'),
         h('div.chips',
-          harnesses.map(x =>
-            h('button.chip' + (harness === x.id ? '.on' : ''), {
+          [...harnesses].sort((a, b) => Number(b.available) - Number(a.available)).map(x => {
+            const effM = harness === x.id ? (model || x.default_model) : x.default_model;
+            return h('button.chip' + (harness === x.id ? '.on' : ''), {
               type: 'button',
               disabled: !x.available,
-              title: x.available ? (x.default_model || x.name) : (x.note || '当前环境未就绪'),
+              title: x.note || (x.available ? (x.default_model || x.name) : '当前环境未就绪'),
               onclick: () => {
                 harness = x.id;
                 model = x.default_model || '';
                 paintForm();
               },
-            }, humanHarness(x.id), !x.available && h('span.faint.xs', ' (不可用)'))))),
+            }, humanHarness(x.id, effM), !x.available && h('span.faint.xs', ' (未就绪)'));
+          }))),
       mode === 'full' && h('label.f',
         h('span', '模型选择（可选）'),
         h('input', {

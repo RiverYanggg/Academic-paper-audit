@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -217,13 +218,27 @@ def _fallback_probe_harnesses(repo_root: Path) -> list[dict[str, Any]]:
     ]
 
 
-def get_harnesses_info(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
-    """Return secret-safe harness & environment status for /api/harnesses."""
+_HARNESS_PROBE_CACHE: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
+
+
+def get_harnesses_info(repo_root: Path = REPO_ROOT, *, force: bool = False) -> dict[str, Any]:
+    """Return secret-safe harness & environment status for /api/harnesses (cached 30s unless force=True)."""
     load_local_env(repo_root)
+    cache_key = (
+        str(Path(repo_root).resolve()),
+        os.environ.get("DEEPSEEK_API_KEY", ""),
+        os.environ.get("PAPER_AUDIT_HARNESS", ""),
+    )
+    now = time.time()
+    if not force and cache_key in _HARNESS_PROBE_CACHE:
+        ts, cached = _HARNESS_PROBE_CACHE[cache_key]
+        if now - ts < 30.0:
+            return cached
+
     try:
         from harnesses.adapters import probe_harnesses
 
-        raw = probe_harnesses(repo_root)
+        raw = probe_harnesses(repo_root, force=force)
     except Exception:
         raw = _fallback_probe_harnesses(repo_root)
 
@@ -247,13 +262,17 @@ def get_harnesses_info(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
 
     dblp_ok, dblp_path = dblp_status()
     ai_harnesses = [h for h in cleaned if h["id"] != "program_only" and h["available"]]
-    preferred = ("deepseek", "claude", "codex", "antigravity")
-    default_h = next((hid for hid in preferred if any(h["id"] == hid and h["available"] for h in cleaned)), "program_only")
+    env_pref = (os.environ.get("PAPER_AUDIT_HARNESS") or "").strip().lower()
+    preferred = (env_pref, "deepseek", "claude", "codex", "antigravity")
+    default_h = next(
+        (hid for hid in preferred if hid and any(h["id"] == hid and h["available"] for h in cleaned)),
+        "program_only",
+    )
     chat_ok = bool(ai_harnesses) or bool(os.environ.get("DEEPSEEK_API_KEY"))
 
     from . import __version__
 
-    return {
+    res = {
         "version": __version__,
         "harnesses": cleaned,
         "dblp_available": dblp_ok,
@@ -263,6 +282,8 @@ def get_harnesses_info(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
         "default_harness": default_h,
         "chat_available": chat_ok,
     }
+    _HARNESS_PROBE_CACHE[cache_key] = (now, res)
+    return res
 
 
 def _example_pdf_meta(pdf: Path) -> tuple[str, int]:

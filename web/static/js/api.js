@@ -53,7 +53,7 @@ export async function api(path, body = undefined, method = undefined) {
 export async function loadEnv(force = false) {
   if (!force && Env.harnesses && Date.now() - Env.loadedAt < 25000) return Env.harnesses;
   try {
-    const info = await api('/harnesses');
+    const info = await api(force ? '/harnesses?refresh=1' : '/harnesses');
     Env.harnesses = info;
     Env.loadedAt = Date.now();
     Env.listeners.forEach(fn => fn(info));

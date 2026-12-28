@@ -57,7 +57,7 @@ def test_probe_harnesses_shape_and_secret_safety(tmp_path):
         assert required_keys.issubset(row.keys())
     by_id = {r["id"]: r for r in rows}
     assert by_id["program_only"]["available"] is True
-    assert by_id["claude"]["default_model"] == "deepseek-flash"
+    assert by_id["claude"]["default_model"] in ("sonnet", "deepseek-flash")
     assert by_id["deepseek"]["default_model"] == "deepseek-flash"
     assert by_id["deepseek"]["models"] == ["deepseek-flash", "deepseek-v4-pro"]
 
@@ -329,3 +329,49 @@ def test_structured_calculations_validation_and_export(tmp_path):
     agent = [c for c in rep["checks"] if c["check"] == "logic.agent"][0]
     assert isinstance(agent["stats"]["calculations"][1], dict)
     assert agent["stats"]["calculations"][1]["status"] == "mismatch"
+
+
+def test_claude_native_auth_probe_and_dual_routing(monkeypatch, tmp_path):
+    monkeypatch.setattr(adapters, "resolve_claude_binary", lambda env=None: "/usr/local/bin/claude")
+    monkeypatch.setattr(adapters, "_probe_version", lambda cmd, timeout=3.0: "2.1.0")
+    monkeypatch.setattr(adapters, "_probe_claude_native_auth", lambda *a, **kw: (True, "oauth_token"))
+
+    # 1. Native-only user (no DEEPSEEK_API_KEY)
+    rows = adapters.probe_harnesses(REPO_ROOT, env={"PATH": "/usr/bin"})
+    cl = {r["id"]: r for r in rows}["claude"]
+    assert cl["available"] is True
+    assert cl["name"] == "Claude Code"
+    assert cl["default_model"] == "sonnet"
+    assert cl["models"] == ["sonnet", "opus"]
+    assert cl["requires_api_key"] is False
+
+    cmd, child_env, _, eff_model = adapters.build_harness_command(
+        "claude",
+        "audit paper",
+        repo_root=REPO_ROOT,
+        pdf_path=SAMPLE_PDF,
+        out_dir=tmp_path,
+        model="sonnet",
+        env={"PATH": "/usr/bin", "CLAUDECODE": "1", "ANTHROPIC_BASE_URL": "https://api.deepseek.com/anthropic"},
+    )
+    assert eff_model == "sonnet"
+    assert "CLAUDECODE" not in child_env
+    assert "ANTHROPIC_BASE_URL" not in child_env
+    idx = cmd.index("--setting-sources")
+    assert cmd[idx + 1] == "user,project,local"
+
+    # 2. DeepSeek-only user (no native Claude login, only DEEPSEEK_API_KEY)
+    monkeypatch.setattr(adapters, "_probe_claude_native_auth", lambda *a, **kw: (False, ""))
+    rows_ds = adapters.probe_harnesses(REPO_ROOT, env={"PATH": "/usr/bin", "DEEPSEEK_API_KEY": "sk-ds1234567890"})
+    cl_ds = {r["id"]: r for r in rows_ds}["claude"]
+    assert cl_ds["available"] is True
+    assert cl_ds["name"] == "Claude Code (DeepSeek)"
+    assert cl_ds["default_model"] == "deepseek-flash"
+    assert cl_ds["models"] == ["deepseek-flash", "deepseek-v4-pro"]
+
+    # 3. Both native auth and DEEPSEEK_API_KEY -> offers both model families
+    monkeypatch.setattr(adapters, "_probe_claude_native_auth", lambda *a, **kw: (True, "oauth_token"))
+    rows_both = adapters.probe_harnesses(REPO_ROOT, env={"PATH": "/usr/bin", "DEEPSEEK_API_KEY": "sk-ds1234567890"})
+    cl_both = {r["id"]: r for r in rows_both}["claude"]
+    assert cl_both["models"] == ["sonnet", "opus", "deepseek-flash", "deepseek-v4-pro"]
+    assert cl_both["default_model"] == "sonnet"

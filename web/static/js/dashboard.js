@@ -131,8 +131,10 @@ export async function dashboardView(opts = {}) {
 
   function paintHero() {
     const list = aiHarnesses();
+    const readyList = list.filter(x => x.available);
+    const unavailList = list.filter(x => !x.available);
     const curH = list.find(x => x.id === harness);
-    const anyAiReady = list.some(x => x.available);
+    const anyAiReady = readyList.length > 0;
     const effOnline = mode === 'citation_only' ? true : online;
     const readyToSubmit = !!file && (mode !== 'full' || !curH || curH.available);
 
@@ -168,23 +170,34 @@ export async function dashboardView(opts = {}) {
         : `纯规则体检 · 联网查重：${effOnline ? '开' : '关'}`;
 
     const advDrawer = advOpen && h('div.adv-drawer',
-      mode === 'full' && h('div.col', { style: 'gap:.42rem' },
-        h('span.xs', { style: 'font-weight:620;color:var(--sub)' }, '选择 AI 审稿引擎'),
-        h('div.engine-grid',
-          list.map(x => {
-            const sel = harness === x.id;
-            const tip = `${x.name || x.id}${x.version ? ' · ' + x.version : ''}${x.requires_api_key ? ` · ${x.env_var || 'API Key'} ${x.api_configured ? '已配置' : '未配置'}` : ''}${!x.available && x.note ? ' · ' + x.note : ''}`;
-            return h('button.eng-card' + (sel ? '.sel' : ''), {
-              type: 'button',
-              disabled: !x.available,
-              title: tip,
-              onclick: () => { harness = x.id; model = x.default_model || ''; paintHero(); },
-            },
-              h('div.row', { style: 'justify-content:space-between;width:100%' },
-                h('b', humanHarness(x.id, x.default_model)),
-                h('span.dot.' + (x.available ? 'ok' : 'err'))),
-              !x.available && h('small', '当前环境未启用'));
-          }))),
+      mode === 'full' && h('div.col', { style: 'gap:.48rem' },
+        h('span.xs', { style: 'font-weight:620;color:var(--sub)' },
+          readyList.length > 0 ? `选择 AI 审稿引擎（已检测到 ${readyList.length} 个可用）` : 'AI 审稿引擎'),
+        readyList.length > 0
+          ? h('div.engine-grid',
+              readyList.map(x => {
+                const sel = harness === x.id;
+                const effM = sel ? (model || x.default_model) : x.default_model;
+                const tip = `${x.name || x.id}${x.version ? ' · ' + x.version : ''}${x.note ? ' · ' + x.note : ''}`;
+                return h('button.eng-card' + (sel ? '.sel' : ''), {
+                  type: 'button',
+                  title: tip,
+                  onclick: () => { harness = x.id; model = x.default_model || ''; paintHero(); },
+                },
+                  h('div.row', { style: 'justify-content:space-between;width:100%' },
+                    h('b', humanHarness(x.id, effM)),
+                    h('span.dot.ok')));
+              }))
+          : h('div.note.warn.small', '未检测到已配置的 AI 引擎，当前仅支持「快速体检（仅规则）」或「仅查参考文献」。'),
+        unavailList.length > 0 && h('details.unavail-engines',
+          h('summary',
+            `未就绪引擎 (${unavailList.length})：${unavailList.map(x => humanHarness(x.id, x.default_model)).join(' · ')} — 点击查看启用方式 ▾`),
+          h('div.col', { style: 'gap:.32rem;margin-top:.42rem' },
+            unavailList.map(x =>
+              h('div.unavail-row',
+                h('span.dot.err'),
+                h('b.small', humanHarness(x.id, x.default_model)),
+                h('span.sub.xs', x.note || '当前环境未启用')))))),
       h('div.adv-two',
         mode === 'full' && h('label.f',
           h('span', '指定模型（可选）'),
@@ -192,7 +205,11 @@ export async function dashboardView(opts = {}) {
             type: 'text',
             value: model,
             placeholder: curH?.default_model ? `默认：${curH.default_model}` : '留空使用默认模型',
-            oninput: e => { model = e.target.value; },
+            oninput: e => {
+              model = e.target.value;
+              const sm = heroBox.querySelector('.smart-meta');
+              if (sm && mode === 'full') sm.textContent = `引擎：${humanHarness(harness, model)} · 联网查重：${effOnline ? '开' : '关'}`;
+            },
           }),
           curH?.models?.length > 1 && h('div.chips', { style: 'margin-top:.38rem' },
             curH.models.map(m => h('button.chip' + (model === m ? '.on' : ''), {
@@ -258,7 +275,7 @@ export async function dashboardView(opts = {}) {
     );
   }
 
-  // ------------------------------------------------------------------ 3-Card Demo Strip
+  // ------------------------------------------------------------------ Built-in Demo Strip (2x2 grid)
   const runExample = async (sample, btn) => {
     await busy(btn, async () => {
       const fd = new FormData();
@@ -281,16 +298,17 @@ export async function dashboardView(opts = {}) {
       h('div.sec-head',
         h('h2', '一键体验典型样例', h('span.faint.xs', { style: 'font-weight:450' }, '无版权风险的合成演示论文')),
         h('button.linkbtn.xs', { type: 'button', onclick: openBenchmarkModal }, '浏览全部评测集与样例库 →')),
-      h('div.demo-grid', examples.slice(0, 3).map(item => {
+      h('div.demo-grid', examples.map(item => {
         const meta = EXAMPLE_META[item.id] || {};
         const title = item.title || meta.title || item.filename;
         const desc = item.description || meta.description || '内置可信度核查演示论文。';
         const tags = (Array.isArray(item.tags) && item.tags.length) ? item.tags : (meta.tags || []);
         const existing = jobs.find(j => j.benchmark_id === item.id && j.state === 'done');
+        const badgeLabel = meta.badge || (item.id.includes('04_') ? '书目专项样例' : item.id.includes('03_') ? '规范对照样本' : '演示样例');
 
         return h('article.demo-card',
           h('div.row', { style: 'justify-content:space-between' },
-            h('span.badge.' + (item.id.includes('03_') ? 'ok' : 'warn'), meta.badge || '演示样例'),
+            h('span.badge.' + (item.id.includes('03_') ? 'ok' : 'warn'), badgeLabel),
             item.pages && h('span.faint.xs.num', `${item.pages} 页`)),
           h('h3', title),
           h('p', desc),

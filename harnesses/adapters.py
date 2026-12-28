@@ -37,6 +37,7 @@ _SKILL_REL = Path(".agents/skills/academic-paper-audit")
 _CLAUDE_SKILL_REL = Path(".claude/skills/academic-paper-audit")
 
 _VERSION_CACHE: dict[tuple[str, float], str] = {}
+_CLAUDE_AUTH_CACHE: dict[str, tuple[float, tuple[bool, str]]] = {}
 _SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9_-]{8,}"),
     re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._-]{12,}"),
@@ -235,7 +236,58 @@ def _read_codex_default_model() -> str:
     return "gpt-6.3-astra"
 
 
-def probe_harnesses(repo_root: Path, *, env: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+def _probe_claude_native_auth(
+    claude_bin: str | None,
+    env: Mapping[str, str] | None = None,
+    *,
+    use_cache: bool = True,
+) -> tuple[bool, str]:
+    """Detect native Claude Code OAuth login or explicit non-DeepSeek Anthropic API key."""
+    if env is not None:
+        base = (env.get("ANTHROPIC_BASE_URL") or "").strip().lower()
+        ak = (env.get("ANTHROPIC_API_KEY") or "").strip()
+        at = (env.get("ANTHROPIC_AUTH_TOKEN") or "").strip()
+        if (ak or at) and "deepseek" not in base:
+            return True, "api_key"
+    if not claude_bin:
+        return False, ""
+    # When unit tests pass an isolated synthetic env without PATH or with a fake binary path, skip host CLI probe
+    if env is not None and not Path(claude_bin).is_file():
+        return False, ""
+    now = time.time()
+    if use_cache and env is None and claude_bin in _CLAUDE_AUTH_CACHE:
+        ts, cached = _CLAUDE_AUTH_CACHE[claude_bin]
+        if now - ts < 30.0:
+            return cached
+    try:
+        probe_env = dict(os.environ if env is None else env)
+        probe_env.pop("CLAUDECODE", None)
+        if "deepseek" in (probe_env.get("ANTHROPIC_BASE_URL") or "").lower():
+            probe_env.pop("ANTHROPIC_BASE_URL", None)
+        proc = subprocess.run(
+            [claude_bin, "auth", "status"],
+            capture_output=True,
+            text=True,
+            timeout=2.5,
+            env=probe_env,
+            check=False,
+        )
+        raw = (proc.stdout or "").strip()
+        if raw.startswith("{"):
+            data = json.loads(raw)
+            if data.get("loggedIn") is True:
+                res = (True, str(data.get("authMethod") or "oauth"))
+                if env is None:
+                    _CLAUDE_AUTH_CACHE[claude_bin] = (now, res)
+                return res
+    except Exception:
+        pass
+    if env is None:
+        _CLAUDE_AUTH_CACHE[claude_bin] = (now, (False, ""))
+    return False, ""
+
+
+def probe_harnesses(repo_root: Path, *, env: Mapping[str, str] | None = None, force: bool = False) -> list[dict[str, Any]]:
     """Secret-safe probe for all 5 harness targets. Never leaks API keys or key prefixes."""
     root = Path(repo_root)
     merged_env = load_local_env(root, env)
@@ -274,17 +326,53 @@ def probe_harnesses(repo_root: Path, *, env: Mapping[str, str] | None = None) ->
         else ("未检测到 agy CLI" if not agy_bin else "AntiGravity CLI 未登录（请先执行 agy login）")
     )
 
-    # 3. Claude Code (via DeepSeek Anthropic-compatible endpoint)
+    # 3. Claude Code (supports native Claude subscription/API AND DeepSeek Anthropic-compatible endpoint)
     claude_bin = resolve_claude_binary(merged_env)
     claude_ver = _probe_version([claude_bin]) if claude_bin else None
-    claude_api_ok = bool(ds_key or claude_alt_key)
+    claude_native_ok, claude_auth_kind = _probe_claude_native_auth(
+        claude_bin,
+        env if env is not None else merged_env,
+        use_cache=not force,
+    )
+    claude_ds_ok = bool(ds_key or ("deepseek" in (merged_env.get("ANTHROPIC_BASE_URL") or "").lower() and claude_alt_key))
+    claude_api_ok = claude_native_ok or claude_ds_ok
     claude_skill_ok = (root / _CLAUDE_SKILL_REL / "SKILL.md").is_file()
+
+    if claude_native_ok and claude_ds_ok:
+        claude_models = ["sonnet", "opus", *DEEPSEEK_MODELS]
+        claude_default = "sonnet"
+        claude_name = "Claude Code"
+        claude_req_key = False
+        claude_env_var = "DEEPSEEK_API_KEY"
+    elif claude_native_ok:
+        claude_models = ["sonnet", "opus"]
+        claude_default = "sonnet"
+        claude_name = "Claude Code"
+        claude_req_key = False
+        claude_env_var = None
+    elif claude_ds_ok:
+        claude_models = list(DEEPSEEK_MODELS)
+        claude_default = DEFAULT_DEEPSEEK_MODEL
+        claude_name = "Claude Code (DeepSeek)"
+        claude_req_key = True
+        claude_env_var = "DEEPSEEK_API_KEY"
+    else:
+        claude_models = ["sonnet", *DEEPSEEK_MODELS]
+        claude_default = "sonnet"
+        claude_name = "Claude Code"
+        claude_req_key = False
+        claude_env_var = "DEEPSEEK_API_KEY"
+
     if not claude_bin:
-        claude_note = "未检测到 claude CLI"
+        claude_note = "未检测到 claude CLI（可安装 Claude Code 后执行 claude auth login，或配置 DEEPSEEK_API_KEY）"
     elif not claude_api_ok:
-        claude_note = "缺少 DEEPSEEK_API_KEY 环境变量（通过 DeepSeek Anthropic 兼容端点调用 deepseek-flash）"
+        claude_note = "未检测到 Claude 登录态，也未配置 DEEPSEEK_API_KEY（可执行 claude auth login 或配置密钥）"
     elif not claude_skill_ok:
-        claude_note = "已配置 DeepSeek API，但缺少 .claude/skills/academic-paper-audit 符号链接"
+        claude_note = "已检测到 Claude 凭证，但缺少 .claude/skills/academic-paper-audit 符号链接"
+    elif claude_native_ok and claude_ds_ok:
+        claude_note = f"已就绪：支持原生 Claude（{claude_auth_kind}）与 DeepSeek（deepseek-flash）双模式切换"
+    elif claude_native_ok:
+        claude_note = f"已就绪：使用本机原生 Claude Code 认证（{claude_auth_kind}）"
     else:
         claude_note = "已就绪：通过 DeepSeek Anthropic 端点调用 deepseek-flash（--setting-sources project,local）"
 
@@ -332,15 +420,15 @@ def probe_harnesses(repo_root: Path, *, env: Mapping[str, str] | None = None) ->
         },
         {
             "id": "claude",
-            "name": "Claude Code (DeepSeek)",
+            "name": claude_name,
             "available": bool(claude_bin and claude_api_ok),
             "binary": claude_bin,
             "version": claude_ver,
-            "models": list(DEEPSEEK_MODELS),
-            "default_model": DEFAULT_DEEPSEEK_MODEL,
+            "models": claude_models,
+            "default_model": claude_default,
             "api_configured": bool(claude_api_ok),
-            "requires_api_key": True,
-            "env_var": "DEEPSEEK_API_KEY",
+            "requires_api_key": claude_req_key,
+            "env_var": claude_env_var,
             "note": claude_note,
         },
         {
@@ -522,33 +610,48 @@ def build_harness_command(
             raise RuntimeError("Claude Code CLI (`claude`) not found in PATH")
         ds_key = (merged.get("DEEPSEEK_API_KEY") or "").strip()
         alt_token = (merged.get("ANTHROPIC_AUTH_TOKEN") or merged.get("ANTHROPIC_API_KEY") or "").strip()
-        token = ds_key or alt_token
-        if not token:
-            raise RuntimeError("DEEPSEEK_API_KEY is required to run Claude Code via DeepSeek API")
-        eff_model = model or DEFAULT_DEEPSEEK_MODEL
-        # Strip inherited CLAUDE* / ANTHROPIC* vars so user shell / nested session vars never leak
-        for k in list(child_env):
-            if k.startswith("CLAUDE") or k.startswith("ANTHROPIC"):
-                del child_env[k]
-        child_env.update(
-            {
-                "ANTHROPIC_BASE_URL": DEEPSEEK_ANTHROPIC_BASE,
-                "ANTHROPIC_AUTH_TOKEN": token,
-                "ANTHROPIC_MODEL": eff_model,
-                "ANTHROPIC_DEFAULT_SONNET_MODEL": eff_model,
-                "ANTHROPIC_DEFAULT_HAIKU_MODEL": DEFAULT_DEEPSEEK_MODEL,
-                "ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek-v4-pro",
-                "CLAUDE_CODE_SUBAGENT_MODEL": eff_model,
-                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-                "API_TIMEOUT_MS": str(max(60000, int(timeout_sec) * 1000)),
-            }
-        )
+        native_ok, _ = _probe_claude_native_auth(claude_bin, merged, use_cache=True)
+        wants_deepseek = bool(model and "deepseek" in model.lower()) or (not model and not native_ok and bool(ds_key or alt_token))
+
+        if wants_deepseek:
+            token = ds_key or alt_token
+            if not token:
+                raise RuntimeError("DEEPSEEK_API_KEY is required to run Claude Code via DeepSeek API")
+            eff_model = model or DEFAULT_DEEPSEEK_MODEL
+            # Strip inherited CLAUDE* / ANTHROPIC* vars so user shell / nested session vars never leak
+            for k in list(child_env):
+                if k.startswith("CLAUDE") or k.startswith("ANTHROPIC"):
+                    del child_env[k]
+            child_env.update(
+                {
+                    "ANTHROPIC_BASE_URL": DEEPSEEK_ANTHROPIC_BASE,
+                    "ANTHROPIC_AUTH_TOKEN": token,
+                    "ANTHROPIC_MODEL": eff_model,
+                    "ANTHROPIC_DEFAULT_SONNET_MODEL": eff_model,
+                    "ANTHROPIC_DEFAULT_HAIKU_MODEL": DEFAULT_DEEPSEEK_MODEL,
+                    "ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek-v4-pro",
+                    "CLAUDE_CODE_SUBAGENT_MODEL": eff_model,
+                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+                    "API_TIMEOUT_MS": str(max(60000, int(timeout_sec) * 1000)),
+                }
+            )
+            setting_sources = "project,local"
+        else:
+            if not native_ok:
+                raise RuntimeError("Claude Code 未登录（请先执行 `claude auth login` 或配置 `DEEPSEEK_API_KEY`）")
+            eff_model = model or "sonnet"
+            child_env.pop("CLAUDECODE", None)
+            child_env.pop("CLAUDE_CODE_ENTRYPOINT", None)
+            if "deepseek" in (child_env.get("ANTHROPIC_BASE_URL") or "").lower():
+                child_env.pop("ANTHROPIC_BASE_URL", None)
+            setting_sources = "user,project,local"
+
         cmd = [
             claude_bin,
             "-p",
             prompt,
             "--setting-sources",
-            "project,local",
+            setting_sources,
             "--model",
             eff_model,
             "--dangerously-skip-permissions",

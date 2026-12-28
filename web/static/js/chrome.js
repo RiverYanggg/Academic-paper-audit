@@ -145,9 +145,10 @@ export function topbar() {
       return;
     }
     const list = (info.harnesses || []).filter(x => x.id !== 'program_only');
+    const sortedList = [...list].sort((a, b) => Number(b.available) - Number(a.available));
     const ready = list.filter(x => x.available).length;
     pillDot.className = 'dot ' + (ready > 0 ? 'ok' : 'warn');
-    pillText.textContent = ready > 0 ? '审查引擎就绪' : '仅规则体检可用';
+    pillText.textContent = ready > 0 ? `审查引擎就绪 (${ready})` : '仅规则体检可用';
 
     const refreshBtn = h('button.linkbtn.xs', {
       type: 'button',
@@ -163,11 +164,11 @@ export function topbar() {
       h('div.row', { style: 'justify-content:space-between;margin-bottom:.45rem' },
         h('h3', '审查引擎状态'),
         refreshBtn),
-      list.map(x => h('div.env-row',
+      sortedList.map(x => h('div.env-row',
         h('span.dot.' + (x.available ? 'ok' : 'err')),
         h('div',
           h('b', humanHarness(x.id, x.default_model)),
-          h('div.faint.xs', x.available ? (x.default_model ? `默认：${x.default_model}` : '可用于深度审稿') : (x.note || '当前环境未启用'))),
+          h('div.faint.xs', x.note || (x.available ? (x.default_model ? `默认：${x.default_model}` : '可用于深度审稿') : '当前环境未启用'))),
         h('span.badge.' + (x.available ? 'ok' : 'muted'), x.available ? '就绪' : '未启用'))),
       h('div.env-row',
         h('span.dot.' + (info.ocr_available ? 'ok' : 'warn')),
