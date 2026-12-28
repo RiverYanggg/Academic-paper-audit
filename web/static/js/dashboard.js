@@ -8,12 +8,6 @@ import {
 } from './dom.js';
 
 const MAX_BYTES = 80 * 1024 * 1024;
-const ENGINE_DESC = {
-  antigravity: '多模态视觉与论证均衡，适合含复杂图表的全文深审',
-  codex: '擅长公式推导、代码逻辑与严谨跨节数值核验',
-  claude: '高性价比快速深度审稿，响应流畅',
-  deepseek: '原生轻量审稿引擎，支持图表视觉与长文复核',
-};
 
 export async function dashboardView(opts = {}) {
   let jobs = [];
@@ -189,7 +183,7 @@ export async function dashboardView(opts = {}) {
               h('div.row', { style: 'justify-content:space-between;width:100%' },
                 h('b', humanHarness(x.id, x.default_model)),
                 h('span.dot.' + (x.available ? 'ok' : 'err'))),
-              h('small', x.available ? (ENGINE_DESC[x.id] || '支持全文独立审读') : '当前环境未启用'));
+              !x.available && h('small', '当前环境未启用'));
           }))),
       h('div.adv-two',
         mode === 'full' && h('label.f',

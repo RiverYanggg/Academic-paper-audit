@@ -296,7 +296,7 @@ label.f > small { display: block; color: var(--sub); font-size: 0.82rem; margin-
 .eng-card {
   border: 1.5px solid var(--line); border-radius: var(--r-sm);
   padding: 0.6rem 0.72rem; background: #fff; text-align: left; cursor: pointer;
-  display: flex; flex-direction: column; gap: 0.22rem;
+  display: flex; flex-direction: column; justify-content: center; gap: 0.22rem;
   transition: border-color var(--ease), background var(--ease);
 }
 .eng-card:hover:not(:disabled) { border-color: #a4b5ab; background: #fafbf9; }
