@@ -19,7 +19,8 @@ export async function printView(jobId) {
   const enc = encodeURIComponent(jobId);
   const findings = [...(D.findings || [])].sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9));
   const calcs = D.calculations || [];
-  const checks = D.checks || [];
+  const RETIRED_CHECKS = new Set(['figure.gallery', 'text.overlap']);
+  const checks = (D.checks || []).filter(c => !RETIRED_CHECKS.has(c.check));
   const gaps = checks.filter(c => c.status !== 'ok');
   const triage = D.triage || {};
   const rd = readinessMeta(j.readiness, j.counts);

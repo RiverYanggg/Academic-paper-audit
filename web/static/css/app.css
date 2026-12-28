@@ -805,7 +805,6 @@ dialog.bench-modal { width: min(680px, 94vw); max-height: 84vh; display: flex; f
 .det-sec > .calc-passed-group,
 .det-sec > .cov-fallback,
 .det-sec > .cov-passed,
-.det-sec > .cov-optional,
 .det-sec > .log-details,
 .det-sec > .cov-cit-strip {
   margin-top: 0; margin-bottom: 0;
@@ -928,18 +927,15 @@ dialog.bench-modal { width: min(680px, 94vw); max-height: 84vh; display: flex; f
 .cov-fallback > summary::-webkit-details-marker { display: none; }
 .cov-fallback-body { margin-top: 0.5rem; background: rgba(255, 255, 255, 0.84); border-radius: 7px; padding: 0.55rem 0.72rem; }
 
-.cov-passed, .cov-passed-details, .cov-optional {
+.cov-passed, .cov-passed-details {
   margin-top: 0.72rem; border: 1px solid var(--line); border-radius: var(--r-md);
   background: #fafbf9; padding: 0.58rem 0.8rem;
 }
-.cov-passed > summary, .cov-passed-details > summary, .cov-optional > summary {
-  cursor: pointer; font-weight: 600; font-size: 0.88rem; color: var(--ink-2); list-style: none;
+.cov-passed > summary, .cov-passed-details > summary {
+  cursor: pointer; font-weight: 600; font-size: 0.88rem; color: var(--brand-hover); list-style: none;
 }
 .cov-passed > summary::-webkit-details-marker,
-.cov-passed-details > summary::-webkit-details-marker,
-.cov-optional > summary::-webkit-details-marker { display: none; }
-.cov-passed > summary { color: var(--brand-hover); }
-.cov-optional > summary { color: var(--sub); font-weight: 560; }
+.cov-passed-details > summary::-webkit-details-marker { display: none; }
 
 .cov-group { margin-top: 0.58rem; padding-top: 0.5rem; border-top: 1px solid var(--line-2); }
 .cov-group-title { font-size: 0.8rem; font-weight: 650; color: var(--sub); margin-bottom: 0.3rem; }

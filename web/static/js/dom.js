@@ -243,7 +243,6 @@ export const CHECK_ZH = {
   'figure.duplicate': '文内图像重复 / 裁剪复用检测',
   'figure.metadata': '图片元数据与修图痕迹检测',
   'figure.garbled_text': '插图异常乱码检测',
-  'figure.gallery': '历史图库跨论文比对',
   'numeric.table_mean': '表格均值与汇总复算',
   'numeric.partition_sum': '比例与概率之和核验',
   'numeric.row_reuse': '表格重复行与异常方差检测',
@@ -255,7 +254,6 @@ export const CHECK_ZH = {
   'text.placeholder': '正文占位符与未解析引用',
   'text.tortured': '异常同义词替换短语检测',
   'text.crossref': '图表编号与正文引用核对',
-  'text.overlap': '历史论文文本重叠比对',
   'text.ai_disclosure': 'AI 辅助写作声明检查',
   'logic.agent': 'AI 独立通读与论证复核',
   // Citation gap & verdict labels
@@ -324,7 +322,7 @@ export function stripDevTokens(text) {
   s = s.replace(/\breview\.json\b/gi, 'AI 审读结果');
   s = s.replace(/\bpreflight\.yaml\b/gi, '项目配置');
   s = s.replace(/(?<!\S)(?:--online|--only\s+citation)(?!\S)/gi, '');
-  // Replace raw dot-delimited check IDs (e.g. figure.gallery, text.overlap, citation.verify) with friendly Chinese
+  // Replace raw dot-delimited check IDs (e.g. citation.verify, numeric.table_mean) with friendly Chinese
   for (const [cid, zh] of Object.entries(CHECK_ZH)) {
     if (!cid.includes('.')) continue;
     const escaped = cid.replace(/\./g, '\\.');

@@ -934,7 +934,7 @@ export function summarizeCalculations(calcs) {
 }
 
 // ------------------------------------------------------------------ Coverage Summary Engine
-const OPTIONAL_CHECKS = new Set(['figure.gallery', 'text.overlap']);
+const RETIRED_CHECKS = new Set(['figure.gallery', 'text.overlap']);
 
 const CHECK_GROUPS = [
   ['参考文献', c => c.startsWith('citation.')],
@@ -979,10 +979,9 @@ function buildGapGuidance(check) {
 }
 
 export function summarizeCoverage(D) {
-  const checks = D?.checks || [];
+  const checks = (D?.checks || []).filter(c => !RETIRED_CHECKS.has(c?.check));
   const okChecks = checks.filter(c => c.status === 'ok');
-  const optionalChecks = checks.filter(c => OPTIONAL_CHECKS.has(c.check) && c.status !== 'ok');
-  const rawActionable = checks.filter(c => !OPTIONAL_CHECKS.has(c.check) && c.status !== 'ok');
+  const rawActionable = checks.filter(c => c.status !== 'ok');
 
   const citCheck = checks.find(c => c.check === 'citation.verify');
   const citStats = citCheck?.stats || {};
@@ -1017,7 +1016,7 @@ export function summarizeCoverage(D) {
   }
 
   // Actionable badge count for the「核查明细」tab:
-  // counts ONLY required non-ok checks (deduped) + unresolved citation gaps, NOT optional local-gallery skips.
+  // counts ONLY required non-ok checks (deduped) + unresolved citation gaps.
   const requiredNonOk = [];
   const reqNotes = new Set();
   for (const c of rawActionable) {
@@ -1032,7 +1031,6 @@ export function summarizeCoverage(D) {
   return {
     totalChecks: checks.length,
     okChecks,
-    optionalChecks,
     gapCards,
     actionableCount,
     citCheck,
@@ -1277,20 +1275,6 @@ export function createAuditDetailsPanel(actions) {
             }))))
     );
 
-    const optionalEl = cov.optionalChecks.length > 0 && h('details.cov-optional',
-      h('summary', '未启用的可选扩展（本地历史图库 / 全网查重）▾'),
-      h('div.col', { style: 'gap:.42rem;margin-top:.48rem' },
-        cov.optionalChecks.map(c =>
-          h('div.tick-row',
-            h('i.tick-icon.skipped', '–'),
-            h('div',
-              h('b.small', CHECK_ZH[c.check] || c.name || '可选扩展'),
-              h('div.sub.xs', stripDevTokens(c.note || '未配置本地扩展库；全网跨论文查重请使用 iThenticate 或 Turnitin。'))),
-            h('span.faint.xs', '可选'))),
-        h('p.sub.xs', { style: 'line-height:1.55;margin-top:.18rem' },
-          '说明：本工具仅基于单份 PDF 原稿进行审阅，无法直接访问未附上的原始日志、源码或付费查重库。'))
-    );
-
     const logEl = D.log_tail?.length > 0 && h('details.log-details',
       h('summary', h('span.grow', '查看底层执行日志'), h('span.faint.xs', '展开 ▾')),
       h('pre.log-box', Array.isArray(D.log_tail) ? D.log_tail.join('\n') : String(D.log_tail)));
@@ -1301,7 +1285,6 @@ export function createAuditDetailsPanel(actions) {
         cov.totalChecks > 0 && h('span.det-sec-meta', `共 ${cov.totalChecks} 项`)),
       citStrip,
       passedEl,
-      optionalEl,
       logEl
     );
 

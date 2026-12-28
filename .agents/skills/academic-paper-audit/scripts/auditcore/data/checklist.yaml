@@ -20,8 +20,8 @@ sections:
     name: 图片与文字原创性确认
     items:
       - {id: B1, level: L0, text: 所有实验结果图均由数据生成；没有用 AI 生成或编辑实验结果图、显微图、电泳图、照片, auto: [figure.metadata, figure.garbled_text]}
-      - {id: B2, level: L0, text: 没有未声明的图片复用、裁剪、拼接、翻转，也没有误贴其他论文/其他条件的图, auto: [figure.duplicate, figure.gallery, randomness.shared_noise]}
-      - {id: B3, level: L0, text: 没有未加引号/未注明出处的他人文字，也没有未声明的自我重复发表或一稿多投, auto: [text.overlap, text.tortured]}
+      - {id: B2, level: L0, text: 没有未声明的图片复用、裁剪、拼接、翻转，也没有误贴其他论文/其他条件的图, auto: [figure.duplicate, randomness.shared_noise]}
+      - {id: B3, level: L0, text: 没有未加引号/未注明出处的他人文字，也没有未声明的自我重复发表或一稿多投, auto: [text.tortured]}
       - {id: B4, level: L1, text: 对图像做过的亮度/对比度/平滑等处理均匀作用于整张图，且已在图注或方法中说明}
       - {id: B5, level: L1, text: 示意图中的 AI 成分（若有）符合目标会议/期刊政策并已声明, auto: [figure.metadata, figure.garbled_text]}
       - {id: B6, level: L1, text: 已用正式查重工具（iThenticate/CrossCheck 等）检查全文, evidence: 相似度与报告位置}

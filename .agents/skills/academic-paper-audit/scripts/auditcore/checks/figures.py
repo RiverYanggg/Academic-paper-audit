@@ -1,4 +1,4 @@
-"""图像完整性：重复/翻转/裁剪复用、AIGC 元数据、图中文字乱码、与历史图库比对。"""
+"""图像完整性：重复/翻转/裁剪复用、AIGC 元数据、图中文字乱码。"""
 from __future__ import annotations
 
 import gzip
@@ -403,65 +403,3 @@ def garbled(prj: Project, res: CheckResult):
                 benign="图像分辨率低导致 OCR 误识；非英语文字；基因/蛋白/化学名。", action="人工放大检查图中文字；AI 生成的示意图须重画并声明。",
                 confidence=min(0.9, 0.5 + ratio), key=f"{im.label}|{im.md5[:8]}", data={"ratio": ratio, "bad": bad[:60]}))
     res.stats["images_ocr"] = n
-
-
-# ---------------------------------------------------------------- 历史图库
-def _vec_sigs(paper: Paper):
-    """矢量图签名：折线/多边形的仿射不变形状哈希，跨论文比对"整图误贴"。"""
-    out: dict[str, str] = {}
-    for pno, page in enumerate(paper.doc):
-        for d in page.get_drawings():
-            pts = [(p.x, p.y) for it in d["items"] if it[0] in "lc" for p in it[1:]]
-            if len(pts) < 14:
-                continue
-            a = np.array(pts)
-            w, h = np.ptp(a[:, 0]), np.ptp(a[:, 1])
-            if w < 12 or h < 12:
-                continue
-            q = np.round((a - a.min(0)) / [w, h] * 500).astype(int)
-            if len(np.unique(q, axis=0)) < 8:
-                continue
-            out.setdefault(hashlib.md5(q.tobytes()).hexdigest(), paper.loc(pno, tuple(d["rect"])))
-    return out
-
-
-@check("figure.gallery", "与组内历史图库/论文比对", required=False)
-def gallery(prj: Project, res: CheckResult):
-    if not prj.gallery:
-        raise Skip("未配置历史图库（gallery:）")
-    files = [f for r in prj.gallery for f in walk_files(r, IMG_EXT | {".pdf"}, 200 * 1024 * 1024) if f.resolve() != prj.paper.pdf.resolve()]
-    mine = [p for p in _panels(paper_images(prj))]
-    mh = [(p, _phash(p.px)) for p in mine]
-    sig = _vec_sigs(prj.paper)
-    bad = 0
-    for f in files[:3000]:
-        try:
-            if f.suffix.lower() == ".pdf":
-                other = Paper(f)
-                oi, os_ = _panels(pdf_images(other)), _vec_sigs(other)
-            else:
-                a = cv2.imdecode(np.frombuffer(f.read_bytes(), np.uint8), cv2.IMREAD_GRAYSCALE)
-                oi, os_ = [Img(str(f), 0, f.name, a, hashlib.md5(a.tobytes()).hexdigest(), photo=_is_photo(a))], {}
-        except Exception:
-            bad += 1
-            continue
-        com = set(sig) & set(os_)
-        by: dict[tuple, int] = {}
-        for k in com:
-            by[(sig[k], os_[k])] = by.get((sig[k], os_[k]), 0) + 1
-        for (a, b), n in by.items():
-            if n >= 2:
-                res.findings.append(Finding(
-                    "figure.gallery", Severity.HIGH, f"{a} 与历史论文 {f.name} 的 {b} 有 {n} 条矢量图形完全相同", f"归一化后逐顶点一致的路径：{n} 条", location=a,
-                    benign="同一系列工作合法复用架构图/图标（需注明）。", action="确认没有把别的论文的结果图贴进来；合法复用请注明来源。", confidence=0.9, key=f"vec|{a}|{f.name}|{b}"))
-        hits = []
-        for o in oi:
-            ho = _phash(o.px)
-            for p, h in mh:
-                if p.md5 == o.md5 or (p.photo or o.photo) and np.count_nonzero(h != ho) <= 6 and ncc(p.px, o.px) > 0.96:
-                    hits.append((p, o))
-        if hits:
-            res.findings.append(Finding(
-                "figure.gallery", Severity.HIGH, f"{len(hits)} 张图与历史论文/图库 {f.name} 重复", "\n".join(f"{p.label} {p.part} ↔ {o.label} {o.part}" for p, o in hits[:10]),
-                location=hits[0][0].label, benign="公开数据集的示例图。", action="注明来源或更换为本文实验的图。", confidence=0.85, key=f"img|{f.name}"))
-    res.stats.update(gallery_files=len(files), unreadable=bad)

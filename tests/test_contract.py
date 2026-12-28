@@ -24,3 +24,12 @@ def test_failed_scan_keeps_gaps(tmp_path):
     f=json.loads((tmp_path/'live.json').read_text())[0]
     assert json.loads((tmp_path/'locate.json').read_text())[f['fingerprint']][0]['page']==1
     with pytest.raises(ValueError):export(SAMPLE,{'pdf':'bad'},review,tmp_path)
+
+
+def test_retired_history_checks_removed():
+    all_checks = registry.load_all()
+    assert "figure.gallery" not in all_checks
+    assert "text.overlap" not in all_checks
+    pdf_checks = [k for k in all_checks if registry.in_scope(k, "pdf")]
+    assert len(pdf_checks) == 21
+

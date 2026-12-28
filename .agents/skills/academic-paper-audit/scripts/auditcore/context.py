@@ -222,7 +222,6 @@ class Project:
     code: Path | None = None
     data: list[Path] = field(default_factory=list)
     logs: list[Path] = field(default_factory=list)
-    gallery: list[Path] = field(default_factory=list)     # 组内历史图库 / 历史论文
     offline: bool = False
     llm: str = "none"                                     # none | claude | codex | openai:<model> | auto
     llm_model: str = ""
@@ -279,6 +278,6 @@ class Project:
         if cfg.get("scope", "full") not in ("full", "pdf"):
             raise ValueError("scope 只能是 full 或 pdf")
         return cls(paper=paper, code=rp(cfg.get("code")), data=rps(cfg.get("data")), logs=rps(cfg.get("logs")),
-                   gallery=rps(cfg.get("gallery")), offline=bool(cfg.get("offline", False)),
+                   offline=bool(cfg.get("offline", False)),
                    llm=str(cfg.get("llm", "none")), llm_model=str(cfg.get("llm_model", "") or ""),
                    workdir=Path(wd).expanduser() if wd else root / ".preflight", config=cfg, scope=str(cfg.get("scope", "full")))

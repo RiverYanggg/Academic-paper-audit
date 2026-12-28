@@ -1,15 +1,14 @@
-"""正文风险：LLM 对话残留、隐藏指令、占位文字、扭曲短语、交叉引用、与历史论文的文字重叠。"""
+"""正文风险：LLM 对话残留、隐藏指令、占位文字、扭曲短语、交叉引用。"""
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
 import numpy as np
 import pymupdf
 
-from ..context import Paper, Project, walk_files
+from ..context import Project
 from ..models import CheckResult, Finding, Severity
-from ..registry import Skip, check
+from ..registry import check
 
 RESIDUE = [
     (r"(?i)\bas an? (?:AI|artificial intelligence)(?: language)? (?:model|assistant)\b", 1), (r"(?i)\bregenerate response\b", 2),
@@ -190,55 +189,6 @@ def crossref(prj: Project, res: CheckResult):
     if miss:
         res.findings.append(Finding("text.crossref", Severity.LOW, f"{len(miss)} 处引用了不存在的图表编号", "\n".join(miss[:8]), location="正文", benign="引用他文图表或补充材料。",
                                     action="核对编号。", confidence=0.5, key="xref"))
-
-
-def _strip_ack(t: str) -> str:
-    """致谢里的基金号重合不算抄袭。"""
-    return re.sub(r"(?is)\n\s*(?:\d+\s+)?acknowledge?ments?\b.{0,1500}", "\n", t)
-
-
-def shingles(words, k=8):
-    return {hash(tuple(words[i:i + k])): i for i in range(len(words) - k + 1)}
-
-
-@check("text.overlap", "与历史论文/指定论文的文字重叠", required=False)
-def overlap(prj: Project, res: CheckResult):
-    if not prj.gallery:
-        raise Skip("未配置历史论文库（gallery:）；全网查重请使用 iThenticate/CrossCheck")
-    W = re.findall(r"[a-z0-9]+", re.sub(r"-\n(?=[a-z])", "", _strip_ack(prj.paper.body_text)).lower())
-    mine = shingles(W)
-    n = 0
-    for root in prj.gallery:
-        for f in walk_files(root, {".pdf", ".txt", ".tex"}, 200 * 1024 * 1024):
-            if f.resolve() == prj.paper.pdf.resolve():
-                continue
-            try:
-                o = Paper(f).body_text if f.suffix == ".pdf" else f.read_text(errors="replace")
-            except Exception:
-                continue
-            n += 1
-            com = shingles(re.findall(r"[a-z0-9]+", re.sub(r"-\n(?=[a-z])", "", _strip_ack(o)).lower())).keys() & mine.keys()
-            if not com:
-                continue
-            pos = sorted(mine[c] for c in com)
-            cover = set()
-            for p in pos:
-                cover.update(range(p, p + 8))
-            runs, st = [], None
-            for i in range(len(W) + 1):
-                if i in cover and st is None:
-                    st = i
-                elif i not in cover and st is not None:
-                    runs.append((i - st, st))
-                    st = None
-            runs.sort(reverse=True)
-            frac = len(cover) / max(len(W), 1)
-            if frac > 0.05 or runs[0][0] >= 60:
-                res.findings.append(Finding(
-                    "text.overlap", Severity.HIGH if frac > 0.15 or runs[0][0] >= 120 else Severity.MEDIUM, f"与 {f.name} 有 {frac:.0%} 文字重叠（最长连续 {runs[0][0]} 词）",
-                    "\n".join(f"[{L} 词] {' '.join(W[s:s + min(L, 40)])} …" for L, s in runs[:4]), location="正文", benign="同一作者的扩展版（须声明）；公开模板语句。",
-                    action="改写或加引号并引用；并行投稿须披露。", confidence=0.85, key=f.name))
-    res.stats["compared"] = n
 
 
 @check("text.ai_disclosure", "AI 使用声明", required=False)

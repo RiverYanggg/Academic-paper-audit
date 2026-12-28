@@ -358,6 +358,55 @@ def test_structured_calculations_preserved_in_workspace_and_exports(client: Test
     assert "[存疑] Table 3" in html_text
 
 
+def test_retired_checks_filtered_from_legacy_saved_reports(client: TestClient):
+    r = client.post("/api/jobs", json={"benchmark_id": "sample", "mode": "program_only", "online": False})
+    assert r.status_code == 200
+    jid = r.json()["id"]
+    jdir = client.app.state.data_dir / "jobs" / jid
+
+    legacy_report = {
+        "version": "1.0.0-skill",
+        "created": "2026-01-01 00:00:00 +0800",
+        "pdf": "sample.pdf",
+        "title": "Legacy Report",
+        "inputs": {"pdf": "deadbeef"},
+        "llm": "none",
+        "offline": True,
+        "sha": "legacysha",
+        "checks": [
+            {"check": "text.placeholder", "name": "正文占位", "status": "ok", "note": "", "required": True, "seconds": 0.1, "stats": {}, "findings": []},
+            {"check": "figure.gallery", "name": "历史图库", "status": "partial", "note": "retired", "required": False, "seconds": 0.0, "stats": {}, "findings": []},
+            {"check": "text.overlap", "name": "历史文本重叠", "status": "skipped", "note": "retired", "required": False, "seconds": 0.0, "stats": {}, "findings": []},
+        ],
+    }
+    legacy_progress = {
+        "stage": "done",
+        "percent": 100,
+        "pages": [[612, 792]],
+        "steps": [
+            {"id": "text.placeholder", "name": "正文占位", "state": "ok", "n": 0},
+            {"id": "figure.gallery", "name": "历史图库", "state": "skipped", "n": 0},
+            {"id": "text.overlap", "name": "历史文本重叠", "state": "skipped", "n": 0},
+        ],
+        "agent": {"state": "skipped", "act": "", "seconds": 0},
+    }
+    (jdir / "report.json").write_text(json.dumps(legacy_report, ensure_ascii=False), encoding="utf-8")
+    (jdir / "progress.json").write_text(json.dumps(legacy_progress, ensure_ascii=False), encoding="utf-8")
+    client.app.state.db.update_job(jid, state="done", stage="done", finished=1700000010.0)
+
+    ws = client.get(f"/api/jobs/{jid}").json()
+    check_ids = [c["check"] for c in ws["checks"]]
+    assert check_ids == ["text.placeholder"]
+    assert [c["check"] for c in ws["report"]["checks"]] == ["text.placeholder"]
+    assert [s["id"] for s in ws["progress"]["steps"]] == ["text.placeholder"]
+    assert ws["job"]["counts"]["gaps"] == 0
+
+    with client.stream("GET", f"/api/jobs/{jid}/events") as sresp:
+        body = "".join(sresp.iter_text())
+        assert "figure.gallery" not in body
+        assert "text.overlap" not in body
+
+
 def test_chat_endpoints_validation(client: TestClient):
     r = client.post("/api/jobs", json={"benchmark_id": "sample", "mode": "program_only"})
     jid = r.json()["id"]

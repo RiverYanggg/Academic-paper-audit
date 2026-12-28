@@ -101,7 +101,7 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
   <div><small>132 篇基准集检出</small><strong>84.23%</strong><small>235 / 279 标注 · 可判误报 0.58%</small></div>
   <div class="accent"><small>4 Harness E2E 实测</small><strong>97.7%</strong><small>43 / 44 GT · P057 &amp; P083</small></div>
   <div><small>支持审稿引擎</small><strong>4 + 1 套</strong><small>Codex / AGY / Claude / DSH + 纯程序</small></div>
-  <div><small>常规程序检查项</small><strong>21 项</strong><small>另含历史库 2 项与 Agent 通读</small></div>
+  <div><small>程序取证检查项</small><strong>21 项</strong><small>加 Agent 通读共 22 个状态槽位</small></div>
 </div>
 <blockquote>
 <p><strong>项目一页纸概览（Executive Summary）</strong></p>
@@ -128,8 +128,8 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 </tr>
 <tr>
 <td><strong>程序取证覆盖</strong></td>
-<td><strong>21 项常规 + 2 项历史库 + 通读</strong></td>
-<td>24 个标准状态槽位；失败/跳过/零提取显式标为缺口，绝不把未查算作通过</td>
+<td><strong>21 项程序检查 + Agent 通读</strong></td>
+<td>22 个标准状态槽位；失败/跳过/零提取显式标为缺口，绝不把未查算作通过</td>
 </tr>
 <tr>
 <td><strong>产品交付形态</strong></td>
@@ -272,7 +272,7 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <li><strong>接收与预检</strong>：上传 PDF（≤ 80 MB，支持拖拽）或从基准集快选。后端校验 <code>%PDF-</code> 头、非加密、页数 ≤ 300 与 SHA-256，对扫描件给出温和提示并渲染 <code>p1..pN.jpg</code> 供左侧阅读器即时预览。</li>
 <li><strong>程序确定性扫描 (<code>scan.py</code>)</strong>：<code>context.py</code> 缓存页文与图注，<code>tables.py</code> / <code>figvec.py</code> / <code>refs.py</code> 抽取结构。<code>runner.py</code> 在主线程串行操作非线程安全的 MuPDF，远端书目核验走线程池；结果原子写入 <code>signals.json</code>，中高等级候选同步推入 <code>live.json</code>。</li>
 <li><strong>Agent 独立通读与交叉复核 (<code>harnesses/adapters.py</code>)</strong>：完整模式下调用用户所选 Harness（Codex / AntiGravity / Claude Code / DeepSeek <code>dsh</code>），先独立通读全文与视觉页图，再结合 <code>signals.json</code> 复核并补查缺口，最终输出通过 <code>review.schema.json</code> 校验的 <code>review.json</code>。</li>
-<li><strong>融合导出与精准定位 (<code>export.py</code> + <code>locate.py</code>)</strong>：校验 PDF 摘要一致后构造 24 槽位 <code>report.json</code> 与报告摘要 <code>sha</code>，经修复后的 1-indexed 定位器生成 <code>locate.json</code>（支持 <code>原文「…」</code>/<code>对照「…」</code>/图标题框三类矩形）。</li>
+<li><strong>融合导出与精准定位 (<code>export.py</code> + <code>locate.py</code>)</strong>：校验 PDF 摘要一致后构造 22 槽位 <code>report.json</code> 与报告摘要 <code>sha</code>，经修复后的 1-indexed 定位器生成 <code>locate.json</code>（支持 <code>原文「…」</code>/<code>对照「…」</code>/图标题框三类矩形）。</li>
 <li><strong>交互审阅与交付 (<code>web/</code>)</strong>：前端通过 SSE 切换至完成态，提供分栏 PDF 高亮跳转、多维筛选、研究者 Triage 标注、数据复算卡片、覆盖缺口矩阵、上下文追问对话以及 4 种格式导出。</li>
 </ol>
 <blockquote>
@@ -725,7 +725,7 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 <p>启用 <code>--online</code> 会向 Crossref、DBLP、arXiv、OpenReview、OpenAlex、Semantic Scholar 及 Hugging Face（Models / Datasets / Papers）发送文献题名、作者、仓库名或编号（有时含整条参考文献字符串）。请仅在取得授权时开启，切勿外发全文、未公开实验数据或私有日志。</p>
 </blockquote>
 <h2 id="s5">05 21 项常规程序检查与判断原理</h2>
-<p>PDF 范围内共有 <strong>21 项常规程序检查</strong> 与 2 项需要历史库的检查；导出器另加 <code>logic.agent</code>，构成 24 个标准状态槽位。下方卡片列出全部 21 项常规检查的触发机制与人工复核要点（离线 HTML 版支持实时搜索筛选）。</p>
+<p>PDF 范围内共有 <strong>21 项确定性程序检查</strong>；导出器另加 <code>logic.agent</code>，构成 22 个标准状态槽位。下方卡片列出全部 21 项程序检查的触发机制与人工复核要点（离线 HTML 版支持实时搜索筛选）。</p>
 <h3 id="参考文献--3-项">参考文献 · 3 项</h3>
 <p><a href="../.agents/skills/academic-paper-audit/scripts/auditcore/checks/citations.py">checks/citations.py</a> 调用 <a href="../.agents/skills/academic-paper-audit/scripts/auditcore/refs.py">refs.py</a> 与 <a href="../.agents/skills/academic-paper-audit/scripts/auditcore/biblio.py">biblio.py</a>。</p>
 <details class="check" open><summary><b>01</b> 书目占位符 <code>citation.placeholder</code></summary><p>从可切分的参考文献提取原始条目，对照占位编号和待补字段模式。保留匹配片段及条目位置。竞赛或数据集名称可能含类似占位的字符串，回到原页确认其语义。整段未切出时转入书目补查。</p></details>
@@ -758,9 +758,9 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 <details class="check" open><summary><b>19</b> 加粗与最优值 <code>numeric.bold_best</code></summary><p>每个候选列至少 4 个数且只有 1 个加粗值。至少 3 列合格、其中至少 70% 的加粗值处于极值时，提示其余例外。程序允许最大或最小两种极值。Agent 需要核对方向箭头、并列、组内最优和显著性标记。</p></details>
 <details class="check" open><summary><b>20</b> 统计量与 GRIM <code>numeric.stat_recheck</code></summary><p>识别 t、F、卡方、相关系数和 z 等常见写法，用相应分布重算 p 值，考虑尾数舍入及部分单双侧差异。跨越 0.05 阈值的冲突提高等级。GRIM 根据样本量和显示精度，检验是否存在能产生该均值的整数总和。先核对有效样本量、缺失值、量表项目数及多重比较校正。</p></details>
 <details class="check" open><summary><b>21</b> 摘要数字溯源 <code>numeric.abstract_trace</code></summary><p>定位英文摘要与引言边界，将摘要小数与后文及表格值对照，考虑舍入与百分比转换。没有来源的数字只是线索。代码主要追踪摘要小数，整数、文字形式的数量、结论段和跨表差值仍由 Agent 复查。</p></details>
-<h3 id="两项历史库槽位与-agent-通读槽位">两项历史库槽位与 Agent 通读槽位</h3>
+<h3 id="agent-通读槽位与非-pdf-范围说明">Agent 通读槽位与非 PDF 范围说明</h3>
 <ul>
-<li><code>figure.gallery</code>（组内图库比对）与 <code>text.overlap</code>（指定论文文本重叠）在未配置本地历史库时默认 <code>skipped</code>，不提供全网查重；<code>randomness.prng_data</code> 与 <code>numeric.data_sanity</code> 需要源数据文件，已被 <code>scope='pdf'</code> 过滤。</li>
+<li><code>randomness.prng_data</code> 与 <code>numeric.data_sanity</code> 需要原始作图数据文件，已被 <code>scope='pdf'</code> 过滤；单文件 PDF 审稿不提供跨论文全网查重，请配合专业查重工具。</li>
 <li><code>logic.agent</code> 记录多宿主 Agent 独立通读的 <code>summary</code>、<code>limitations</code>、<code>fallback</code>、<code>calculations</code> 与全部跨章节/公式/实验逻辑发现。</li>
 </ul>
 <h2 id="s6">06 从疑点到证据与复算方法</h2>
@@ -817,7 +817,7 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 </tr>
 <tr>
 <td><code>skipped</code></td>
-<td>离线开关、缺历史库、<code>--only</code> 缩窄范围</td>
+<td>离线开关、<code>--only</code> 缩窄范围、纯程序模式下未启用通读</td>
 <td>明确区分「未执行」与「已通过」，绝不因跳过而放行</td>
 </tr>
 <tr>
@@ -860,7 +860,7 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 <tr>
 <td><code>report.json</code></td>
 <td><code>export.py</code></td>
-<td>最终权威报告，含 <code>checks[].findings[]</code>、24 槽位状态、<code>llm/harness</code> 元数据及防篡改摘要 <code>sha</code></td>
+<td>最终权威报告，含 <code>checks[].findings[]</code>、22 槽位状态、<code>llm/harness</code> 元数据及防篡改摘要 <code>sha</code></td>
 </tr>
 <tr>
 <td><code>live.json</code></td>

@@ -1,13 +1,13 @@
 # 论文可信度核查 · Academic Paper Audit
 
 面向科研投稿前自查的**多宿主 Agent 技能 + 确定性取证内核 + 本地 Web 审稿工作台**。  
-Python 引擎负责 23+ 项可重复的程序取证（表格复算、伪随机曲线指纹、图像复用、书目多源核验、撤稿检索、隐藏提示注入等），AI Agent 独立通读全文、复核候选并补查遗漏，统一输出带**原文证据、PDF 坐标定位与覆盖缺口**的可审计报告。
+Python 引擎负责 21 项可重复的程序取证（表格复算、伪随机曲线指纹、图像复用、书目多源核验、撤稿检索、隐藏提示注入等），AI Agent 独立通读全文、复核候选并补查遗漏，统一输出带**原文证据、PDF 坐标定位与覆盖缺口**的可审计报告。
 
 **[开发与架构文档](docs/开发文档.md)**　·　[离线 HTML 汇报稿](docs/开发文档.html)　·　[技能入口](.agents/skills/academic-paper-audit/SKILL.md)　·　[多宿主适配说明](harnesses/README.md)　·　[评测说明](benchmark/README.md)
 
 ## 核心特性
 
-- **双轨核查引擎**：21 项常规 PDF 确定性检查 + 2 项历史库检查 + Agent 独立通读（`logic.agent`）；单项失败、离线或未覆盖范围显式记为 `partial` / `skipped` / `error`，绝不将“未查到”静默算作“通过”。
+- **双轨核查引擎**：21 项 PDF 确定性检查 + Agent 独立通读（`logic.agent`，共 22 个状态槽位）；单项失败、离线或未覆盖范围显式记为 `partial` / `skipped` / `error`，绝不将“未查到”静默算作“通过”。
 - **四大 Agent 宿主原生适配**：以 `.agents/skills/academic-paper-audit/` 为唯一技能源，统一支持 **Codex (`codex`)**、**AntiGravity (`agy`)**、**Claude Code（免订阅直连 DeepSeek API）** 与 **DeepSeek Harness (`dsh`)**，同时保留零密钥的纯程序模式（`program_only`）。
 - **产品化 Web 审稿工作台**：基于 FastAPI + 零构建 ES Module 前端，提供拖拽上传、基准快选、实时 SSE 进度与日志、左右分栏 PDF 红蓝框定位高亮、问题筛选与处置持久化、复算清单、覆盖缺口矩阵、上下文追问对话及 MD / JSON / HTML / 打印 PDF 导出。
 - **开箱即安全**：所有 API 密钥仅通过环境变量或未跟踪的 `.local/.env` / `.env` 注入，接口响应与日志自动脱敏；CLI 扫描默认离线（需显式加 `--online`），Web 工作台默认开启联网书目核验且支持一键切换离线模式（联网核验仅发送书目元数据，从不外传论文全文）。
@@ -92,7 +92,7 @@ S=.agents/skills/academic-paper-audit
 | `antigravity` | Google AntiGravity CLI (`agy -p`) | 原生扫描 `.agents/skills/` | AntiGravity CLI 登录（默认 `gemini-4-neon-high`） |
 | `claude` | Claude Code CLI (`claude -p`) | `.claude/skills/academic-paper-audit` 相对软链接指向 `.agents/skills/academic-paper-audit` | **免订阅直连 DeepSeek Anthropic 接口**（`https://api.deepseek.com/anthropic`，默认 `deepseek-flash`），需 `$DEEPSEEK_API_KEY`；适配器自动加 `--setting-sources project,local` 并清洗继承环境变量，避免 `~/.claude/settings.json` 覆盖 |
 | `deepseek` | DeepSeek Harness (`dsh headless --json`) | 原生扫描 `.agents/skills/` | DeepSeek 官方接口（默认 `deepseek-flash`，可选 `deepseek-v4-pro`），需 `$DEEPSEEK_API_KEY` |
-| `program_only` | Python (`scan.py` + `export.py`) | 无需 Agent 宿主 | 23 项本地确定性程序检查，零 API 成本 |
+| `program_only` | Python (`scan.py` + `export.py`) | 无需 Agent 宿主 | 21 项本地确定性程序检查，零 API 成本 |
 
 ```sh
 # 探测本机宿主状态（不输出任何密钥明文或前缀）
@@ -133,7 +133,7 @@ export DEEPSEEK_API_KEY="your-deepseek-api-key-here"
 - **实时任务流与容错**：通过 SSE 实时推送页面渲染、程序扫描、Agent 审读与导出阶段进度、逐项检查状态与实时日志；支持随时取消、切换宿主重试，以及 Agent 阶段失败时一键回退导出程序扫描结果。
 - **左右分栏 PDF 对照 (`#/jobs/:id`)**：
   - 左侧 PDF 阅读器支持缩放、跳页、键盘导航（`j`/`k`/`←`/`→`/`Esc`）、逐页问题密度条，点击问题自动跳转并以红/蓝/图框高亮 `原文`、`对照` 或对应图表区域。
-  - 右侧分为四个标签：**问题与证据**（按严重度/确定性/需修正/类别/处置状态多维筛选，支持持久化标记 `待处理 / 已解决 / 已忽略` 及备注）、**数据复算**（集中展示 `calculations` 推导依据）、**覆盖与缺口**（显式呈现 `limitations`、`fallback` 与 24 项检查状态矩阵）、**追问对话**（围绕当前问题或页码发起上下文问答，回复中的 `p.N` 可直接点击跳页）。
+  - 右侧分为三大清晰区域：**问题清单**（按严重度/确定性/需修正/类别/处置状态多维筛选，支持持久化标记 `待处理 / 已解决 / 误报忽略` 及备注）、**核查明细**（集中呈现 `需人工补查的盲区`、`数值验算底稿` 与 22 项检查状态留档）、**追问 AI**（围绕当前问题或页码发起上下文问答，回复中的 `p.N` 可直接点击跳页）。
 - **多格式导出与安全**：一键下载 **Markdown**、**结构化 JSON**、**离线 HTML** 报告，或打开 `#/jobs/:id/print` 打印导出 PDF；后端启用严格 CSP（`script-src 'self'`）与 `Cache-Control: no-store`，仅监听本机回环地址。
 
 ---
@@ -186,7 +186,7 @@ PYTHONPATH="$S/scripts:." .venv/bin/python -m pytest -q tests
 
 ## 文档导航
 
-- **[docs/开发文档.md](docs/开发文档.md)** / **[docs/开发文档.html](docs/开发文档.html)**：系统架构、端到端数据流、21+ 项检测原理、数据契约与评测详情（HTML 支持离线演示与打印汇报）。
+- **[docs/开发文档.md](docs/开发文档.md)** / **[docs/开发文档.html](docs/开发文档.html)**：系统架构、端到端数据流、21 项检测原理、数据契约与评测详情（HTML 支持离线演示与打印汇报）。
 - **[harnesses/README.md](harnesses/README.md)**：Codex / AntiGravity / Claude Code (DeepSeek API) / DeepSeek Harness (`dsh`) 的命令行用法与安全隔离细节。
 - **[.agents/skills/academic-paper-audit/SKILL.md](.agents/skills/academic-paper-audit/SKILL.md)**：Agent 通读原则、派生量复算标准与覆盖缺口要求。
 - **[benchmark/README.md](benchmark/README.md)**：132 篇论文分组评测设计与本地复现方法。

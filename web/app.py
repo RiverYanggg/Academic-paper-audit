@@ -51,6 +51,7 @@ VALID_HARNESSES = ("codex", "antigravity", "claude", "deepseek", "program_only")
 VALID_TRIAGE = ("open", "resolved", "dismissed")
 SEV_RANK = {"BLOCKER": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
 SEV_ZH = {"BLOCKER": "底线", "HIGH": "需解释", "MEDIUM": "需核对", "LOW": "轻微", "INFO": "提示"}
+RETIRED_CHECKS = frozenset({"figure.gallery", "text.overlap"})
 MAX_CHATS = 4
 
 
@@ -180,6 +181,8 @@ def _build_findings_and_checks(
 
     for chk in rep.get("checks", []):
         cid = chk["check"]
+        if cid in RETIRED_CHECKS:
+            continue
         c_findings = chk.get("findings") or []
         checks_out.append(
             {
@@ -435,6 +438,8 @@ def create_app(
         unresolved_high = 0
         if rep:
             for chk in rep.get("checks", []):
+                if chk.get("check") in RETIRED_CHECKS:
+                    continue
                 if chk.get("status") in ("error", "partial"):
                     counts["gaps"] += 1
                 for f in chk.get("findings", []):
@@ -516,6 +521,8 @@ def create_app(
         jid = row["id"]
         jdir = jobs_root / jid
         rep = _read_json(jdir / "report.json")
+        if rep and isinstance(rep.get("checks"), list):
+            rep = {**rep, "checks": [c for c in rep["checks"] if c.get("check") not in RETIRED_CHECKS]}
         loc = _read_json(jdir / "locate.json", {}) or {}
         live = _read_json(jdir / "live.json", []) or []
         pg = _read_json(jdir / "progress.json") or {
@@ -527,6 +534,8 @@ def create_app(
             "steps": [],
             "agent": {"state": "wait", "act": "", "seconds": 0},
         }
+        if isinstance(pg.get("steps"), list):
+            pg = {**pg, "steps": [s for s in pg["steps"] if s.get("id") not in RETIRED_CHECKS]}
         pg["now"] = time.time()
         triage_raw = db.get_triage(jid)
         triage = {k: {**v, "ts": v["updated"]} for k, v in triage_raw.items()}
@@ -785,6 +794,8 @@ def create_app(
                     "steps": [],
                     "agent": {"state": "wait", "act": "", "seconds": 0},
                 }
+                if isinstance(pg.get("steps"), list):
+                    pg = {**pg, "steps": [s for s in pg["steps"] if s.get("id") not in RETIRED_CHECKS]}
                 pg["now"] = time.time()
                 pg_sig = json.dumps([summary["state"], summary["stage"], pg.get("percent"), len(pg.get("pages") or []), pg.get("steps"), pg.get("agent")], ensure_ascii=False)
                 if pg_sig != last_pg_sig:
