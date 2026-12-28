@@ -8,7 +8,7 @@ from typing import Any
 
 SEV_ORDER = {"BLOCKER": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
 CERTAINTY_ZH = {"confirmed": "已确证", "probable": "较可能", "uncertain": "待确认"}
-TRIAGE_ZH = {"open": "待处理", "resolved": "已处理", "dismissed": "已忽略"}
+TRIAGE_ZH = {"open": "待处理", "resolved": "已解决", "dismissed": "误报"}
 STATUS_ZH = {"ok": "已完成", "partial": "部分完成", "skipped": "已跳过", "error": "执行出错"}
 CALC_STATUS_ZH = {"consistent": "符合", "mismatch": "不符合", "uncertain": "存疑"}
 
@@ -108,7 +108,7 @@ def export_markdown(workspace: dict[str, Any]) -> str:
             if f.get("repro"):
                 lines += ["", "```", f["repro"].strip(), "```"]
             if tr.get("note"):
-                lines.append(f"- **核查备注**：{tr['note']}")
+                lines.append(f"- **作者备注**：{tr['note']}")
             lines.append("")
 
     if calcs:
@@ -181,7 +181,7 @@ def export_html(workspace: dict[str, Any]) -> str:
         ev_html = f'<pre class="ev">{_esc(f.get("evidence", ""))}</pre>' if f.get("evidence") else ""
         benign_html = f'<p class="kv"><b>合理解释：</b>{_esc(f["benign"])}</p>' if f.get("benign") else ""
         action_html = f'<p class="kv"><b>建议措施：</b>{_esc(f["action"])}</p>' if f.get("action") else ""
-        note_html = f'<p class="kv note"><b>核查备注：</b>{_esc(tr["note"])}</p>' if tr.get("note") else ""
+        note_html = f'<p class="kv note"><b>作者备注：</b>{_esc(tr["note"])}</p>' if tr.get("note") else ""
 
         finding_cards.append(
             f"""<article class="card">

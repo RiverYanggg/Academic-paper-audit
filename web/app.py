@@ -36,6 +36,7 @@ from .config import (
     resolve_benchmark_entry,
     resolve_python,
 )
+from . import attest
 from .db import DB
 from .exporters import export_html, export_json, export_markdown
 from .worker import (
@@ -959,6 +960,66 @@ def create_app(
         raw = db.set_triage(job_id, fp, status, note)
         triage = {k: {**v, "ts": v["updated"]} for k, v in raw.items()}
         return {"ok": True, "triage": triage}
+
+    # ------------------------------------------------------------ Author self-check (一作自查)
+    def _attest_ctx(job_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        job_dir(job_id)
+        row = db.get_job(job_id)
+        if not row:
+            raise _bad("找不到该核查任务", 404)
+        return build_workspace(row), attest.normalize_state(db.get_attest(job_id))
+
+    @app.get("/api/jobs/{job_id}/attest")
+    def api_attest_get(job_id: str):
+        ws, st = _attest_ctx(job_id)
+        return attest.evaluate(st, ws)
+
+    @app.post("/api/jobs/{job_id}/attest")
+    def api_attest_update(job_id: str, body: dict[str, Any] = Body()):
+        ws, st = _attest_ctx(job_id)
+        try:
+            st = attest.apply_update(st, body or {})
+        except ValueError as e:
+            raise _bad(str(e)) from e
+        db.set_attest(job_id, st)
+        return attest.evaluate(st, ws)
+
+    @app.post("/api/jobs/{job_id}/attest/sign")
+    def api_attest_sign(job_id: str, body: dict[str, Any] = Body()):
+        ws, st = _attest_ctx(job_id)
+        if not body.get("confirm"):
+            raise _bad("请先勾选确认声明")
+        try:
+            st["sign"] = attest.make_signature(st, ws, str(body.get("image") or ""), str(body.get("role") or ""))
+        except ValueError as e:
+            raise _bad(str(e), 409) from e
+        db.set_attest(job_id, st)
+        return attest.evaluate(st, ws)
+
+    @app.delete("/api/jobs/{job_id}/attest/sign")
+    def api_attest_unsign(job_id: str):
+        ws, st = _attest_ctx(job_id)
+        st["sign"] = None
+        db.set_attest(job_id, st)
+        return attest.evaluate(st, ws)
+
+    @app.get("/api/jobs/{job_id}/attest/export")
+    def api_attest_export(job_id: str, format: str = Query(default="html"), inline: bool = False):
+        ws, st = _attest_ctx(job_id)
+        if attest.evaluate(st, ws)["sign_state"] != "valid":
+            raise _bad("自查清单尚未签署，或签署后内容有变动；请重新签署后再导出", 409)
+        rep = attest.build_report(ws, st)
+        fmt = format.strip().lower()
+        safe_stem = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff_\-]+", "_", ws["job"]["title"])[:50].strip("_") or job_id
+        disp = "inline" if inline and fmt == "html" else "attachment"
+        headers = {"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(f'{safe_stem}_自查报告.{fmt}')}"}
+        if fmt == "json":
+            return Response(content=attest.export_json(rep), media_type="application/json; charset=utf-8", headers=headers)
+        if fmt == "md":
+            return Response(content=attest.export_markdown(rep).encode("utf-8"), media_type="text/markdown; charset=utf-8", headers=headers)
+        if fmt == "html":
+            return Response(content=attest.export_html(rep).encode("utf-8"), media_type="text/html; charset=utf-8", headers=headers)
+        raise _bad("导出格式仅支持 md、json 或 html")
 
     # ------------------------------------------------------------ Assets & Exports
     @app.get("/api/jobs/{job_id}/pages/{page_num}.jpg")

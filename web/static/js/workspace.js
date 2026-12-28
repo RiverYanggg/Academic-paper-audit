@@ -4,6 +4,7 @@
 // - Calm dynamic Running stepper (4 steps for full, 3 for rule/citation) with
 //   accurate queue_ahead copy, collapsed raw logs, and in-place SSE patching.
 import { api, busy, loadEnv, modal, subscribeJobEvents, toast } from './api.js';
+import { createAttestPanel } from './attest.js';
 import { createChat } from './chat.js';
 import {
   CHECK_ZH, SEV_META, SEV_ORDER, STATE_META, fmtDuration, h,
@@ -53,6 +54,7 @@ function humanStageLabel(stage) {
 
 function normalizeTab(raw) {
   if (raw === 'chat') return 'chat';
+  if (raw === 'attest') return 'attest';
   if (raw === 'details' || raw === 'calculations' || raw === 'coverage') return 'details';
   return 'issues';
 }
@@ -116,14 +118,17 @@ export async function workspaceView(jobId, initialTab = 'issues') {
   const findingsBtn = mkTab('issues', '问题清单', findingsBadge);
   const detailsBtn = mkTab('details', '核查明细', detailsBadge);
   const chatBtn = mkTab('chat', '问问 AI');
+  const attestBadge = h('i', { hidden: true });
+  const attestBtn = mkTab('attest', '作者自查', attestBadge);
 
   const tabBtns = new Map([
     ['issues', findingsBtn],
     ['details', detailsBtn],
     ['chat', chatBtn],
+    ['attest', attestBtn],
   ]);
 
-  const tabBar = h('div.ws-tabbar', { role: 'tablist', hidden: true }, findingsBtn, detailsBtn, chatBtn);
+  const tabBar = h('div.ws-tabbar', { role: 'tablist', hidden: true }, findingsBtn, detailsBtn, chatBtn, attestBtn);
 
   const askWithPrompt = promptText => {
     switchTab('chat', true);
@@ -134,6 +139,21 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     switchTab('issues');
     if (!findingsPanel.setCheckFilter(checkId)) toast('该检查项没有对应的问题');
   };
+
+  const attestPanel = createAttestPanel(jobId, {
+    goIssues: () => switchTab('issues'),
+    showFindings: checks => showCheckFindings(checks),
+    onChange: syncAttestBadge,
+  });
+  let attestLoaded = false;
+
+  function syncAttestBadge(A) {
+    if (!A) return;
+    const valid = A.sign_state === 'valid';
+    attestBadge.hidden = false;
+    attestBadge.textContent = valid ? '已签' : A.sign_state === 'stale' ? '需重签' : `${A.progress.done}/${A.progress.total}`;
+    attestBadge.className = valid ? 'ok' : A.sign_state === 'stale' ? 'warn' : '';
+  }
 
   const openRetry = () => {
     if (D?.job) openRetryModal(D.job, () => loadFull());
@@ -168,6 +188,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
       const nextTr = res.triage?.[fp] || { status, note };
       if (D) D.triage = res.triage || { ...(D.triage || {}), [fp]: nextTr };
       findingsPanel.updateTriageInPlace(fp, nextTr);
+      if (attestLoaded) attestPanel.refresh();
       toast('处置状态已保存');
     },
   });
@@ -214,6 +235,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
   findingsPanel.el.hidden = true;
   detailsPanel.el.hidden = true;
   chat.el.hidden = true;
+  attestPanel.el.hidden = true;
   runningCtrl.el.hidden = true;
 
   const sideBody = h('div.side-body',
@@ -222,7 +244,8 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     failedPane,
     findingsPanel.el,
     detailsPanel.el,
-    chat.el
+    chat.el,
+    attestPanel.el
   );
 
   const side = h('aside.side-pane', tabBar, sideBody);
@@ -284,7 +307,9 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     findingsPanel.el.hidden = tab !== 'issues';
     detailsPanel.el.hidden = tab !== 'details';
     chat.el.hidden = tab !== 'chat';
+    attestPanel.el.hidden = tab !== 'attest';
     if (tab === 'chat' && !skipChatOpen) chat.open();
+    if (tab === 'attest' || !attestLoaded) { attestLoaded = true; attestPanel.refresh(); }
   }
 
   const confirmDelete = () => {
@@ -331,7 +356,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     lastHeadSig = headSig;
 
     exportMenu?.destroy();
-    exportMenu = hasReport ? buildExportMenu(jobId) : null;
+    exportMenu = hasReport ? buildExportMenu(jobId, { getAttest: () => attestPanel.get(), goAttest: () => switchTab('attest') }) : null;
 
     moreMenu?.destroy();
     const moreBtn = h('button.btn.quiet.sm', {
@@ -435,6 +460,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
       findingsPanel.el.hidden = true;
       detailsPanel.el.hidden = true;
       chat.el.hidden = true;
+      attestPanel.el.hidden = true;
       runningCtrl.el.hidden = false;
       runningCtrl.update(D);
       return;
@@ -447,6 +473,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
       findingsPanel.el.hidden = true;
       detailsPanel.el.hidden = true;
       chat.el.hidden = true;
+      attestPanel.el.hidden = true;
       failedPane.hidden = false;
       renderFailedView();
       return;
@@ -566,6 +593,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     exportMenu?.destroy();
     moreMenu?.destroy();
     findingsPanel.destroy();
+    attestPanel.destroy();
     viewer.destroy();
     chat.destroy();
     document.removeEventListener('keydown', onKeyDown);

@@ -1,6 +1,7 @@
 """SQLite persistence (WAL mode) for jobs, finding triage notes, and Q&A chat messages."""
 from __future__ import annotations
 
+import json
 import secrets
 import sqlite3
 import threading
@@ -57,6 +58,12 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     fp_title TEXT,
     state TEXT NOT NULL DEFAULT 'done',
     ts REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS attestations (
+    job_id TEXT PRIMARY KEY,
+    state TEXT NOT NULL,
+    updated REAL NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created DESC);
@@ -180,6 +187,7 @@ class DB:
     def delete_job(self, job_id: str) -> None:
         with self.lock:
             self.c.execute("DELETE FROM finding_triage WHERE job_id=?", (job_id,))
+            self.c.execute("DELETE FROM attestations WHERE job_id=?", (job_id,))
             self.c.execute("DELETE FROM chat_messages WHERE job_id=?", (job_id,))
             self.c.execute("DELETE FROM chat_sessions WHERE job_id=?", (job_id,))
             self.c.execute("DELETE FROM jobs WHERE id=?", (job_id,))
@@ -206,6 +214,24 @@ class DB:
             time.time(),
         )
         return self.get_triage(job_id)
+
+    def get_attest(self, job_id: str) -> dict[str, Any] | None:
+        row = self.one("SELECT state FROM attestations WHERE job_id=?", job_id)
+        if not row:
+            return None
+        try:
+            return json.loads(row["state"])
+        except (TypeError, ValueError):
+            return None
+
+    def set_attest(self, job_id: str, state: dict[str, Any]) -> None:
+        self.run(
+            """INSERT INTO attestations(job_id, state, updated) VALUES(?,?,?)
+               ON CONFLICT(job_id) DO UPDATE SET state=excluded.state, updated=excluded.updated""",
+            job_id,
+            json.dumps(state, ensure_ascii=False),
+            time.time(),
+        )
 
     def list_chat_sessions(self, job_id: str) -> list[dict[str, Any]]:
         return self.all(

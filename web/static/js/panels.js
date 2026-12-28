@@ -6,10 +6,19 @@ import {
   popMenu, readinessMeta, renderEvidence, renderMarkdown, set, sevLabel, stripDevTokens,
 } from './dom.js';
 
-export function buildExportMenu(jobId) {
+export function buildExportMenu(jobId, { getAttest, goAttest } = {}) {
   const enc = encodeURIComponent(jobId);
   const trigger = h('button.btn.pri.sm', { type: 'button' }, '导出报告 ▾');
   const pm = popMenu(trigger, close => [
+    getAttest?.()?.sign_state === 'valid'
+      ? h('a.pop-item.pop-final', { href: `/api/jobs/${enc}/attest/export?format=html&inline=1`, target: '_blank', rel: 'noopener', onclick: close },
+        h('span', h('b', '最终报告'), h('br'), h('span.faint.xs', '核查结果 + 作者自查 + 签名')), h('span.faint.xs', '打开'))
+      : h('button.pop-item.pop-final', { type: 'button', onclick: () => { close(); goAttest?.(); } },
+        h('span', h('b', '最终报告'), h('br'), h('span.faint.xs', '需先完成作者自查并签署')), h('span.faint.xs', '去签署 ›')),
+    getAttest?.()?.sign_state === 'valid' && h('a.pop-item', { href: `/api/jobs/${enc}/attest/export?format=md`, download: '', onclick: close },
+      h('span', '最终报告 Markdown'), h('span.faint.xs', '.md')),
+    h('div.pop-div'),
+    h('div.pop-head', '仅自动核查结果'),
     h('a.pop-item', { href: `/api/jobs/${enc}/export?format=md`, download: '', onclick: close },
       h('span', 'Markdown 报告'), h('span.faint.xs', '.md')),
     h('a.pop-item', { href: `/api/jobs/${enc}/export?format=html`, download: '', onclick: close },
@@ -234,7 +243,7 @@ export function createFindingsPanel(actions) {
   function paintActiveChips() {
     const chip = (label, clear) => h('button.chip.on', { type: 'button', onclick: () => { clear(); refreshAll(); } }, label, h('span.chip-x', '×'));
     const chips = [
-      state.check && chip(`检查项：${CHECK_ZH[state.check] || state.check}`, () => { state.check = ''; }),
+      state.check && chip(state.check.length === 1 ? `检查项：${CHECK_ZH[state.check[0]] || state.check[0]}` : `相关检查：${state.check.length} 项`, () => { state.check = ''; }),
       state.cat && chip(CATEGORY_ZH[state.cat] || state.cat, () => { state.cat = ''; }),
       state.triageF && chip(TRIAGE_META[state.triageF]?.label || state.triageF, () => { state.triageF = ''; }),
       state.sort !== 'severity' && chip(SORT_LABELS[state.sort], () => { state.sort = 'severity'; }),
@@ -249,7 +258,7 @@ export function createFindingsPanel(actions) {
   function matchesFilter(f) {
     if (state.sev && f.severity !== state.sev) return false;
     if (state.cat && f.category !== state.cat) return false;
-    if (state.check && f.check !== state.check) return false;
+    if (state.check && !state.check.includes(f.check)) return false;
     if (state.triageF && triageOf(f) !== state.triageF) return false;
     const kw = state.q.trim().toLowerCase();
     return !kw || searchHay(f).includes(kw);
@@ -447,9 +456,10 @@ export function createFindingsPanel(actions) {
     searchIn.value = '';
   }
 
-  function setCheckFilter(checkId) {
+  function setCheckFilter(checkIds) {
     resetFilters();
-    state.check = (D?.findings || []).some(f => f.check === checkId) ? checkId : '';
+    const ids = [checkIds].flat().filter(Boolean);
+    state.check = (D?.findings || []).some(f => ids.includes(f.check)) ? ids : '';
     refreshAll();
     root.scrollTop = 0;
     return Boolean(state.check);
@@ -483,7 +493,7 @@ export function createFindingsPanel(actions) {
       const all = D?.findings || [];
       if (state.cat && !all.some(f => f.category === state.cat)) state.cat = '';
       if (state.sev && !all.some(f => f.severity === state.sev)) state.sev = '';
-      if (state.check && !all.some(f => f.check === state.check)) state.check = '';
+      if (state.check && !all.some(f => state.check.includes(f.check))) state.check = '';
       refreshAll();
     },
     select,
