@@ -96,6 +96,13 @@ def _strip_margin_line_numbers(lines: list[list], W: float) -> list[list]:
         # 左外页边栏：行号位于正文左侧之外，且行距紧凑（兼容逐行或隔行审稿号）
         if len(cl) >= 4 and narrow and c_max_x1 < min(body_left - 4, W * 0.16) and med_dy <= 26.0:
             drop.update(id(l) for l in cl)
+            continue
+        # 双栏中间夹缝（gutter）行号：左栏右界与右栏左界之间的独立紧凑数字列
+        if len(cl) >= 4 and narrow and W * 0.38 < c_min_x0 and c_max_x1 < W * 0.62 and med_dy <= 26.0:
+            left_col_r = [l[2] for l in body if l[2] < c_min_x0 - 2 and l[0] < W * 0.45]
+            right_col_l = [l[0] for l in body if l[0] > c_max_x1 + 2 and l[0] > W * 0.45]
+            if len(left_col_r) >= 4 and len(right_col_l) >= 4:
+                drop.update(id(l) for l in cl)
     if not drop:
         return lines
     return [l for l in lines if id(l) not in drop]
@@ -426,8 +433,8 @@ _INIT = r"(?:[A-Z]\.[\s\-]?)+"
 def _surnames(text: str) -> list[str]:
     """从作者串取姓氏。兼容 "Smith, J." / "J. Smith" / "John A. Smith" / "Smith J"。"""
     t = re.sub(r"\(.*?\)", " ", text)
-    t = re.sub(r"(?<=[a-zA-Z])[¨´`ˆ˜¸ˇ˚˘]\s(?=[A-Z]{1,3}\b)", " ", t)          # Sa´nchez-Buso´ L
-    t = re.sub(r"([a-zA-Z]?)\s?[¨´`ˆ˜¸ˇ˚˘]\s?(?=[a-zA-Z])", r"\1", t)        # TeX 分离音标：H´enaff / G¨uler
+    t = re.sub(r"(?<=[a-zA-Z])[¨´`ˆ˜¸ˇ˚˘](?=\s)", "", t)                  # 词尾分离音标（Erdinc¸ Ya˘gmurlu / Buso´ L），保留词间空格
+    t = re.sub(r"([a-zA-Z]?)\s?[¨´`ˆ˜¸ˇ˚˘]\s?(?=[a-zA-Z])", r"\1", t)        # 词内 TeX 分离音标：H´enaff / G¨uler / ¨Omer
     t = re.sub(r"(?i)(?<=[a-z])et al\b\.?|\bet\.?\s+al\b\.?|\band (\d+ )?others\b|\betc\b\.?|[“”\"]", "", t)
     ch = [c.strip(" ,.") for c in re.split(r"\s+and\s+|;", t) if c.strip(" ,.")]
     if len(ch) >= 2 and all(c.count(",") == 1 for c in ch) and any(re.search(r",\s*[A-Z][a-z]{2,}", c) for c in ch):

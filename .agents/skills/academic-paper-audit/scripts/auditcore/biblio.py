@@ -57,6 +57,7 @@ class Http:
         self.host_lock: dict[str, threading.Lock] = {}
         self.last: dict[str, float] = {}
         self.fail: dict[str, int] = {}
+        self.total_fail: dict[str, int] = {}
         self.inflight: dict[str, int] = {}
         self.down_notified: set[str] = set()
         self.on_event = on_event
@@ -87,14 +88,14 @@ class Http:
         if row and time.time() - row[0] < ttl:
             return row[1], row[2]
         host = url.split("/")[2]
-        if self.fail.get(host, 0) >= _FAIL_TRIP:
+        if self.fail.get(host, 0) >= _FAIL_TRIP or self.total_fail.get(host, 0) >= 8:
             raise SourceDown(host)
         with self.lock:
             hl = self.host_lock.setdefault(host, threading.Lock())
-        eff_tries = min(tries, 2) if self.fail.get(host, 0) >= 1 else tries
+        eff_tries = 1 if self.total_fail.get(host, 0) >= 2 else (min(tries, 2) if self.fail.get(host, 0) >= 1 else tries)
         err = ""
         for a in range(eff_tries):
-            if self.fail.get(host, 0) >= _FAIL_TRIP:
+            if self.fail.get(host, 0) >= _FAIL_TRIP or self.total_fail.get(host, 0) >= 8:
                 raise SourceDown(host)
             with hl:
                 w = RATE.get(host, 0.3) - (time.time() - self.last.get(host, 0))
@@ -140,8 +141,10 @@ class Http:
         with self.lock:
             n_fail = self.fail.get(host, 0) + 1
             self.fail[host] = n_fail
-        if n_fail >= _FAIL_TRIP:
-            self._trip(host, err, count=n_fail)
+            t_fail = self.total_fail.get(host, 0) + 1
+            self.total_fail[host] = t_fail
+        if n_fail >= _FAIL_TRIP or t_fail >= 8:
+            self._trip(host, err, count=max(n_fail, _FAIL_TRIP))
         raise SourceDown(f"{host}: {err}")
 
 

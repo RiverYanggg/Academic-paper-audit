@@ -130,3 +130,22 @@ def test_strip_narrow_margin_review_line_numbers():
     assert "465" not in texts and "467" not in texts
     assert "[3] S. Ding et al., Title A." in texts
 
+
+def test_strip_center_gutter_line_numbers_and_tex_surnames():
+    # Two-column layout with center gutter line numbers between left col (x1<=290) and right col (x0>=320)
+    lines = []
+    for idx, y in enumerate([100.0, 112.0, 124.0, 136.0]):
+        lines.append([45.0, y, 290.0, y + 9.0, f"Left column text line {idx}", 9.0, False])
+        lines.append([320.0, y, 565.0, y + 9.0, f"Right column text line {idx}", 9.0, False])
+        lines.append([301.0, y, 310.0, y + 5.0, str(200 + idx), 5.0, False])
+    cleaned = _strip_margin_line_numbers(lines, 612.0)
+    texts = [x[4] for x in cleaned]
+    assert all(str(200 + i) not in texts for i in range(4))
+
+    # Separated TeX accent at word end should not merge first and last name
+    r = parse_ref(45, "Moritz Reuss, Marcel R¨uhle, ¨Omer Erdinc¸ Ya˘gmurlu, and Rudolf Lioutikov. FLOWER: Demo. arXiv:2509.04996, 2025.")
+    assert "yagmurlu" in r.authors
+    assert "erdincyagmurlu" not in r.authors
+    assert "ruhle" in r.authors
+
+
