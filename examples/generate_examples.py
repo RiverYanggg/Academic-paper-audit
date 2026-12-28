@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate 3 original, copyright-free synthetic academic PDFs for out-of-the-box demos.
+"""Generate 4 original, copyright-free synthetic academic PDFs for out-of-the-box demos.
 
 Uses only packages already installed in the core environment (`pymupdf`, `numpy`, `pillow`).
 All papers are 100% synthetic educational fixtures designed to exercise real detectors in
@@ -23,6 +23,14 @@ All papers are 100% synthetic educational fixtures designed to exercise real det
    - Clean control manuscript with verifiable real references, smooth/independent curves,
      exact table means & 100.0% row partitions, consistent text/formula, and AI usage disclosure.
    - Expected deterministic scan result: 0 BLOCKER, 0 HIGH, 0 MEDIUM, 0 LOW findings.
+
+4. `04_citation_integrity_and_retraction.pdf`
+   - Dedicated bibliography & citation misconduct fixture with clean tables/text and zero curve/figure anomalies:
+   - 3 accurate landmark references (`[1]`–`[3]`) as verified controls
+   - `citation.verify` (BLOCKER): hallucinated/nonexistent paper (`[4]`), real title w/ fabricated authors (`[5]`),
+     real paper w/ arXiv ID pointing to a different paper (`[6]`)
+   - `citation.retracted` (HIGH): genuine retracted paper matched by DOI (`[7]`)
+   - `citation.placeholder` (BLOCKER): unedited placeholder reference (`[8]`)
 """
 from __future__ import annotations
 
@@ -710,12 +718,120 @@ def generate_03_clean_control_paper(dest: Path) -> None:
     doc.close()
 
 
+def generate_04_citation_integrity_and_retraction(dest: Path) -> None:
+    doc = pymupdf.open()
+    head = "Demo Fixture 04: Bibliography Integrity, Mismatched IDs & Retracted Citations"
+
+    # --- Page 1 ---
+    p1 = _new_page(doc, head, 1)
+    y = _title_block(
+        p1,
+        "Automated Literature Synthesis and Benchmark Grounding for Scientific Claim Verification",
+        "N. Takahashi, M. Lindholm, and C. Osei",
+        "Synthetic Scholarly Verification Lab (Educational Audit Fixture 04)",
+        (
+            "Reliable scientific synthesis depends on accurate attribution of prior findings and "
+            "verifiable bibliographic metadata. We evaluate GroundCheck, a multi-stage claim grounding "
+            "pipeline across four verification benchmarks summarized in Table 1. GroundCheck achieves an "
+            "arithmetic mean F1 score of 84.5%, outperforming the strongest prior baseline (81.5%) by "
+            "3.0 percentage points while preserving full numerical consistency across all splits."
+        ),
+    )
+
+    y = _section_heading(p1, y, "1. Background and Related Literature")
+    y = _paragraph(
+        p1,
+        y,
+        (
+            "Modern scientific retrieval builds upon Transformer sequence encoders [1], deep residual "
+            "representations [2], and adaptive stochastic optimization [3]. Recent citation-grounding "
+            "frameworks claim zero-hallucination verification through recursive spectral trees [4] and "
+            "bidirectional language pre-training [5], while vision-language document parsers extend "
+            "patch-level attention to full manuscript pages [6]."
+        ),
+    )
+    y = _paragraph(
+        p1,
+        y,
+        (
+            "High-stakes clinical registry analyses have also been used as motivating benchmarks for "
+            "automated evidence auditing [7], alongside preliminary adversarial retrieval baselines [8]. "
+            "All quantitative metrics in Table 1 were computed directly from deterministic evaluation logs."
+        ),
+    )
+
+    y = _section_heading(p1, y, "2. Verification Benchmark Summary")
+    y = _paragraph(
+        p1,
+        y,
+        (
+            "Table 1 reports exact macro-F1 scores across four clean evaluation splits (S1-S4) and their "
+            "arithmetic average (Avg.). The highest score in each column is marked in bold. GroundCheck "
+            "achieves 84.5% average F1 compared to 81.5% for DualVerify (+3.0 percentage points)."
+        ),
+    )
+
+    # Clean table: exact means & exact bold-best in every column (0 numeric findings)
+    t1_rows = [
+        [("BM25-Match", False), ("74.0", False), ("75.2", False), ("76.8", False), ("74.0", False), ("75.0", False)],
+        [("DenseCite", False), ("78.4", False), ("79.6", False), ("80.2", False), ("77.8", False), ("79.0", False)],
+        [("GraphVerify", False), ("79.8", False), ("81.0", False), ("81.6", False), ("79.6", False), ("80.5", False)],
+        [("DualVerify", False), ("81.0", False), ("82.0", False), ("82.6", False), ("80.4", False), ("81.5", False)],
+        [("GroundCheck (Ours)", True), ("84.2", True), ("85.0", True), ("85.4", True), ("83.4", True), ("84.5", True)],
+    ]
+    y = _draw_table(
+        p1,
+        y,
+        "Table 1: Claim verification macro-F1 (%) across four clean splits and exact arithmetic average (Avg.).",
+        ["Method", "Split-1", "Split-2", "Split-3", "Split-4", "Avg."],
+        t1_rows,
+        [58, 190, 255, 320, 385, 455],
+    )
+
+    y = _section_heading(p1, y, "3. AI Usage Disclosure")
+    y = _paragraph(
+        p1,
+        y,
+        (
+            "AI Usage Statement: Generative AI tools were used exclusively for copy-editing grammar. "
+            "All evaluation numbers in Table 1 were computed directly by the authors."
+        ),
+    )
+
+    # --- Page 2 ---
+    p2 = _new_page(doc, head, 2)
+    y = 54.0
+    y = _section_heading(p2, y, "References")
+    refs = [
+        # [1]-[3]: Real accurate landmark controls
+        "[1] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N. Gomez, Lukasz Kaiser, and Illia Polosukhin. Attention Is All You Need. Advances in Neural Information Processing Systems (NeurIPS), 2017. arXiv:1706.03762.",
+        "[2] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun. Deep Residual Learning for Image Recognition. Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition (CVPR), 2016. arXiv:1512.03385.",
+        "[3] Diederik P. Kingma and Jimmy Ba. Adam: A Method for Stochastic Optimization. International Conference on Learning Representations (ICLR), 2015. arXiv:1412.6980.",
+        # [4]: Hallucinated / nonexistent paper -> citation.verify (BLOCKER: missing)
+        "[4] Henrik Solberg, Priya Subramanian, and Matteo Conti. Recursive Spectral Factuality Trees for Cross-Lingual Citation Grounding in Long-Horizon Scientific Benchmarks. Journal of Machine Learning Research, 25(3):1-24, 2024.",
+        # [5]: Real landmark paper with fabricated authors -> citation.verify (BLOCKER: authors)
+        "[5] Victor Kowalczyk, Amelia Thorne, and Kenjiro Takahashi. BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding. Proceedings of NAACL-HLT, 2019.",
+        # [6]: Real paper with arXiv ID pointing to a completely different paper -> citation.verify (BLOCKER: wrong_id)
+        "[6] Alexey Dosovitskiy, Lucas Beyer, Alexander Kolesnikov, Dirk Weissenborn, Xiaohua Zhai, Thomas Unterthiner, Mostafa Dehghani, Matthias Minderer, Georg Heigold, Sylvain Gelly, Jakob Uszkoreit, and Neil Houlsby. An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale. International Conference on Learning Representations (ICLR), 2021. arXiv:1706.03762.",
+        # [7]: Genuine retracted paper matched by DOI -> citation.retracted (HIGH)
+        "[7] Mandeep R. Mehra, Sapan S. Desai, Frank Ruschitzka, and Amit N. Patel. Hydroxychloroquine or chloroquine with or without a macrolide for treatment of COVID-19: a multinational registry analysis. The Lancet, 2020. doi:10.1016/S0140-6736(20)31180-6.",
+        # [8]: Citation placeholder -> citation.placeholder (BLOCKER)
+        "[8] John Doe and Jane Smith. Adversarial Citation Retrieval Under Noisy Benchmarks. arXiv:2401.XXXXX, 2024.",
+    ]
+    for ref in refs:
+        y = _paragraph(p2, y, ref, fontsize=9.0, max_h=72.0)
+
+    doc.save(dest)
+    doc.close()
+
+
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     targets = [
         (OUT_DIR / "01_fabricated_curves_and_citations.pdf", generate_01_fabricated_curves_and_citations),
         (OUT_DIR / "02_image_duplication_and_llm_residue.pdf", generate_02_image_duplication_and_llm_residue),
         (OUT_DIR / "03_clean_control_paper.pdf", generate_03_clean_control_paper),
+        (OUT_DIR / "04_citation_integrity_and_retraction.pdf", generate_04_citation_integrity_and_retraction),
     ]
     for path, fn in targets:
         fn(path)

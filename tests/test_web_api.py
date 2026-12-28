@@ -291,6 +291,10 @@ def test_real_repo_examples_if_present(client: TestClient):
     assert by_id["example:01_fabricated_curves_and_citations"]["description"]
     assert by_id["example:02_image_duplication_and_llm_residue"]["title"] == "图像复用与 AI 生成残留演示"
     assert by_id["example:03_clean_control_paper"]["title"] == "规范论文对照样本"
+    assert by_id["example:04_citation_integrity_and_retraction"]["title"] == "参考文献失实与撤稿引用演示"
+    assert "已撤稿文献" in by_id["example:04_citation_integrity_and_retraction"]["tags"]
+    assert "虚假引用" in by_id["example:04_citation_integrity_and_retraction"]["tags"]
+    assert len(ex_pdfs) >= 4
 
     r = client.post("/api/jobs", json={"benchmark_id": top_ids[0], "mode": "program_only", "online": False})
     assert r.status_code == 200

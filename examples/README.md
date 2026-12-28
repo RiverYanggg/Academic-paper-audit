@@ -1,6 +1,6 @@
 # 内置演示样例 · Educational Audit Fixtures (`examples/`)
 
-本目录包含 **3 篇完全原创、无版权风险的合成演示论文 PDF** 及其可复现生成脚本（`generate_examples.py`），克隆仓库后即可开箱体验全部核心取证与 Agent 通读能力。
+本目录包含 **4 篇完全原创、无版权风险的合成演示论文 PDF** 及其可复现生成脚本（`generate_examples.py`），克隆仓库后即可开箱体验全部核心取证与 Agent 通读能力。
 
 > 所有演示论文均为教学与功能验证用途的合成文稿，不涉及任何真实作者或已发表论文。
 
@@ -11,6 +11,7 @@
 | [`01_fabricated_curves_and_citations.pdf`](01_fabricated_curves_and_citations.pdf) | 3 页 / ~36 KB | 典型问题稿（数据 + 曲线 + 书目 + 逻辑） | 伪随机曲线指纹（`BLOCKER`）、双曲线共享噪声（`HIGH`）、假作者/错编号/虚构书目（`BLOCKER` ×3）、表格均值算错（`HIGH`）、百分比之和异常（`MEDIUM`）、加粗非最优（`LOW`），以及 `arg min`/`arg max` 与摘要加速比矛盾 |
 | [`02_image_duplication_and_llm_residue.pdf`](02_image_duplication_and_llm_residue.pdf) | 2 页 / ~408 KB | 典型问题稿（图像 + 文本诚信） | 跨图水平翻转图像复用（`HIGH`）、白底白字审稿指令注入（`BLOCKER`）、LLM 对话残留（`HIGH`/`MEDIUM`）、未填占位符 `TODO`/`XX.X%`/`??`（`MEDIUM`）、悬空图表交叉引用 `Figure 9`/`Table 7`（`LOW`） |
 | [`03_clean_control_paper.pdf`](03_clean_control_paper.pdf) | 2 页 / ~27 KB | 干净对照组（Clean Control） | 真实可核验文献、独立正常曲线、精确表格均值与 100.0% 分布之和、前后一致的公式与文字、规范 AI 使用声明 —— **实测 0 BLOCKER / 0 HIGH / 0 MEDIUM / 0 LOW** |
+| [`04_citation_integrity_and_retraction.pdf`](04_citation_integrity_and_retraction.pdf) | 2 页 / ~17 KB | 书目与撤稿专项稿（Citation Integrity） | 虚构论文（`BLOCKER`）、真实题名配伪造作者（`BLOCKER`）、真实论文配错指 `arXiv` 编号（`BLOCKER`）、真实已撤稿文献 DOI（`citation.retracted` `HIGH`）、占位条目（`citation.placeholder` `BLOCKER`），正文表格与 AI 声明全干净零干扰 |
 
 ## 快速体验方式
 
@@ -39,7 +40,7 @@ S=.agents/skills/academic-paper-audit
 
 ### 4. 重新生成样例 PDF
 
-如需按需修改或复现这 3 份 PDF，直接运行（零额外依赖）：
+如需按需修改或复现这 4 份 PDF，直接运行（零额外依赖）：
 
 ```sh
 .venv/bin/python examples/generate_examples.py
@@ -86,5 +87,17 @@ S=.agents/skills/academic-paper-audit
 - Table 1 各行均值与加粗最优值全部精确一致；Table 2 各行比例之和均为 `100.0%`；正文与摘要提升幅度（`82.6% vs. 79.4% = +3.2 pp`）及 `arg max` 公式完全自洽。
 - Section 4 包含规范的 AI 使用声明（`AI Usage Statement`）。
 - **程序扫描预期结果**：**0 BLOCKER / 0 HIGH / 0 MEDIUM / 0 LOW**。
+
+</details>
+
+<details>
+<summary><strong>展开查看 <code>04_citation_integrity_and_retraction.pdf</code> 预设问题（3 类书目检查全覆盖，正文/表格零误报）</strong></summary>
+
+1. **[BLOCKER · `citation.verify` (`missing`)] p.2 参考文献 `[4]`**：完全虚构的 JMLR 2024 论文（*Recursive Spectral Factuality Trees for Cross-Lingual Citation Grounding in Long-Horizon Scientific Benchmarks*），多源检索无匹配。
+2. **[BLOCKER · `citation.verify` (`authors`)] p.2 参考文献 `[5]`**：真实经典题名（*BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding*）配编造作者（Victor Kowalczyk, Amelia Thorne, Kenjiro Takahashi）。
+3. **[BLOCKER · `citation.verify` (`wrong_id`)] p.2 参考文献 `[6]`**：真实论文与真实作者（Dosovitskiy et al. 2021, ViT），但 `arXiv:1706.03762` 错指另一篇论文（*Attention Is All You Need*）。
+4. **[HIGH · `citation.retracted`] p.2 参考文献 `[7]`**：引用了真实已撤稿文献（Mehra et al., *The Lancet* 2020, `doi:10.1016/S0140-6736(20)31180-6`），离线与联网均可按撤稿库 DOI 精准命中。
+5. **[BLOCKER · `citation.placeholder` + `citation.verify`] p.2 参考文献 `[8]`**：包含占位作者（`John Doe and Jane Smith`）与占位编号（`arXiv:2401.XXXXX`）。
+6. **对照基线**：参考文献 `[1]`（Vaswani et al. 2017）、`[2]`（He et al. 2016）、`[3]`（Kingma & Ba 2015）以及正文 Table 1 与 AI 使用声明全部准确，**零非书目误报**。
 
 </details>

@@ -51,6 +51,11 @@ EXAMPLE_CATALOG: dict[str, dict[str, Any]] = {
         "description": "全部参考文献可联网核验、曲线独立平滑、表格计算准确并含 AI 声明，用于验证零高危误报。",
         "tags": ["干净对照", "零高危误报"],
     },
+    "04_citation_integrity_and_retraction": {
+        "title": "参考文献失实与撤稿引用演示",
+        "description": "聚焦书目真实性专项：涵盖虚构论文、真实题名配伪造作者、arXiv 编号错指他文、真实已撤稿文献与占位条目，正文表格零干扰。",
+        "tags": ["虚假引用", "编号错配", "已撤稿文献", "引用占位符"],
+    },
 }
 
 _BENCHMARK_CACHE: dict[str, Any] = {"key": None, "samples": []}
