@@ -249,6 +249,47 @@ def test_online_defaults_to_true_and_can_be_disabled(client: TestClient):
     assert r_off.json()["job"]["online"] is False
 
 
+def test_examples_discovery_and_submission(tmp_path: Path):
+    # Isolated repo_root with examples/*.pdf and tests/sample.pdf
+    fake_repo = tmp_path / "repo"
+    (fake_repo / "examples").mkdir(parents=True)
+    (fake_repo / "tests").mkdir(parents=True)
+    shutil.copyfile(SAMPLE_PDF, fake_repo / "tests" / "sample.pdf")
+    shutil.copyfile(SAMPLE_PDF, fake_repo / "examples" / "01_demo_case.pdf")
+
+    app = create_app(data_dir=tmp_path / "web_data", repo_root=fake_repo, workers=1, start_worker_loop=False)
+    with TestClient(app) as tc:
+        samples = tc.get("/api/benchmarks").json()["samples"]
+        assert samples[0]["id"] == "example:01_demo_case"
+        assert samples[0]["group"] == "内置演示样例"
+        assert samples[0]["path"] == "examples/01_demo_case.pdf"
+        assert samples[0]["pages"] == 1
+        assert samples[1]["id"] == "sample"
+
+        # Path traversal rejected
+        assert tc.post("/api/jobs", json={"benchmark_id": "example:../tests/sample", "mode": "program_only"}).status_code == 400
+
+        # Valid example submission works
+        r = tc.post("/api/jobs", json={"benchmark_id": "example:01_demo_case", "mode": "program_only", "online": False})
+        assert r.status_code == 200
+        assert r.json()["job"]["source"] == "example"
+        assert r.json()["job"]["benchmark_id"] == "example:01_demo_case"
+
+
+def test_real_repo_examples_if_present(client: TestClient):
+    ex_pdfs = sorted((REPO_ROOT / "examples").glob("*.pdf")) if (REPO_ROOT / "examples").is_dir() else []
+    if not ex_pdfs:
+        pytest.skip("examples/*.pdf not yet generated")
+    samples = client.get("/api/benchmarks").json()["samples"]
+    top_ids = [s["id"] for s in samples[: len(ex_pdfs)]]
+    assert top_ids == [f"example:{p.stem}" for p in ex_pdfs]
+    assert all(s["group"] == "内置演示样例" for s in samples[: len(ex_pdfs)])
+
+    r = client.post("/api/jobs", json={"benchmark_id": top_ids[0], "mode": "program_only", "online": False})
+    assert r.status_code == 200
+    assert r.json()["job"]["source"] == "example"
+
+
 def test_chat_endpoints_validation(client: TestClient):
     r = client.post("/api/jobs", json={"benchmark_id": "sample", "mode": "program_only"})
     jid = r.json()["id"]

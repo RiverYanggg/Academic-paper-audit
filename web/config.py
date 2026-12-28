@@ -34,7 +34,7 @@ CATEGORIES_ZH = {
     "logic": "论文逻辑与论证",
 }
 
-_BENCHMARK_CACHE: dict[str, Any] = {"mtime": 0.0, "samples": []}
+_BENCHMARK_CACHE: dict[str, Any] = {"key": None, "samples": []}
 
 
 def redact_secrets(text: str) -> str:
@@ -247,18 +247,57 @@ def get_harnesses_info(repo_root: Path = REPO_ROOT) -> dict[str, Any]:
     }
 
 
+def _example_pdf_meta(pdf: Path) -> tuple[str, int]:
+    """Read page count and clean title from an example PDF (fast, single-open)."""
+    fallback = pdf.stem.replace("_", " ").strip()
+    try:
+        import pymupdf
+
+        doc = pymupdf.open(str(pdf))
+        try:
+            pages = len(doc)
+            meta_title = str((doc.metadata or {}).get("title") or "").strip()
+            if 4 <= len(meta_title) <= 200:
+                return meta_title, pages
+            if pages > 0:
+                spans = [
+                    (round(s["size"], 1), s["text"])
+                    for b in doc[0].get_text("dict")["blocks"]
+                    for ln in b.get("lines", [])
+                    if abs(ln["dir"][1]) < 0.1
+                    for s in ln["spans"]
+                    if s["text"].strip()
+                ]
+                if spans:
+                    max_sz = max((z for z, t in spans if len(t.strip()) > 3), default=0)
+                    cand = re.sub(r"\s+", " ", " ".join(t for z, t in spans if z >= max_sz - 0.6)).strip()
+                    if 6 <= len(cand) <= 220:
+                        return cand, pages
+            return fallback, pages
+        finally:
+            doc.close()
+    except Exception:
+        return fallback, 0
+
+
 def list_benchmarks(repo_root: Path = REPO_ROOT) -> list[dict[str, Any]]:
-    """Discover tests/sample.pdf, local benchmark/blind/P*, and optional out/harness_tests."""
+    """Discover examples/*.pdf, tests/sample.pdf, local benchmark/blind/P*, and out/harness_tests."""
+    examples_dir = repo_root / "examples"
     blind_dir = repo_root / "benchmark" / "blind"
     web_dir = repo_root / "benchmark" / "web"
     harness_out = repo_root / "out" / "harness_tests"
 
-    # Lightweight cache key based on directory mtimes
+    # Lightweight cache key based on repo root + directory/file mtimes
     mtimes = [
+        examples_dir.stat().st_mtime if examples_dir.exists() else 0.0,
         blind_dir.stat().st_mtime if blind_dir.exists() else 0.0,
         web_dir.stat().st_mtime if web_dir.exists() else 0.0,
         harness_out.stat().st_mtime if harness_out.exists() else 0.0,
     ]
+    if examples_dir.is_dir():
+        for pdf in examples_dir.glob("*.pdf"):
+            if pdf.is_file():
+                mtimes.append(pdf.stat().st_mtime)
     if harness_out.is_dir():
         for sub in harness_out.iterdir():
             if sub.is_dir():
@@ -266,11 +305,32 @@ def list_benchmarks(repo_root: Path = REPO_ROOT) -> list[dict[str, Any]]:
                 for leaf in sub.iterdir():
                     if leaf.is_dir():
                         mtimes.append(leaf.stat().st_mtime)
-    sig = sum(mtimes)
-    if _BENCHMARK_CACHE["samples"] and _BENCHMARK_CACHE["mtime"] == sig:
+    cache_key = (str(repo_root.resolve()), len(mtimes), sum(mtimes))
+    if _BENCHMARK_CACHE["samples"] and _BENCHMARK_CACHE["key"] == cache_key:
         return _BENCHMARK_CACHE["samples"]
 
     samples: list[dict[str, Any]] = []
+
+    # 1. Built-in demo PDFs under examples/*.pdf (always at the very top)
+    if examples_dir.is_dir():
+        for pdf in sorted(examples_dir.glob("*.pdf")):
+            if not pdf.is_file() or not re.fullmatch(r"[A-Za-z0-9_\-]+", pdf.stem):
+                continue
+            title, pages = _example_pdf_meta(pdf)
+            samples.append(
+                {
+                    "id": f"example:{pdf.stem}",
+                    "group": "内置演示样例",
+                    "title": title,
+                    "path": f"examples/{pdf.name}",
+                    "filename": pdf.name,
+                    "pages": pages,
+                    "size_bytes": pdf.stat().st_size,
+                    "has_precomputed": False,
+                }
+            )
+
+    # 2. Minimal synthetic test sample
 
     sample_pdf = repo_root / "tests" / "sample.pdf"
     if sample_pdf.is_file():
@@ -365,7 +425,7 @@ def list_benchmarks(repo_root: Path = REPO_ROOT) -> list[dict[str, Any]]:
                     }
                 )
 
-    _BENCHMARK_CACHE["mtime"] = sig
+    _BENCHMARK_CACHE["key"] = cache_key
     _BENCHMARK_CACHE["samples"] = samples
     return samples
 
@@ -376,6 +436,14 @@ def resolve_benchmark_entry(benchmark_id: str, repo_root: Path = REPO_ROOT) -> t
     Strictly prevents path traversal.
     """
     bid = (benchmark_id or "").strip()
+    m_ex = re.fullmatch(r"example:([A-Za-z0-9_\-]+)", bid)
+    if m_ex:
+        ex_root = (repo_root / "examples").resolve()
+        pdf = (ex_root / f"{m_ex.group(1)}.pdf").resolve()
+        if not pdf.is_file() or not pdf.is_relative_to(ex_root):
+            raise FileNotFoundError(f"找不到内置演示样例 {bid}")
+        return pdf, None, "example"
+
     if bid == "sample":
         p = (repo_root / "tests" / "sample.pdf").resolve()
         if not p.is_file():

@@ -15,6 +15,7 @@ out/
 env.txt
 *.pdf
 !tests/sample.pdf
+!examples/*.pdf
 /signals.json
 /review.json
 /refs.json

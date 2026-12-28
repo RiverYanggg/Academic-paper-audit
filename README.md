@@ -48,6 +48,22 @@ cp .env.example .local/.env   # 按需填入 DEEPSEEK_API_KEY，.local/ 已列�
 .venv/bin/python -m web --host 127.0.0.1 --port 8800
 ```
 
+### 开箱体验内置演示样例（`examples/`）
+
+仓库自带 3 份原创、无版权风险的合成演示论文（无需自备测试 PDF，详见 [examples/README.md](examples/README.md)）：
+
+- [`examples/01_fabricated_curves_and_citations.pdf`](examples/01_fabricated_curves_and_citations.pdf)：覆盖伪随机曲线指纹、双曲线共享噪声、假作者/错编号/虚构书目、表格均值/百分比算错与公式逻辑矛盾。
+- [`examples/02_image_duplication_and_llm_residue.pdf`](examples/02_image_duplication_and_llm_residue.pdf)：覆盖跨图水平翻转图像复用、白底白字审稿提示注入、LLM 对话残留、未填占位符与悬空图表引用。
+- [`examples/03_clean_control_paper.pdf`](examples/03_clean_control_paper.pdf)：干净对照组，验证零误报基线（0 BLOCKER / 0 HIGH / 0 MEDIUM / 0 LOW）。
+
+在 Web 工作台「新建核查」页面的 **内置演示样例** 列表中可直接一键发起核查，或命令行运行：
+
+```sh
+S=.agents/skills/academic-paper-audit
+.venv/bin/python "$S/scripts/scan.py" examples/01_fabricated_curves_and_citations.pdf out/demo01/signals.json --online --cache out/demo_cache.sqlite
+.venv/bin/python "$S/scripts/export.py" examples/01_fabricated_curves_and_citations.pdf out/demo01/signals.json - out/demo01 --pages
+```
+
 **仅运行命令行演练（离线合成样例，无需模型密钥）：**
 
 ```sh
@@ -144,6 +160,7 @@ export DEEPSEEK_API_KEY="your-deepseek-api-key-here"
 | `harnesses/` | 多宿主统一探测、非交互运行、超时恢复与追问适配层（`adapters.py`, `__main__.py`, `README.md`） |
 | `web/` 与 `requirements-web.txt` | 本地 Web 审稿工作台（FastAPI REST/SSE 后端、SQLite 台账、多格式导出与零构建 SPA 前端） |
 | `.env.example` | 可选环境变量模板（仅占位符，使用前复制到未跟踪的 `.local/.env` 或 `.env`） |
+| `examples/` | 3 份开箱即用的原创合成演示论文（曲线造假/假引用、图像复用/隐藏注入、干净对照）及生成脚本与对照清单 |
 | `docs/` | 离线 HTML 汇报稿、Markdown 开发与架构文档、基准汇总快照（`metrics.json`） |
 | `tools/` | 文档构建（`build_docs.py`）、指标汇总（`metrics.py`）与独立技能包打包（`package.py`） |
 | `tests/` | 合成 PDF、旧版输入样例，以及核心契约、PRNG、多宿主与 Web API 自动化测试 |
