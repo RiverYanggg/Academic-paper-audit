@@ -10,6 +10,30 @@ SEV_ORDER = {"BLOCKER": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
 CERTAINTY_ZH = {"confirmed": "已确证", "probable": "较可能", "uncertain": "待确认"}
 TRIAGE_ZH = {"open": "待处理", "resolved": "已处理", "dismissed": "已忽略"}
 STATUS_ZH = {"ok": "已完成", "partial": "部分完成", "skipped": "已跳过", "error": "执行出错"}
+CALC_STATUS_ZH = {"consistent": "符合", "mismatch": "不符合", "uncertain": "存疑"}
+
+
+def _format_calc_text(c: Any) -> str:
+    if isinstance(c, dict):
+        st = CALC_STATUS_ZH.get(str(c.get("status") or ""), str(c.get("status") or "符合"))
+        target = str(c.get("target") or "复算项")
+        pg = f" (p.{c['page']})" if c.get("page") else ""
+        parts = [f"[{st}] {target}{pg}"]
+        diff_bits = []
+        if c.get("printed"):
+            diff_bits.append(f"原文={c['printed']}")
+        if c.get("computed"):
+            diff_bits.append(f"复算={c['computed']}")
+        if c.get("diff"):
+            diff_bits.append(f"偏差={c['diff']}")
+        if diff_bits:
+            parts.append("（" + " · ".join(diff_bits) + "）")
+        if c.get("detail"):
+            parts.append(f"：{c['detail']}")
+        if c.get("action"):
+            parts.append(f" 建议：{c['action']}")
+        return "".join(parts)
+    return str(c)
 
 
 def export_json(workspace: dict[str, Any]) -> bytes:
@@ -90,7 +114,7 @@ def export_markdown(workspace: dict[str, Any]) -> str:
     if calcs:
         lines += ["## 数据复算记录", ""]
         for i, c in enumerate(calcs, 1):
-            lines.append(f"{i}. {c}")
+            lines.append(f"{i}. {_format_calc_text(c)}")
         lines.append("")
 
     lines += ["## 覆盖范围与未查缺口", ""]
@@ -175,7 +199,7 @@ def export_html(workspace: dict[str, Any]) -> str:
 
     calc_html = ""
     if calcs:
-        items = "".join(f"<li>{_esc(c)}</li>" for c in calcs)
+        items = "".join(f"<li>{_esc(_format_calc_text(c))}</li>" for c in calcs)
         calc_html = f'<section><h2>数据复算记录 ({len(calcs)})</h2><ol class="calcs">{items}</ol></section>'
 
     check_rows = []

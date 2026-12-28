@@ -88,9 +88,28 @@ export async function printView(jobId) {
       calcs.length > 0 && [
         h('h2', `三、数据复算追溯（${calcs.length} 条）`),
         h('div.col', { style: 'gap:.55rem;margin-top:.45rem' },
-          calcs.map((c, idx) => h('div.print-card',
-            h('div.xs.faint.num', { style: 'margin-bottom:.25rem;font-weight:600' }, `复算 #${idx + 1}`),
-            renderMarkdown(c, { autoStructure: true, compact: true })))),
+          calcs.map((c, idx) => {
+            if (c && typeof c === 'object') {
+              const stMap = { consistent: ['符合', 'ok'], mismatch: ['不符合', 'bad'], uncertain: ['存疑', 'warn'] };
+              const [stZh, stCls] = stMap[c.status] || ['符合', 'ok'];
+              const metaBits = [
+                c.printed && `原文=${c.printed}`,
+                c.computed && `复算=${c.computed}`,
+                c.diff && `偏差=${c.diff}`,
+              ].filter(Boolean).join(' · ');
+              return h('div.print-card',
+                h('div.row.wrap', { style: 'gap:.4rem;margin-bottom:.25rem' },
+                  h('span.badge.' + stCls, stZh),
+                  h('b.small', c.target || `复算 #${idx + 1}`),
+                  c.page && h('span.faint.xs', `p.${c.page}`),
+                  metaBits && h('span.xs.mono', metaBits)),
+                renderMarkdown(c.detail || '', { autoStructure: true, compact: true }),
+                c.action && h('p.xs.sub', { style: 'margin-top:.25rem' }, `建议：${c.action}`));
+            }
+            return h('div.print-card',
+              h('div.xs.faint.num', { style: 'margin-bottom:.25rem;font-weight:600' }, `复算 #${idx + 1}`),
+              renderMarkdown(c, { autoStructure: true, compact: true }));
+          })),
       ],
 
       h('h2', '四、覆盖范围与缺口说明'),

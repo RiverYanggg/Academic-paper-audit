@@ -820,6 +820,39 @@ function extractCalcDiff(raw, kind) {
 }
 
 function classifyCalculation(entry, idx) {
+  // 1. Structured LLM output (preferred): trust explicit status without fragile regex guessing
+  if (entry && typeof entry === 'object') {
+    const rawSt = String(entry.status || 'consistent').trim().toLowerCase();
+    const status = rawSt === 'mismatch' ? 'anomaly'
+      : rawSt === 'uncertain' ? 'uncertain'
+      : 'pass';
+    const detail = String(entry.detail || entry.formula || entry.text || '').trim();
+    const page = Number(entry.page) > 0 ? Number(entry.page) : extractPageFromLocation(detail);
+    const target = String(entry.target || '').trim() || `复算 #${idx + 1}`;
+    const kind = String(entry.kind || 'numeric').trim();
+    const diffPills = [];
+    if (entry.printed) diffPills.push({ label: '原文印值', val: String(entry.printed), delta: false });
+    if (entry.computed) diffPills.push({ label: '独立复算', val: String(entry.computed), delta: false });
+    if (entry.diff) diffPills.push({ label: '偏差', val: String(entry.diff), delta: true });
+    if (!diffPills.length && status === 'anomaly') {
+      diffPills.push(...extractCalcDiff(detail, kind));
+    }
+    const defaultHint = status === 'uncertain'
+      ? '请结合原始实验数据或补充材料进一步核实该项口径与精度。'
+      : (status === 'anomaly' ? (CALC_ACTION_HINTS[kind] || CALC_ACTION_HINTS.numeric) : '');
+    return {
+      raw: detail || target,
+      target,
+      page,
+      status,
+      kind: status === 'pass' ? 'pass' : kind,
+      diffPills,
+      actionHint: String(entry.action || '').trim() || defaultHint,
+      structured: true,
+    };
+  }
+
+  // 2. Legacy plain-string fallback (backwards compatibility with older reports)
   const raw = String(entry || '').trim();
   const page = extractPageFromLocation(raw);
 
@@ -828,7 +861,7 @@ function classifyCalculation(entry, idx) {
   const namedRef = raw.match(/^(?:(?:Table|Fig\.?|Figure|Section|Sec\.?|Eq\.?|Equation|Algorithm|Appendix|表|图)\s*[A-Za-z0-9.-]+|Abstract|摘要)/i);
   const target = (beforeDelim ? beforeDelim[1] : (namedRef ? namedRef[0] : '')).trim() || `复算 #${idx + 1}`;
 
-  // 1. Curve fabrication / shared-noise signatures (even if trailing text says "与 signals.json 一致")
+  // Curve fabrication / shared-noise signatures (even if trailing text says "与 signals.json 一致")
   if (/np\.random\.seed|伪随机|共享噪声|克隆曲线|(?:Pearson\s*)?r\s*=\s*[+-]?0\.999/i.test(raw)) {
     return {
       raw,
@@ -841,11 +874,11 @@ function classifyCalculation(entry, idx) {
     };
   }
 
-  // 2. Scrub benign rounding / neutral verification phrases before anomaly detection
+  // Scrub benign rounding, negations, and neutral verification phrases before anomaly detection
   const scrubbed = raw
-    .replace(/[（(][^（）()]*?(?:(?:在|满足)[^（）()]*?(?:舍入|精度)?(?:误差|容差)[^（）()]*?(?:内|一致)|computed before rounding)[^（）()]*?[）)]/gi, '')
-    .replace(/(?:在|满足)[^，。；]*?(?:舍入|精度)?(?:误差|容差)[^，。；]*?(?:内|一致)/g, '')
-    .replace(/跨表差值核验|差值核验|差值复算|差值绝对值|对应差值|无(?:误差|偏差|错误|矛盾)|未发现[^，。；]*?(?:不符|矛盾|异常|错误)|computed before rounding|与\s*signals\.json[^）)]*一致/gi, '');
+    .replace(/[（(][^（）()]*?(?:(?:在|满足|落于|属于)[^（）()]*?(?:舍入|精度)?(?:误差|容差)[^（）()]*?(?:内|一致)|computed before rounding)[^（）()]*?[）)]/gi, '')
+    .replace(/(?:在|满足|落于|属于)[^，。；]*?(?:舍入|精度)?(?:误差|容差)[^，。；]*?(?:内|一致)/g, '')
+    .replace(/跨表差值核验|差值核验|差值复算|差值绝对值|对应差值|无(?:不符|不一致|误差|偏差|错误|矛盾)|并无(?:不符|不一致|矛盾|错误)|未发现[^，。；]*?(?:不符|不一致|矛盾|异常|错误)|不构成[^，。；]*?(?:不符|矛盾|错误)|computed before rounding|与\s*signals\.json[^）)]*一致/gi, '');
 
   const hasExplicitMismatch = /(?:不符|不一致|错误加粗|错加粗|误算|矛盾|少计|多计|超出|伪造|偏差\s*[+-]?\d|delta\s*=\s*-?\d|遗漏[^，。；]{0,16}前提|而非有效|全文无定义|实际记为|mismatch|discrepanc)/i.test(scrubbed);
 
@@ -869,6 +902,18 @@ function classifyCalculation(entry, idx) {
     };
   }
 
+  if (/(?:存疑|无法(?:复算|核验|确证)|缺少原始|精度不足)/i.test(scrubbed)) {
+    return {
+      raw,
+      target,
+      page,
+      status: 'uncertain',
+      kind: 'numeric',
+      diffPills: [],
+      actionHint: '请结合原始实验数据或补充材料进一步核实该项口径与精度。',
+    };
+  }
+
   return {
     raw,
     target,
@@ -884,8 +929,9 @@ export function summarizeCalculations(calcs) {
   const list = Array.isArray(calcs) ? calcs : [];
   const items = list.map(classifyCalculation);
   const anomalies = items.filter(x => x.status === 'anomaly');
-  const passed = items.filter(x => x.status !== 'anomaly');
-  return { total: items.length, items, anomalies, passed };
+  const uncertains = items.filter(x => x.status === 'uncertain');
+  const passed = items.filter(x => x.status === 'pass');
+  return { total: items.length, items, anomalies, uncertains, passed };
 }
 
 export function createCalculationsPanel(actions) {
@@ -907,27 +953,33 @@ export function createCalculationsPanel(actions) {
       return;
     }
 
-    const { anomalies, passed, total } = summary;
+    const { anomalies, uncertains, passed, total } = summary;
+    const attention = [...anomalies, ...uncertains];
     const verdictEl = anomalies.length > 0
       ? h('div.calc-verdict.has-anomaly',
-          h('b', `发现 ${anomalies.length} 项数值/图表复算异常，建议优先核对原表与绘图脚本`),
+          h('b', `发现 ${anomalies.length} 项复算不符${uncertains.length ? `（另有 ${uncertains.length} 项存疑）` : ''}，建议优先核对原表与绘图脚本`),
           h('p',
             passed.length > 0
               ? `其余 ${passed.length} 项复算均一致并已默认折叠，可按需展开追溯算式。`
               : '请逐项对照下方「原文印值 vs 独立复算」与处理建议，必要时点击「问 AI」继续深挖。'))
-      : h('div.calc-verdict',
-          h('b', `✓ 全部 ${total} 项表格与派生量复算均一致，无需修改`),
-          h('p', '所有核验项目均在原始精度或舍入容差内自洽；点击下方任意条目可展开详细算式。'));
+      : uncertains.length > 0
+        ? h('div.calc-verdict.has-uncertain',
+            h('b', `有 ${uncertains.length} 项复算存疑（其余 ${passed.length} 项一致）`),
+            h('p', '存疑项通常因缺少原始数据或有效数字精度不足导致，建议补充数据后复核。'))
+        : h('div.calc-verdict',
+            h('b', `✓ 全部 ${total} 项表格与派生量复算均一致，无需修改`),
+            h('p', '所有核验项目均在原始精度或舍入容差内自洽；点击下方任意条目可展开详细算式。'));
 
-    // Tier 1: Expanded Anomalous Cards
-    const anomalySection = anomalies.length > 0 && h('section', { style: 'margin-top:.7rem' },
-      anomalies.map(item => {
+    // Tier 1: Expanded Anomalous & Uncertain Cards
+    const anomalySection = attention.length > 0 && h('section', { style: 'margin-top:.7rem' },
+      attention.map(item => {
+        const isUncertain = item.status === 'uncertain';
         const cleanRaw = stripDevTokens(item.raw);
-        const prompt = `请针对「${item.target}${item.page ? ` (p.${item.page})` : ''}」的复算异常进一步核实：原文印值与独立复算偏差的具体原因是什么？我应该如何修正原文表格/表述？\n\n复算记录：${cleanRaw.slice(0, 360)}`;
-        return h('article.calc-card.anomaly',
+        const prompt = `请针对「${item.target}${item.page ? ` (p.${item.page})` : ''}」的复算${isUncertain ? '存疑' : '不符'}进一步核实：原文印值与独立复算偏差的具体原因是什么？我应该如何修正或补充说明？\n\n复算记录：${cleanRaw.slice(0, 360)}`;
+        return h('article.calc-card.' + (isUncertain ? 'uncertain' : 'anomaly'),
           h('div.calc-head',
             h('div.row.wrap', { style: 'gap:.4rem' },
-              h('span.calc-status.bad', '✕ 复算异常'),
+              h('span.calc-status.' + (isUncertain ? 'warn' : 'bad'), isUncertain ? '? 复算存疑' : '✕ 复算不符'),
               h('span.calc-target', item.target)),
             h('div.row', { style: 'gap:.42rem' },
               item.page && h('button.linkbtn.xs', { type: 'button', onclick: () => onPage(item.page) }, `定位 p.${item.page}`),
@@ -949,9 +1001,9 @@ export function createCalculationsPanel(actions) {
     );
 
     // Tier 2: Passed Calculations — compact scannable rows inside <details class="calc-passed-group">
-    const passedSection = passed.length > 0 && h('details.calc-passed-group', { open: anomalies.length === 0 },
+    const passedSection = passed.length > 0 && h('details.calc-passed-group', { open: attention.length === 0 },
       h('summary',
-        h('span', anomalies.length > 0
+        h('span', attention.length > 0
           ? `✓ 已复算一致（${passed.length} 项）— 无需修改，点击展开追溯`
           : `✓ 已核验一致明细（${passed.length} 项，点击单行展开算式）`),
         h('span.faint.xs', '展开 / 收起')),

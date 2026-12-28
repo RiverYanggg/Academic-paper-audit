@@ -198,7 +198,11 @@ def _build_findings_and_checks(
             st = chk.get("stats") or {}
             agent_meta["summary"] = str(st.get("summary") or "")
             agent_meta["fallback"] = str(st.get("fallback") or "")
-            agent_meta["calculations"] = [str(x) for x in (st.get("calculations") or [])]
+            agent_meta["calculations"] = [
+                x if isinstance(x, dict) else str(x)
+                for x in (st.get("calculations") or [])
+                if x is not None and (isinstance(x, dict) or str(x).strip())
+            ]
             agent_meta["limitations"] = str(chk.get("note") or "")
 
         for f in c_findings:

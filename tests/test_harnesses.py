@@ -284,3 +284,48 @@ def test_timeout_recovers_valid_review_json(monkeypatch, tmp_path):
     assert Path(res["report_path"]).is_file()
     rep = json.loads(Path(res["report_path"]).read_text(encoding="utf-8"))
     assert rep["llm"] == "deepseek/deepseek-flash"
+
+
+def test_structured_calculations_validation_and_export(tmp_path):
+    schema_path = REPO_ROOT / ".agents/skills/academic-paper-audit/review.schema.json"
+    payload = {
+        "summary": "Structured calc test.",
+        "limitations": "",
+        "issues": [],
+        "fallback": "",
+        "status": "ok",
+        "calculations": [
+            {
+                "target": "Table 1",
+                "page": 2,
+                "status": "符合",
+                "kind": "mean",
+                "detail": "均值 (10+20)/2 = 15.0，与表载一致",
+                "extra": "drop me",
+            },
+            {
+                "target": "Table 2 增益",
+                "page": 4,
+                "status": "mismatch",
+                "kind": "delta",
+                "printed": "+16.9",
+                "computed": "+18.9",
+                "diff": "2.0 pp",
+                "detail": "64.1 - 45.2 = 18.9，文中印为 +16.9",
+                "action": "将 +16.9 更正为 +18.9",
+            },
+            {
+                "target": "Table 3 置信区间",
+                "page": 5,
+                "status": "存疑",
+                "detail": "未提供原始采样分布，无法复算 95% CI",
+            },
+        ],
+    }
+    cleaned = adapters.validate_review_payload(payload, schema_path=schema_path)
+    assert [c["status"] for c in cleaned["calculations"]] == ["consistent", "mismatch", "uncertain"]
+    assert "extra" not in cleaned["calculations"][0]
+    rep = export(SAMPLE_PDF, {}, cleaned, tmp_path, pages=False)
+    agent = [c for c in rep["checks"] if c["check"] == "logic.agent"][0]
+    assert isinstance(agent["stats"]["calculations"][1], dict)
+    assert agent["stats"]["calculations"][1]["status"] == "mismatch"

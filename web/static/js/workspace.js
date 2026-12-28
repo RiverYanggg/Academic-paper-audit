@@ -446,12 +446,16 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     findingsBadge.textContent = String(findings.length);
     findingsBadge.className = blockerN > 0 ? 'bad' : highN > 0 ? 'warn' : 'ok';
 
-    // Secondary tab 1: 复算 — alert badge ONLY on genuine anomalies; quiet ✓ when all pass
+    // Secondary tab 1: 复算 — alert badge on mismatches/uncertain; quiet ✓ when all pass
     const calcSum = summarizeCalculations(D?.calculations || []);
     if (calcSum.anomalies.length > 0) {
       calcBadge.hidden = false;
       calcBadge.className = 'bad';
       calcBadge.textContent = String(calcSum.anomalies.length);
+    } else if (calcSum.uncertains.length > 0) {
+      calcBadge.hidden = false;
+      calcBadge.className = 'warn';
+      calcBadge.textContent = String(calcSum.uncertains.length);
     } else if (calcSum.total > 0) {
       calcBadge.hidden = false;
       calcBadge.className = 'tab-ok';

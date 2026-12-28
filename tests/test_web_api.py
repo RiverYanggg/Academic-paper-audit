@@ -322,6 +322,42 @@ def test_queue_ahead_reporting(client: TestClient):
     assert ws2_after["job"]["queue_ahead"] == 0
 
 
+def test_structured_calculations_preserved_in_workspace_and_exports(client: TestClient):
+    from export import export as skill_export
+
+    r = client.post("/api/jobs", json={"benchmark_id": "sample", "mode": "full", "online": False})
+    assert r.status_code == 200
+    jid = r.json()["id"]
+    jdir = client.app.state.data_dir / "jobs" / jid
+    review = {
+        "summary": "ok",
+        "limitations": "",
+        "issues": [],
+        "fallback": "",
+        "status": "ok",
+        "calculations": [
+            {"target": "Table 1", "page": 1, "status": "consistent", "kind": "sum", "detail": "10+20=30 一致"},
+            {"target": "Table 2", "page": 2, "status": "mismatch", "kind": "delta", "printed": "5.0", "computed": "6.0", "diff": "1.0", "detail": "差值不符"},
+            {"target": "Table 3", "page": 3, "status": "uncertain", "detail": "缺原始分布"},
+        ],
+    }
+    skill_export(jdir / "paper.pdf", {}, review, jdir, pages=False)
+    client.app.state.db.update_job(jid, state="done", stage="done")
+
+    ws = client.get(f"/api/jobs/{jid}").json()
+    assert len(ws["calculations"]) == 3
+    assert isinstance(ws["calculations"][0], dict)
+    assert [c["status"] for c in ws["calculations"]] == ["consistent", "mismatch", "uncertain"]
+
+    md = client.get(f"/api/jobs/{jid}/export?format=md").text
+    assert "[符合] Table 1" in md
+    assert "[不符合] Table 2" in md
+    assert "[存疑] Table 3" in md
+    html_text = client.get(f"/api/jobs/{jid}/export?format=html").text
+    assert "[不符合] Table 2" in html_text
+    assert "[存疑] Table 3" in html_text
+
+
 def test_chat_endpoints_validation(client: TestClient):
     r = client.post("/api/jobs", json={"benchmark_id": "sample", "mode": "program_only"})
     jid = r.json()["id"]

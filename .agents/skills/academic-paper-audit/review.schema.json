@@ -90,7 +90,48 @@
     "calculations": {
       "type": "array",
       "items": {
-        "type": "string"
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "target": {
+                "type": "string"
+              },
+              "page": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "status": {
+                "type": "string",
+                "enum": ["consistent", "mismatch", "uncertain"]
+              },
+              "kind": {
+                "type": "string",
+                "enum": ["mean", "sum", "ratio", "delta", "bold", "formula", "curve", "symbol", "numeric"]
+              },
+              "printed": {
+                "type": "string"
+              },
+              "computed": {
+                "type": "string"
+              },
+              "diff": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string"
+              }
+            },
+            "required": ["target", "status", "detail"],
+            "additionalProperties": false
+          }
+        ]
       }
     }
   },
