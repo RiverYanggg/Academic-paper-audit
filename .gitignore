@@ -1,0 +1,35 @@
+# Local runtime and generated packages
+.DS_Store
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.sqlite*
+.env
+.env.*
+*.log
+*.zip
+out/
+.local/
+env.txt
+*.pdf
+!tests/sample.pdf
+/signals.json
+/review.json
+/refs.json
+
+# Evaluation inputs, labels, responses, and reports stay local by default.
+/benchmark/*
+!/benchmark/README.md
+!/benchmark/tools/
+!/benchmark/review.txt
+!/benchmark/verify.txt
+!/benchmark/grade.txt
+!/benchmark/subset.txt
+!/benchmark/rerun.txt
+
+# Synthetic fixtures are tracked, generated test reports are not.
+/tests/web/
+/tests/answer.txt
+/tests/check.json
+/tests/signals.json

@@ -1,0 +1,4 @@
+interface:
+  display_name: "论文可信度核查"
+  short_description: "独立通读与程序取证结合，定位证据，说明未能核实的内容"
+  default_prompt: "用 $academic-paper-audit 审查这篇论文，并给出可复核的依据和覆盖缺口。"

@@ -1,0 +1,74 @@
+from decisions import classify
+import json,sys,time
+from pathlib import Path
+from auditcore import report
+from auditcore.gate import report_digest
+from auditcore.context import Project,Paper
+from auditcore.registry import load_all,in_scope
+from auditcore.models import Finding,Severity,CheckResult
+from auditcore.locate import Index,locate_review as locate
+
+def export(pdf,signals,review,out,pages=False):
+    out.mkdir(exist_ok=True,parents=True)
+    def save(name,obj):
+        p=out/(name+'.json')
+        p.with_suffix('.tmp').write_text(json.dumps(obj,ensure_ascii=False,indent=1))
+        p.with_suffix('.tmp').replace(p)
+    program_only=review is None
+    if program_only:review=dict(model='none',issues=[],summary='',limitations='仅导出程序检查结果，未进行通读。',status='skipped')
+    p=Project(Paper(pdf=pdf.resolve()),scope='pdf',workdir=out,llm=review.get('model','codex'),offline=signals.get('offline',True))
+    if signals and signals['pdf']!=p.paper.sha256: raise ValueError('PDF digest mismatch')
+    rows={c['check']:c for c in signals.get('checks',[])}
+    checks={}
+    for k,c in load_all().items():
+        if in_scope(k,'pdf'):
+            r=rows.get(k,{})
+            checks[k]=CheckResult(k,c.name,r.get('status','error'),note=r.get('note','无扫描结果'),required=c.required,stats=dict(r.get('stats',{}),candidates=len(r.get('findings',[]))),seconds=r.get('seconds',0))
+    agent=checks['logic.agent']=CheckResult('logic.agent','AI 通读复核',review.get('status','partial'),note=review['limitations'],stats={'summary':review['summary'],'fallback':review.get('fallback',''),'calculations':review.get('calculations',[])},seconds=review.get('elapsed_sec',0),required=True)
+    if program_only:
+        if not rows:raise ValueError('Program export requires scan results')
+        from dataclasses import fields
+        for k,c in checks.items():
+            for item in rows.get(k,{}).get('findings',[]):
+                record={a.name:item[a.name] for a in fields(Finding) if a.name in item}
+                record['severity']=Severity[item['severity']]
+                if record['check']!=k:raise ValueError('check mismatch')
+                c.findings.append(Finding(**record))
+            if k not in rows and c is not agent:
+                c.status='skipped'
+                c.note='不在本次程序检查范围内'
+    seen=set()
+    for raw in review['issues']:
+        x=classify(raw)
+        k=x.get('check','logic.agent')
+        if k not in checks:k='logic.agent'
+        loc=x['location']
+        if x['page']>0 and f"p.{x['page']}" not in loc:loc=f"p.{x['page']} "+loc
+        f=Finding(k,Severity[x['severity']],x['title'],x['evidence'],loc,x.get('benign',''),x.get('action',''),data={'source':'agent',**{key:x[key] for key in ('certainty','impact','requires_correction') if key in x}})
+        if f.fingerprint in seen:f.key=loc+'|'+f.title+'|'+f.evidence
+        if f.fingerprint in seen:raise ValueError('duplicate')
+        seen.add(f.fingerprint)
+        checks[k].findings.append(f)
+    rep=report.build(p,list(checks.values()))
+    assert report_digest(rep)==rep['sha']
+    ix=Index(p.paper)
+    boxes={}; live=[]
+    for c in rep['checks']:
+        for f in c['findings']:
+            try:b=locate(ix,f) or locate(ix,dict(f,check='logic.agent'))
+            except Exception:b=[]
+            boxes[f['fingerprint']]=b
+            if Severity[f['severity']]>=2:live.append(dict(f,locate=b))
+    dims=[]
+    for j,q in enumerate(p.paper.doc,1):
+        dims.append([round(q.rect.width),round(q.rect.height)])
+        if pages:
+            z=min(2,1500/q.rect.width)
+            import pymupdf
+            q.get_pixmap(matrix=pymupdf.Matrix(z,z)).save(str(out/f'p{j}.jpg'),jpg_quality=82)
+    save('locate',boxes);save('live',live);save('report',rep)
+    save('progress',dict(started=signals.get('started',time.time()),finished=time.time(),pages=dims,steps=[dict(id=c.check,name=c.name,state=c.status,n=sum(f.severity>=2 for f in c.findings)) for c in list(checks.values())[:-1]],agent=dict(state=agent.status,items={},viewed=review.get('viewed',0),act='',seconds=agent.seconds)))
+    return rep
+if __name__=='__main__':
+    pdf,s,r,d=map(Path,sys.argv[1:5])
+    export(pdf,json.loads(s.read_text()) if str(s)!='-' else {},None if str(r)=='-' else json.loads(r.read_text()),d,'--pages' in sys.argv)

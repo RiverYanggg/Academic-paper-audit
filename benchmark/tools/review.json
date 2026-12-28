@@ -1,0 +1,106 @@
+{
+  "type": "object",
+  "properties": {
+    "summary": {
+      "type": "string"
+    },
+    "limitations": {
+      "type": "string"
+    },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "location": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "HIGH",
+              "MEDIUM",
+              "LOW"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "check": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "benign": {
+            "type": "string"
+          },
+          "certainty": {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "probable",
+              "uncertain"
+            ]
+          },
+          "impact": {
+            "type": "string",
+            "enum": [
+              "HIGH",
+              "MEDIUM",
+              "LOW"
+            ]
+          },
+          "requires_correction": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "location",
+          "page",
+          "severity",
+          "title",
+          "evidence",
+          "check",
+          "action",
+          "benign",
+          "certainty",
+          "impact",
+          "requires_correction"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "fallback": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "ok",
+        "partial"
+      ]
+    },
+    "calculations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "summary",
+    "limitations",
+    "issues",
+    "fallback",
+    "status",
+    "calculations"
+  ],
+  "additionalProperties": false
+}

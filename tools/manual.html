@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>论文可信度核查 · 开发文档</title>
+<style>
+:root{--ink:#172d34;--teal:#006958;--line:#d9e3e1;--dim:#53676a;--pale:#eef6f3;--paper:#fcfdfb}
+*{box-sizing:border-box}body{background:var(--paper);color:var(--ink);margin:0;font:16px/1.88 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}html{scroll-padding-top:24px}a{color:var(--teal);text-underline-offset:4px;text-decoration-color:#8db7ae}a:hover{color:#ab481e}
+.layout{display:grid;max-width:1330px;margin:auto;grid-template-columns:258px minmax(0,1fr)}
+aside{padding:44px 18px 34px 22px;position:sticky;top:0;height:100vh;overflow:auto;border-right:1px solid var(--line)}.brand{display:flex;gap:12px;align-items:center;font-size:17px;font-weight:750;line-height:1.5}.brand svg{width:36px;height:42px}.brand small{font-size:10px;letter-spacing:1.4px;display:block;color:var(--teal)}nav{margin:44px 0 28px}nav a{color:#365057;text-decoration:none;display:block;padding:9px 8px;border-radius:6px;font-size:14px}nav b{font:12px ui-monospace,monospace;color:#61807c;padding-right:6px}nav a.on{background:#dff0e9;color:#005846;font-weight:700}button,input{font:inherit;border:1px solid #b8ceca;border-radius:6px;padding:6px 12px;background:white;color:var(--teal);font-size:14px}button{cursor:pointer}button:hover{background:var(--pale)}aside p{font-size:13px;color:var(--dim);padding:14px 4px;border-top:1px solid var(--line)}main{min-width:0;padding:50px clamp(24px,5vw,78px) 90px}
+.eyebrow{color:var(--teal);font:600 12px ui-monospace,monospace;letter-spacing:2px}h1{font-size:clamp(34px,4vw,52px);letter-spacing:-1px;line-height:1.24;margin:16px 0 20px}main>p:first-of-type{font-size:18px;color:#3c5658}.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-bottom:25px}.metrics div{border-top:3px solid var(--teal);padding:13px 0 0}.metrics small{display:block;color:var(--dim);font-size:13px}.metrics strong{display:block;font-size:clamp(21px,3vw,34px);font-weight:650;line-height:1.4;letter-spacing:-.6px}.metrics div:last-child{border-color:#bc643c}
+h2{font-size:26px;line-height:1.5;border-top:1px solid var(--line);margin:54px 0 18px;padding-top:22px}h3{font-size:20px;line-height:1.6;margin:32px 0 8px;color:#075c52}p{margin:10px 0 18px}li{margin:7px 0}ol,ul{padding-left:1.5em}strong{font-weight:680}code{font: .88em/1.65 ui-monospace,Menlo,monospace;background:#ebf1ef;padding:.12em .32em;border-radius:4px;overflow-wrap:anywhere}pre{padding:18px 22px;border-radius:9px;background:#142f35;color:#e1f2ed;overflow:auto;line-height:1.6}pre code{color:inherit;background:none;padding:0}blockquote{background:#fff5e9;border-left:4px solid #c56c36;padding:12px 18px;margin:20px 0}blockquote p{margin:0}.scroll{overflow:auto;margin:14px 0 22px;border:1px solid var(--line);border-radius:8px}table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.65;font-variant-numeric:tabular-nums}td,th{padding:11px 13px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}th{background:#e7f2ed;color:#154c44;white-space:nowrap}td:first-child{font-weight:600;min-width:96px}tr:last-child td{border:0}tbody tr:hover{background:#f0f7f4}#s7~.scroll td{white-space:nowrap}#s8~.scroll td{white-space:normal}
+figure{background:#f0f6f4; border:1px solid #cfe1db;border-radius:14px;margin:24px 0;padding:24px;text-align:center}figure header,figure footer{background:#12423e;color:white;display:flex;justify-content:center;gap:24px;align-items:center;padding:12px 10px;border-radius:7px;font-weight:650}figure small{display:block;font-size:13px;line-height:1.5;font-weight:400;opacity:.88}.lanes{display:grid;grid-template-columns:1fr 1fr;gap:14px}.lanes div{background:white;padding:14px 4px;border:1px solid #bad5ce;border-radius:7px}.lanes div+div{background:#e0efea}.fork{color:#287765;font-size:23px;line-height:1.45}figcaption{font-size:13px;margin-top:14px;color:var(--dim)}
+.controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:20px 0}.controls input{min-width:120px;flex:auto}.controls span{font-size:13px;color:var(--dim)}details{border:1px solid var(--line);border-radius:9px;margin:10px 0;background:white}summary{cursor:pointer;font-weight:620;padding:11px 15px}summary b{font:13px ui-monospace,monospace;color:#207361;margin-right:8px}summary code{float:right;font-size:12px;margin-top:3px}details p{margin:0;padding:3px 22px 18px;color:#385356;font-size:15px}#end{margin-top:40px;font-size:13px;color:var(--dim)}
+@media(max-width:960px){.layout{display:block}aside{position:static;height:auto;border:none;padding:20px 20px 0}aside p,aside button{display:none}nav{display:flex;overflow:auto;margin:16px 0 0;gap:8px;border-bottom:1px solid var(--line)}nav a{white-space:nowrap}main{padding:28px 20px 60px}}
+@media(max-width:620px){.metrics{gap:8px}.metrics small{font-size:11px}.metrics strong{font-size:21px}.lanes{gap:7px}.lanes strong{font-size:13px}figure small{font-size:11px}figure{padding:12px}figure header,figure footer{display:block}summary code{display:block;float:none;width:fit-content}h2{font-size:23px}.controls input{width:100%}}
+@media print{aside,.controls,#end{display:none}.layout{display:block}main{padding:0}body{font-size:11pt}details,figure,tr,pre{break-inside:avoid}.scroll,pre{overflow:visible}pre,pre code{white-space:pre-wrap;word-break:break-word;color:black}table{font-size:9pt}h2,h3{break-after:avoid}figure header,figure footer{color:black}}
+</style></head>
+<body id="top"><div class="layout"><aside>
+<div class="brand"><svg viewBox="0 0 40 44" aria-hidden="true"><path fill="#006958" d="M2 1h24l11 11v31H2z"/><path fill="#8bcdb4" d="M26 1v12h11z"/><path stroke="white" fill="none" stroke-width="2.5" d="M9 13h11M9 19h14M10 28l6 6 13-13"/></svg><div>论文可信度核查<small>ACADEMIC PAPER AUDIT</small></div></div>
+<nav><!-- TOC --></nav><p>项目入口<br><a href="../README.md">README</a>　<a href="../.agents/skills/academic-paper-audit/SKILL.md">SKILL.md</a><br><a href="metrics.json">评测数据快照</a></p><button onclick="window.print()">打印 / 保存 PDF</button></aside>
+<main><div class="eyebrow">DEVELOPER GUIDE　/　原生 CODEX SKILL</div><h1>论文可信度核查</h1>
+<div class="metrics"><div><small>常规程序检查</small><strong>21 项</strong><small>另有历史库检查与通读</small></div><div><small>分组最新检出</small><strong>84.23%</strong><small>235 / 279 处标注</small></div><div><small>定向复测</small><strong>17 篇</strong><small>7 篇通读 · 10 篇查引</small></div></div>
+<!-- BODY -->
+<div id="end">Academic Paper Audit　·　<a href="#top">返回顶部 ↑</a></div></main></div>
+<script>
+const checks=[...document.querySelectorAll('details.check')],bar=document.createElement('div');
+bar.className='controls';
+bar.innerHTML='<input type="search" placeholder="查找检查项、原理或 ID" aria-label="查找检查项"><span aria-live="polite"></span><button>展开全部</button><button>收起全部</button>';
+document.querySelector('#s3+p').after(bar);
+const input=bar.querySelector('input'), buttons=bar.querySelectorAll('button');
+function filter(){
+ const q=input.value.trim().toLowerCase();
+ for(const d of checks){d.hidden=!d.textContent.toLowerCase().includes(q);if(q&&!d.hidden)d.open=true}
+ bar.querySelector('span').textContent=checks.filter(d=>!d.hidden).length+' / '+checks.length;
+}
+input.oninput=filter;filter();
+buttons.forEach((b,i)=>b.onclick=()=>checks.forEach(d=>d.open=!i));
+const links=[...document.querySelectorAll('nav a')];
+function highlight(){const current=links.filter(a=>document.querySelector(a.hash).getBoundingClientRect().top<=95).pop()||links[0];links.forEach(a=>a.classList.toggle('on',a===current))}
+window.addEventListener('scroll',highlight,{passive:true});highlight();
+let old;
+window.addEventListener('beforeprint',()=>{old=checks.map(d=>[d.open,d.hidden]);checks.forEach(d=>{d.open=true;d.hidden=false})});
+window.addEventListener('afterprint',()=>{if(old)checks.forEach((d,i)=>{[d.open,d.hidden]=old[i]})});
+</script></body></html>

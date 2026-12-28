@@ -1,0 +1,1 @@
+{"type": "object", "properties": {"items": {"type": "array", "items": {"type": "object", "properties": {"iid": {"type": "string"}, "index": {"type": "integer"}, "why": {"type": "string"}}, "required": ["iid", "index", "why"], "additionalProperties": false}}}, "required": ["items"], "additionalProperties": false}
