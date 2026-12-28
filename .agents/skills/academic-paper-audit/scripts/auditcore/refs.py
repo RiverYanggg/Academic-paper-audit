@@ -86,16 +86,16 @@ def _strip_margin_line_numbers(lines: list[list], W: float) -> list[list]:
             continue
         c_min_x0 = min(l[0] for l in cl)
         c_max_x1 = max(l[2] for l in cl)
-        # 右外页边栏：行号位于正文右侧之外
-        if len(cl) >= 3 and c_min_x0 > max(body_right + 12, W * 0.85):
+        narrow = (c_max_x1 - c_min_x0) <= 32.0
+        diffs = sorted(b[1] - a[1] for a, b in zip(cl, cl[1:]) if b[1] - a[1] > 0)
+        med_dy = diffs[len(diffs) // 2] if diffs else 999.0
+        # 右外页边栏：行号位于正文右侧之外（允许窄边距，如审稿模板 4-12pt 间距）
+        if len(cl) >= 3 and narrow and c_min_x0 > max(body_right + 4, W * 0.85):
             drop.update(id(l) for l in cl)
             continue
-        # 左外页边栏：行号位于正文左侧之外，且行距紧凑（区分逐行审稿号与稀疏文献编号）
-        if len(cl) >= 4 and c_max_x1 < min(body_left - 15, W * 0.16):
-            diffs = sorted(b[1] - a[1] for a, b in zip(cl, cl[1:]) if b[1] - a[1] > 0)
-            med_dy = diffs[len(diffs) // 2] if diffs else 999.0
-            if med_dy <= 18.0:
-                drop.update(id(l) for l in cl)
+        # 左外页边栏：行号位于正文左侧之外，且行距紧凑（兼容逐行或隔行审稿号）
+        if len(cl) >= 4 and narrow and c_max_x1 < min(body_left - 4, W * 0.16) and med_dy <= 26.0:
+            drop.update(id(l) for l in cl)
     if not drop:
         return lines
     return [l for l in lines if id(l) not in drop]
@@ -324,7 +324,9 @@ def _fallback_text_refs(paper) -> list[tuple[int, str]]:
 
 def split_pdf_refs(paper) -> list[tuple[int, str]]:
     res = _split_pdf_refs_layout(paper)
-    if not res or (len(res) < 3 and estimate_ref_count(paper) >= 6):
+    est = estimate_ref_count(paper)
+    has_glued = any(len(t) > 900 for _, t in res)
+    if not res or (len(res) < 3 and est >= 6) or (est >= 6 and (has_glued or len(res) + 2 < est)):
         fb = _fallback_text_refs(paper)
         if len(fb) > len(res):
             return fb

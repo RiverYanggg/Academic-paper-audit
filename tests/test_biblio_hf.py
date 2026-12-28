@@ -9,7 +9,7 @@ import requests
 
 from auditcore.biblio import Biblio, Http, Rec, SourceDown, hf_clean_title
 from auditcore.checks.citations import _verify, _verify_finding
-from auditcore.refs import parse_ref
+from auditcore.refs import _strip_margin_line_numbers, parse_ref
 
 
 def test_hf_model_card_parsed_and_verified(tmp_path: Path):
@@ -106,3 +106,27 @@ def test_http_emits_retry_and_trips_on_quota_or_failures(tmp_path: Path):
             assert False, "expected SourceDown"
         except SourceDown:
             pass
+
+
+def test_strip_narrow_margin_review_line_numbers():
+    # Simulate 2-column review PDF (W=612) where line numbers sit 10-11.7pt outside body columns
+    lines = [
+        [49.0, 100.0, 300.0, 110.0, "Body text line in left column", 9.0, False],
+        [49.0, 112.0, 300.0, 122.0, "Another body line", 9.0, False],
+        [52.9, 130.0, 300.0, 140.0, "[3] S. Ding et al., Title A.", 9.0, False],
+        [312.0, 100.0, 563.0, 110.0, "[37] S. Jiang et al., Active", 9.0, False],
+        [312.0, 112.0, 563.0, 122.0, "search, in Proc. ICML, 2017.", 9.0, False],
+    ]
+    # Left margin line numbers (x0=30.7..39.0, 10pt away from body_left=49.0)
+    for idx, y in enumerate([100.0, 112.0, 124.0, 136.0]):
+        lines.append([30.7, y, 39.0, y + 5.0, str(390 + idx), 5.0, False])
+    # Right margin line numbers (x0=574.7..583.0, 11.7pt away from body_right=563.0)
+    for idx, y in enumerate([100.0, 112.0, 124.0, 136.0]):
+        lines.append([574.7, y, 583.0, y + 5.0, str(465 + idx), 5.0, False])
+
+    cleaned = _strip_margin_line_numbers(lines, 612.0)
+    texts = [x[4] for x in cleaned]
+    assert "390" not in texts and "393" not in texts
+    assert "465" not in texts and "467" not in texts
+    assert "[3] S. Ding et al., Title A." in texts
+
