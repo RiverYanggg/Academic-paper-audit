@@ -16,7 +16,7 @@ async function route() {
 
   try {
     if (head === 'new') {
-      cleanup = await submitView();
+      cleanup = await submitView(id);
     } else if (head === 'jobs' && id) {
       cleanup = sub === 'print' ? await printView(id) : await workspaceView(id, sub || 'findings');
     } else {

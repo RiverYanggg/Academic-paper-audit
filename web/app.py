@@ -469,6 +469,17 @@ def create_app(
         duration = round((finished or time.time()) - started, 1) if started else 0.0
         if st == "queued":
             duration = 0.0
+            ahead_row = db.one(
+                """SELECT COUNT(*) AS cnt FROM jobs
+                   WHERE state='running'
+                      OR (state='queued' AND (created < ? OR (created = ? AND id < ?)))""",
+                row["created"],
+                row["created"],
+                jid,
+            )
+            queue_ahead = int((ahead_row or {}).get("cnt") or 0)
+        else:
+            queue_ahead = 0
 
         return {
             "id": jid,
@@ -485,6 +496,7 @@ def create_app(
             "online": bool(row["online"]),
             "state": st,
             "stage": stage,
+            "queue_ahead": queue_ahead,
             "created": row["created"],
             "started": started,
             "finished": finished,

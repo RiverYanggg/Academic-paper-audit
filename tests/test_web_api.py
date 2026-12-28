@@ -281,13 +281,45 @@ def test_real_repo_examples_if_present(client: TestClient):
     if not ex_pdfs:
         pytest.skip("examples/*.pdf not yet generated")
     samples = client.get("/api/benchmarks").json()["samples"]
-    top_ids = [s["id"] for s in samples[: len(ex_pdfs)]]
+    top = samples[: len(ex_pdfs)]
+    top_ids = [s["id"] for s in top]
     assert top_ids == [f"example:{p.stem}" for p in ex_pdfs]
-    assert all(s["group"] == "内置演示样例" for s in samples[: len(ex_pdfs)])
+    assert all(s["group"] == "内置演示样例" for s in top)
+    by_id = {s["id"]: s for s in top}
+    assert by_id["example:01_fabricated_curves_and_citations"]["title"] == "伪随机曲线与虚假引用演示"
+    assert "伪随机曲线" in by_id["example:01_fabricated_curves_and_citations"]["tags"]
+    assert by_id["example:01_fabricated_curves_and_citations"]["description"]
+    assert by_id["example:02_image_duplication_and_llm_residue"]["title"] == "图像复用与 AI 生成残留演示"
+    assert by_id["example:03_clean_control_paper"]["title"] == "规范论文对照样本"
 
     r = client.post("/api/jobs", json={"benchmark_id": top_ids[0], "mode": "program_only", "online": False})
     assert r.status_code == 200
     assert r.json()["job"]["source"] == "example"
+
+
+def test_queue_ahead_reporting(client: TestClient):
+    r1 = client.post("/api/jobs", json={"benchmark_id": "sample", "mode": "program_only", "online": False})
+    assert r1.status_code == 200
+    j1 = r1.json()["job"]
+    assert j1["state"] == "queued"
+    assert j1["queue_ahead"] == 0
+
+    r2 = client.post("/api/jobs", json={"benchmark_id": "sample", "mode": "program_only", "online": False})
+    assert r2.status_code == 200
+    j2 = r2.json()["job"]
+    assert j2["queue_ahead"] == 1
+
+    # Mark first job as running -> second job still sees 1 ahead, first job sees 0
+    client.app.state.db.update_job(j1["id"], state="running", stage="program_scan")
+    ws1 = client.get(f"/api/jobs/{j1['id']}").json()
+    ws2 = client.get(f"/api/jobs/{j2['id']}").json()
+    assert ws1["job"]["queue_ahead"] == 0
+    assert ws2["job"]["queue_ahead"] == 1
+
+    # Cancel first job -> second job is now at front of queue (0 ahead)
+    client.post(f"/api/jobs/{j1['id']}/cancel")
+    ws2_after = client.get(f"/api/jobs/{j2['id']}").json()
+    assert ws2_after["job"]["queue_ahead"] == 0
 
 
 def test_chat_endpoints_validation(client: TestClient):

@@ -1,11 +1,129 @@
-// Shared Top Navigation Bar + Secret-Safe Harness & Environment Health Popover.
-import { Env, loadEnv, toast } from './api.js';
-import { HARNESS_LABEL, h, set } from './dom.js';
+// Minimal 48px Calm Topbar + Secret-Safe Engine Status Popover + Benchmark Library Modal.
+import { Env, api, busy, loadEnv, toast } from './api.js';
+import { EXAMPLE_META, fmtBytes, h, humanHarness, set } from './dom.js';
 
-export function topbar(activeNav = 'dashboard') {
-  const pop = h('div.env-pop', { hidden: true, role: 'dialog', 'aria-label': '运行环境与 Harness 状态' });
+export function openBenchmarkModal() {
+  let samples = [];
+  let query = '';
+  let group = '';
+  const listEl = h('div.bench-list', h('div.empty', { style: 'padding:2rem' }, h('p.sub', '正在加载评测集与样例库…')));
+  const groupWrap = h('div.chips');
+
+  const close = () => dlg.close();
+
+  const launch = async (item, usePrecomputed, btn) => {
+    await busy(btn, async () => {
+      const fd = new FormData();
+      fd.append('benchmark_id', item.id);
+      if (usePrecomputed && item.has_precomputed) {
+        fd.append('use_precomputed', '1');
+        fd.append('mode', 'full');
+        fd.append('harness', 'program_only');
+        fd.append('online', '0');
+      } else {
+        const aiList = (Env.harnesses?.harnesses || []).filter(x => x.id !== 'program_only');
+        const def = aiList.find(x => x.id === Env.harnesses?.default_harness && x.available) || aiList.find(x => x.available);
+        fd.append('mode', def ? 'full' : 'program_only');
+        fd.append('harness', def ? def.id : 'program_only');
+        if (def?.default_model) fd.append('model', def.default_model);
+        fd.append('online', '1');
+      }
+      const r = await api('/jobs', fd);
+      close();
+      toast(usePrecomputed ? '已打开预存核查报告' : '已开始核查该论文');
+      location.hash = '#/jobs/' + encodeURIComponent(r.id);
+    });
+  };
+
+  const paintList = () => {
+    const kw = query.trim().toLowerCase();
+    const filtered = samples.filter(x => {
+      if (group && x.group !== group) return false;
+      if (!kw) return true;
+      return [x.id, x.title, x.filename, x.group, x.description].some(v => String(v || '').toLowerCase().includes(kw));
+    });
+
+    if (!filtered.length) {
+      set(listEl, h('div.empty', { style: 'padding:2rem' }, h('p.sub.small', '没有匹配的评测论文或样例')));
+      return;
+    }
+
+    set(listEl, filtered.slice(0, 160).map(item => {
+      const exMeta = EXAMPLE_META[item.id];
+      const title = exMeta?.title || item.title || item.filename || item.id;
+      const badgeText = item.id.startsWith('example:') ? '演示样例' : item.id === 'sample' ? '合成样例' : item.id;
+      return h('div.bench-item',
+        h('div.grow', { style: 'min-width:0' },
+          h('div.row.wrap', { style: 'gap:.35rem' },
+            h('span.badge.muted.num', badgeText),
+            item.group && h('span.faint.xs', item.group),
+            item.has_precomputed && h('span.badge.info', '含预存报告')),
+          h('div.small.trunc', { style: 'font-weight:580;margin-top:.16rem' }, title),
+          h('div.faint.xs.num', `${item.pages ? item.pages + ' 页 · ' : ''}${fmtBytes(item.size_bytes)}`)),
+        h('div.row', { style: 'gap:.35rem;flex:none' },
+          item.has_precomputed && h('button.btn.soft.sm', {
+            type: 'button',
+            onclick: e => launch(item, true, e.target),
+          }, '秒开报告'),
+          h('button.btn.sm', {
+            type: 'button',
+            onclick: e => launch(item, false, e.target),
+          }, '重新核查'))
+      );
+    }));
+  };
+
+  const paintGroups = () => {
+    const groups = [...new Set(samples.map(x => x.group).filter(Boolean))];
+    set(groupWrap,
+      h('button.chip' + (!group ? '.on' : ''), { type: 'button', onclick: () => { group = ''; paintGroups(); paintList(); } }, `全部 ${samples.length}`),
+      groups.map(g => h('button.chip' + (group === g ? '.on' : ''), {
+        type: 'button',
+        onclick: () => { group = group === g ? '' : g; paintGroups(); paintList(); },
+      }, g))
+    );
+  };
+
+  const searchIn = h('input', {
+    type: 'search',
+    placeholder: '搜索论文编号、标题或分组（如 P057、P083、演示样例）…',
+    'aria-label': '搜索评测集与样例',
+    oninput: e => { query = e.target.value; paintList(); },
+  });
+
+  const dlg = h('dialog.bench-modal',
+    h('div.row', { style: 'justify-content:space-between;margin-bottom:.75rem' },
+      h('div',
+        h('h2', '评测集与样例库'),
+        h('p.sub.xs', '支持秒开内置基准论文预存报告，或选取任意样例重新发起核查')),
+      h('button.btn.quiet.sm', { type: 'button', onclick: close, 'aria-label': '关闭' }, '✕')),
+    h('div.col', { style: 'gap:.5rem' }, searchIn, groupWrap),
+    listEl,
+    h('div.row', { style: 'justify-content:flex-end;margin-top:.85rem' },
+      h('button.btn', { type: 'button', onclick: close }, '关闭'))
+  );
+
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  searchIn.focus();
+
+  api('/benchmarks')
+    .then(res => {
+      samples = Array.isArray(res) ? res : (res.samples || []);
+      paintGroups();
+      paintList();
+    })
+    .catch(err => {
+      set(listEl, h('div.empty', { style: 'padding:2rem' }, h('p.sub', err.message)));
+    });
+}
+
+export function topbar() {
+  const pop = h('div.env-pop', { hidden: true, role: 'dialog', 'aria-label': '审查引擎状态' },
+    h('p.sub.small', '正在检测审查引擎…'));
   const pillDot = h('span.dot');
-  const pillText = h('span', '检测环境…');
+  const pillText = h('span', '检测引擎…');
   const pillBtn = h('button.env-pill', {
     type: 'button',
     'aria-expanded': 'false',
@@ -22,14 +140,14 @@ export function topbar(activeNav = 'dashboard') {
   const paintEnv = info => {
     if (!info) {
       pillDot.className = 'dot err';
-      pillText.textContent = '环境未连接';
-      set(pop, h('p.sub.small', '无法获取环境状态，请检查服务是否正常。'));
+      pillText.textContent = '服务连接异常';
+      set(pop, h('p.sub.small', '无法连接后端服务，请确认本地服务已启动。'));
       return;
     }
     const list = (info.harnesses || []).filter(x => x.id !== 'program_only');
     const ready = list.filter(x => x.available).length;
     pillDot.className = 'dot ' + (ready > 0 ? 'ok' : 'warn');
-    pillText.textContent = `Harness ${ready}/${list.length} 可用`;
+    pillText.textContent = ready > 0 ? '审查引擎就绪' : '仅规则体检可用';
 
     const refreshBtn = h('button.linkbtn.xs', {
       type: 'button',
@@ -37,32 +155,33 @@ export function topbar(activeNav = 'dashboard') {
         refreshBtn.disabled = true;
         await refresh(true);
         refreshBtn.disabled = false;
-        toast('已刷新环境状态');
+        toast('已刷新引擎状态');
       },
     }, '刷新');
 
     set(pop,
-      h('h3', h('span', 'Harness 与本地检查环境'), refreshBtn),
-      list.map(x => {
-        const statusCls = x.available ? 'ok' : 'err';
-        const statusLabel = x.available ? '就绪' : '不可用';
-        return h('div.env-row',
-          h('span.dot.' + statusCls),
-          h('div',
-            h('div.row', { style: 'gap:.35rem' },
-              h('b', x.name || HARNESS_LABEL[x.id] || x.id),
-              x.version && h('span.mono.faint.xs', String(x.version).slice(0, 24))),
-            h('div.sub.xs',
-              x.default_model ? `默认模型: ${x.default_model}` : '',
-              x.requires_api_key ? ` · ${x.env_var || 'API Key'}: ${x.api_configured ? '已配置' : '未配置'}` : '',
-              !x.available && x.note ? ` · ${x.note}` : '')),
-          h('span.badge.' + (x.available ? 'ok' : 'bad'), statusLabel));
-      }),
-      h('div.env-sub-grid',
-        h('div.env-mini', h('span.sub', '本地 DBLP'), h('b', info.dblp_available ? '已索引' : '未建库')),
-        h('div.env-mini', h('span.sub', '撤稿索引'), h('b', info.retraction_count ? `${Number(info.retraction_count).toLocaleString()} 条` : '已内置')),
-        h('div.env-mini', h('span.sub', '本地 OCR'), h('b', info.ocr_available ? '可用' : '未安装'))),
-      h('p.faint.xs', { style: 'margin-top:0.55rem' }, '密钥仅在后端通过环境变量检测，前端不接收或展示任何密钥明文。'));
+      h('div.row', { style: 'justify-content:space-between;margin-bottom:.45rem' },
+        h('h3', '审查引擎状态'),
+        refreshBtn),
+      list.map(x => h('div.env-row',
+        h('span.dot.' + (x.available ? 'ok' : 'err')),
+        h('div',
+          h('b', humanHarness(x.id, x.default_model)),
+          h('div.faint.xs', x.available ? (x.default_model ? `默认：${x.default_model}` : '可用于深度审稿') : (x.note || '当前环境未启用'))),
+        h('span.badge.' + (x.available ? 'ok' : 'muted'), x.available ? '就绪' : '未启用'))),
+      h('div.env-row',
+        h('span.dot.' + (info.ocr_available ? 'ok' : 'warn')),
+        h('div', h('b', '扫描件文字识别'), h('div.faint.xs', info.ocr_available ? '支持纯图与扫描版 PDF 辅助读取' : '未安装本地 OCR 组件')),
+        h('span.badge.' + (info.ocr_available ? 'ok' : 'muted'), info.ocr_available ? '可用' : '未安装')),
+      h('details.env-tech',
+        h('summary', '技术详情'),
+        h('div.col', { style: 'gap:.3rem;margin-top:.45rem' },
+          h('div', `撤稿库记录：${info.retraction_count ? Number(info.retraction_count).toLocaleString() + ' 条' : '已内置'}`),
+          h('div', `本地书目索引：${info.dblp_available ? '已启用本地加速' : '使用在线学术数据库查询'}`),
+          list.map(x => h('div.faint',
+            `${x.name || x.id}: ${x.version || '—'}${x.requires_api_key ? ` · 密钥${x.api_configured ? '已配置' : '未配置'}` : ''}`)),
+          h('div.faint', '所有 API 密钥仅存于服务端环境变量，浏览器端不可见。')))
+    );
   };
 
   const refresh = async (force = false) => {
@@ -82,21 +201,18 @@ export function topbar(activeNav = 'dashboard') {
   };
   document.addEventListener('click', onDocClick);
 
-  const wrap = h('div.env-wrap', pillBtn, pop);
+  const wrap = h('div.pop-wrap', pillBtn, pop);
   if (Env.harnesses) paintEnv(Env.harnesses);
   refresh(false);
 
   const header = h('header.top',
     h('a.brand', { href: '#/' },
       h('img', { src: 'icon.svg', alt: '' }),
-      'Academic Paper Audit',
-      h('small', '论文可信度核查工作台')),
-    h('nav', { 'aria-label': '主导航' },
-      h('a' + (activeNav === 'dashboard' ? '.on' : ''), { href: '#/' }, '工作台'),
-      h('a' + (activeNav === 'new' ? '.on' : ''), { href: '#/new' }, '新建核查')),
+      '论文可信度核查',
+      h('span.brand-sub', 'Academic Paper Audit')),
     h('span.grow'),
-    wrap,
-    activeNav !== 'new' && h('a.btn.pri.sm', { href: '#/new' }, '+ 新建核查'));
+    h('button.btn.quiet.sm', { type: 'button', onclick: openBenchmarkModal }, '评测集与样例库'),
+    wrap);
 
   header._cleanup = () => document.removeEventListener('click', onDocClick);
   return header;

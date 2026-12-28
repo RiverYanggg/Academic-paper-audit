@@ -1,26 +1,54 @@
 // Split-Pane Audit Workspace (#/jobs/:id[/:tab]):
-// Left PDF Viewer + Draggable Splitter + Right Live Progress/Logs OR Tabbed Report Workspace.
+// - Mounted ONCE: slim 52px .ws-head, .ws-body, continuous-scroll PDF studio,
+//   persistent 4-tab .tabs bar, and pre-mounted panels toggled in-place.
+// - Calm dynamic Running stepper (4 steps for full, 3 for rule/citation) with
+//   accurate queue_ahead copy, collapsed raw logs, and in-place SSE patching.
 import { api, busy, loadEnv, modal, subscribeJobEvents, toast } from './api.js';
 import { createChat } from './chat.js';
-import { HARNESS_LABEL, MODE_LABEL, SEV_META, SEV_ORDER, STATE_META, fmtDuration, h, render, set } from './dom.js';
-import { buildExportMenu, openRetryModal, renderCalculationsPanel, renderCoveragePanel, renderFindingsPanel } from './panels.js';
+import {
+  CHECK_ZH, SEV_META, SEV_ORDER, STATE_META, fmtDuration, h,
+  humanHarness, humanMode, humanSource, popMenu, readinessMeta,
+  render, set, sevLabel,
+} from './dom.js';
+import {
+  buildExportMenu, createCalculationsPanel, createCoveragePanel,
+  createFindingsPanel, openRetryModal,
+} from './panels.js';
 import { createViewer } from './viewer.js';
 
-const PIPELINE_STAGES = [
-  ['render_pages', '渲染页面'],
-  ['program_scan', '程序取证'],
-  ['agent_review', 'AI 通读'],
-  ['export', '生成报告'],
-  ['done', '完成'],
-];
+function pipelineSteps(mode) {
+  if (mode === 'full') {
+    return [
+      ['render', '渲染页面'],
+      ['scan', '规则取证'],
+      ['agent', 'AI 深度通读'],
+      ['export', '生成报告'],
+    ];
+  }
+  return [
+    ['render', '渲染页面'],
+    ['scan', '规则取证'],
+    ['export', '生成报告'],
+  ];
+}
 
-function stageIndex(stage) {
+function stageStepIndex(stage, mode) {
   const s = String(stage || '').toLowerCase();
-  if (s.includes('done') || s.includes('complete')) return 4;
-  if (s.includes('export')) return 3;
-  if (s.includes('agent') || s.includes('review') || s.includes('harness')) return 2;
+  const isFull = mode === 'full';
+  if (s.includes('done') || s.includes('complete')) return isFull ? 4 : 3;
+  if (s.includes('export')) return isFull ? 3 : 2;
+  if (s.includes('agent') || s.includes('review') || s.includes('harness')) return isFull ? 2 : 1;
   if (s.includes('scan') || s.includes('program') || s.includes('check')) return 1;
   return 0;
+}
+
+function humanStageLabel(stage) {
+  const s = String(stage || '').toLowerCase();
+  if (s.includes('export')) return '正在汇总生成审阅报告';
+  if (s.includes('agent') || s.includes('review') || s.includes('harness')) return 'AI 正在深度通读与复算';
+  if (s.includes('scan') || s.includes('program') || s.includes('check')) return '正在执行程序规则取证';
+  if (s.includes('render')) return '正在解析并渲染论文页面';
+  return '正在启动核查任务';
 }
 
 export async function workspaceView(jobId, initialTab = 'findings') {
@@ -30,25 +58,19 @@ export async function workspaceView(jobId, initialTab = 'findings') {
   let dead = false;
   let stopEvents = null;
   let tickTimer = null;
+  let lastHeadSig = '';
   let exportMenu = null;
-  let visibleFps = [];
-  let openSteps = true;
-  let openLogs = true;
+  let moreMenu = null;
 
-  const filterState = {
-    sel: null,
-    q: '',
-    sev: '',
-    cert: '',
-    cat: '',
-    onlyCorr: false,
-    triageF: '',
-    sort: 'severity',
-  };
-  const triageDrafts = new Map();
+  // ------------------------------------------------------------------ Mount Skeleton ONCE
+  const backLink = h('a.btn.quiet.sm', { href: '#/', 'aria-label': '返回工作台' }, '← 返回');
+  const titleEl = h('div.ws-title', '加载中…');
+  const metaEl = h('div.ws-meta');
+  const headInfo = h('div.grow', { style: 'min-width:0' }, titleEl, metaEl);
+  const mobileSwitch = h('div.seg.mtabs');
+  const headActions = h('div.ws-actions');
+  const head = h('header.ws-head', backLink, headInfo, mobileSwitch, headActions);
 
-  const head = h('header.ws-h');
-  const side = h('aside.side-pane');
   const splitter = h('div.splitter', {
     role: 'separator',
     'aria-orientation': 'vertical',
@@ -56,28 +78,143 @@ export async function workspaceView(jobId, initialTab = 'findings') {
   });
 
   const viewer = createViewer(jobId, {
-    onModeChange: m => { mobileMode = m; body.dataset.m = m; paintHead(); },
+    onModeChange: m => { mobileMode = m; body.dataset.m = m; paintMobileSwitch(); },
     onPickFinding: fp => {
       mobileMode = 'side';
       body.dataset.m = 'side';
-      setTab('findings');
-      filterState.q = '';
-      filterState.sev = '';
-      filterState.cat = '';
-      filterState.cert = '';
-      filterState.onlyCorr = false;
-      filterState.triageF = '';
-      pick(fp, false);
+      paintMobileSwitch();
+      if (['queued', 'running'].includes(D?.job?.state)) {
+        viewer.setSelected(fp, true);
+        runningCtrl.highlightLive(fp);
+        return;
+      }
+      if (tab !== 'findings') switchTab('findings');
+      findingsPanel.revealForFinding(fp);
+      viewer.setSelected(fp, true);
+    },
+    onStepFinding: delta => {
+      if (tab !== 'findings') switchTab('findings');
+      findingsPanel.step(delta);
     },
   });
 
-  const body = h('div.ws-b', { dataset: { m: mobileMode } }, viewer.el, splitter, side);
+  // Persistent 4-tab bar (fit 430px cleanly with zero overflow)
+  const tabDefs = [
+    ['findings', '问题'],
+    ['calculations', '复算'],
+    ['coverage', '覆盖'],
+    ['chat', '追问 AI'],
+  ];
+  const tabBtns = new Map();
+  const tabBadges = new Map();
+  const tabBar = h('div.tabs', { role: 'tablist', hidden: true },
+    tabDefs.map(([k, zh]) => {
+      const badge = k === 'chat' ? null : h('i', '0');
+      const btn = h('button', {
+        type: 'button',
+        role: 'tab',
+        'aria-selected': String(tab === k),
+        onclick: () => switchTab(k),
+      }, zh, badge);
+      tabBtns.set(k, btn);
+      if (badge) tabBadges.set(k, badge);
+      return btn;
+    }));
+
+  // Pre-mounted panels inside .side-body
+  const findingsPanel = createFindingsPanel({
+    goPage: p => viewer.goToPage(p, true),
+    locateAt: (f, li) => viewer.locateFinding(f, li),
+    onSelect: (fp, scrollPdf) => {
+      findingsPanel.select(fp, false);
+      viewer.setSelected(fp, true);
+      if (scrollPdf) {
+        const f = (D?.findings || []).find(x => x.fingerprint === fp);
+        if (f) viewer.locateFinding(f, 0);
+      }
+    },
+    onUnselect: () => {
+      findingsPanel.select(null, false);
+      viewer.setSelected(null, false);
+    },
+    onStepState: (curIdx, total) => viewer.setStepState(curIdx, total),
+    askAbout: f => {
+      switchTab('chat');
+      chat.open(f);
+    },
+    saveTriage: async (fp, status, note) => {
+      const res = await api(`/jobs/${encodeURIComponent(jobId)}/triage`, { fingerprint: fp, status, note });
+      const nextTr = res.triage?.[fp] || { status, note };
+      if (D) D.triage = res.triage || { ...(D.triage || {}), [fp]: nextTr };
+      findingsPanel.updateTriageInPlace(fp, nextTr);
+      toast('处置状态已保存');
+    },
+  });
+
+  const calcsPanel = createCalculationsPanel({
+    goPage: p => viewer.goToPage(p, true),
+  });
+
+  const covPanel = createCoveragePanel({
+    goPage: p => viewer.goToPage(p, true),
+  });
+
+  const chat = createChat(jobId, {
+    getData: () => D,
+    getPage: () => viewer.curPage(),
+    goPage: p => viewer.goToPage(p, true),
+    goFinding: fp => {
+      if ((D?.findings || []).some(f => f.fingerprint === fp)) {
+        switchTab('findings');
+        findingsPanel.revealForFinding(fp);
+        const f = (D.findings || []).find(x => x.fingerprint === fp);
+        if (f) viewer.locateFinding(f, 0);
+      } else {
+        toast('未在当前报告中找到该条目');
+      }
+    },
+  });
+
+  // Persistent Calm Running View (in-place SSE updates, collapsed raw log by default)
+  const runningCtrl = createRunningController({
+    onPickLive: f => {
+      viewer.locateFinding(f, 0);
+      runningCtrl.highlightLive(f.fingerprint);
+    },
+  });
+
+  const failedPane = h('div.pane', { hidden: true });
+  const loadingPane = h('div.pane',
+    h('div.skel', { style: 'height:76px;margin-bottom:12px' }),
+    h('div.skel', { style: 'height:34px;margin-bottom:14px' }),
+    h('div.skel', { style: 'height:84px;margin-bottom:10px' }),
+    h('div.skel', { style: 'height:84px' })
+  );
+
+  findingsPanel.el.hidden = true;
+  calcsPanel.el.hidden = true;
+  covPanel.el.hidden = true;
+  chat.el.hidden = true;
+  runningCtrl.el.hidden = true;
+
+  const sideBody = h('div.side-body',
+    loadingPane,
+    runningCtrl.el,
+    failedPane,
+    findingsPanel.el,
+    calcsPanel.el,
+    covPanel.el,
+    chat.el
+  );
+
+  const side = h('aside.side-pane', tabBar, sideBody);
+  const body = h('div.ws-body', { dataset: { m: mobileMode } }, viewer.el, splitter, side);
   render(h('div.ws', head, body));
 
-  // Resizable splitter with persisted width
+  // ------------------------------------------------------------------ Resizable Splitter
   const savedW = parseInt(localStorage.apaSideW || '', 10);
   if (savedW >= 360 && matchMedia('(min-width:961px)').matches) {
-    body.style.setProperty('--side-w', Math.min(savedW, Math.round(innerWidth * 0.64)) + 'px');
+    body.style.setProperty('--side-w', Math.min(savedW, Math.round(innerWidth * 0.62)) + 'px');
   }
   let drag = null;
   splitter.onpointerdown = e => {
@@ -89,7 +226,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
   };
   splitter.onpointermove = e => {
     if (!drag) return;
-    const w = Math.round(Math.min(Math.min(820, innerWidth * 0.64), Math.max(360, drag.w + (drag.x - e.clientX))));
+    const w = Math.round(Math.min(Math.min(820, innerWidth * 0.62), Math.max(360, drag.w + (drag.x - e.clientX))));
     body.style.setProperty('--side-w', w + 'px');
   };
   const endDrag = () => {
@@ -108,48 +245,34 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     toast('已恢复默认栏宽');
   };
 
-  const setTab = next => {
+  // ------------------------------------------------------------------ Tab & Mode Switching
+  function paintMobileSwitch() {
+    set(mobileSwitch,
+      [['side', '核查报告'], ['pdf', '论文原文']].map(([m, zh]) =>
+        h('button' + (mobileMode === m ? '.on' : ''), {
+          type: 'button',
+          onclick: () => { mobileMode = m; body.dataset.m = m; paintMobileSwitch(); },
+        }, zh)));
+  }
+  paintMobileSwitch();
+
+  function switchTab(next) {
     tab = next;
     const suffix = tab === 'findings' ? '' : '/' + tab;
     history.replaceState(null, '', `#/jobs/${encodeURIComponent(jobId)}${suffix}`);
-  };
-
-  const chat = createChat(jobId, {
-    getData: () => D,
-    getPage: () => viewer.curPage(),
-    goPage: p => viewer.goToPage(p, true),
-    goFinding: fp => {
-      if ((D?.findings || []).some(f => f.fingerprint === fp)) {
-        setTab('findings');
-        pick(fp, true);
-      } else {
-        toast('未在当前报告中找到该条目');
-      }
-    },
-  });
-
-  const activeFindings = () => D?.findings || D?.live || [];
-
-  function pick(fp, scrollPdf = true) {
-    filterState.sel = fp;
-    viewer.setSelected(fp);
-    paintSide();
-    side.querySelector(`[data-fp="${fp}"]`)?.scrollIntoView({ block: 'nearest' });
-    if (scrollPdf) {
-      const f = activeFindings().find(x => x.fingerprint === fp);
-      if (f) viewer.locateFinding(f, 0);
+    for (const [k, btn] of tabBtns.entries()) {
+      btn.setAttribute('aria-selected', String(k === tab));
     }
-  }
-
-  function unpick() {
-    filterState.sel = null;
-    viewer.setSelected(null);
-    paintSide();
+    findingsPanel.el.hidden = tab !== 'findings';
+    calcsPanel.el.hidden = tab !== 'calculations';
+    covPanel.el.hidden = tab !== 'coverage';
+    chat.el.hidden = tab !== 'chat';
+    if (tab === 'chat') chat.open();
   }
 
   const confirmDelete = () => {
     modal('删除本次核查',
-      h('p.sub', `确定删除「${D?.job?.title || D?.job?.filename || jobId}」及其产物？`),
+      h('p.sub', `确定删除「${D?.job?.title || D?.job?.filename || jobId}」及其核查报告？此操作不可撤销。`),
       close => h('button.btn.warn', {
         type: 'button',
         onclick: e => busy(e.target, async () => {
@@ -161,40 +284,69 @@ export async function workspaceView(jobId, initialTab = 'findings') {
       }, '确认删除'));
   };
 
-  function paintHead() {
-    if (!D) {
-      set(head, h('a.btn.quiet.sm', { href: '#/' }, '← 工作台'), h('span.sub', '加载中…'));
-      return;
-    }
+  // ------------------------------------------------------------------ Header Update (In-Place)
+  function syncHeader() {
+    if (!D) return;
     const j = D.job || {};
-    const st = STATE_META[j.state] || { label: j.state || '', cls: '' };
     const running = ['queued', 'running'].includes(j.state);
-    document.title = `${j.title || j.filename || jobId} - Academic Paper Audit`;
+    const hasReport = Boolean(D.report || j.has_report);
+    const title = j.title || j.filename || `任务 ${jobId}`;
 
-    exportMenu?._cleanup?.();
-    exportMenu = (D.report || j.has_report) ? buildExportMenu(jobId) : null;
+    document.title = `${title} · 论文可信度核查`;
+    titleEl.textContent = title;
+    titleEl.title = title;
 
-    set(head,
-      h('a.btn.quiet.sm', { href: '#/', 'aria-label': '返回工作台' }, '← 工作台'),
-      h('div.grow', { style: 'min-width:0' },
-        h('h1', { title: j.title || j.filename || jobId }, j.title || j.filename || `任务 ${jobId}`),
-        h('div.ws-sub',
-          h('span.badge.muted', HARNESS_LABEL[j.harness] || j.harness || '—'),
-          j.model && h('span.mono', j.model),
-          h('span', MODE_LABEL[j.mode] || j.mode || ''),
-          j.online ? h('span', '联网书目') : h('span', '离线'),
-          j.duration_sec != null && !running && h('span.num', `耗时 ${fmtDuration(j.duration_sec)}`),
-          j.scanned_warning && h('span.badge.warn', '扫描件提示'))),
-      h('div.seg.mtabs',
-        [['side', '核查报告'], ['pdf', '论文原文']].map(([m, zh]) =>
-          h('button' + (body.dataset.m === m ? '.on' : ''), {
-            type: 'button',
-            onclick: () => { mobileMode = m; body.dataset.m = m; paintHead(); },
-          }, zh))),
-      h('span.job-state.' + st.cls,
-        h('span.dot.' + (running ? 'spin' : j.state === 'done' ? 'ok' : j.state === 'failed' ? 'err' : '')),
-        st.label),
-      exportMenu,
+    const metaParts = [humanMode(j.mode)];
+    if (j.harness && j.harness !== 'program_only') metaParts.push(humanHarness(j.harness, j.model));
+    if (j.pages) metaParts.push(`${j.pages} 页`);
+    const dur = !running ? fmtDuration(j.duration_sec) : '';
+    if (dur) metaParts.push(dur);
+    const src = humanSource(j);
+
+    set(metaEl,
+      h('span', metaParts.join(' · ')),
+      src && h('span.badge.muted', { style: 'font-size:.74rem;padding:.02rem .38rem' }, src),
+      j.scanned_warning && h('span.badge.warn', { style: 'font-size:.74rem;padding:.02rem .38rem' }, '扫描件')
+    );
+
+    const headSig = JSON.stringify([j.state, j.readiness, hasReport, j.counts?.HIGH, j.counts?.BLOCKER]);
+    if (headSig === lastHeadSig) return;
+    lastHeadSig = headSig;
+
+    exportMenu?.destroy();
+    exportMenu = hasReport ? buildExportMenu(jobId) : null;
+
+    moreMenu?.destroy();
+    const moreBtn = h('button.btn.quiet.sm', {
+      type: 'button',
+      title: '更多操作',
+      'aria-label': '更多操作',
+      style: 'padding:0 .5rem;font-size:1.05rem',
+    }, '⋯');
+    moreMenu = popMenu(moreBtn, close => [
+      !running && h('button.pop-item', {
+        type: 'button',
+        onclick: () => { close(); openRetryModal(j, () => loadFull()); },
+      }, h('span', '重新核查 / 切换引擎')),
+      !running && h('div.pop-div'),
+      h('button.pop-item.danger', {
+        type: 'button',
+        onclick: () => { close(); confirmDelete(); },
+      }, h('span', '删除本次核查')),
+    ], { align: 'right' });
+
+    const statusPill = running
+      ? h('span.badge.info', h('span.dot.spin'), STATE_META[j.state]?.label || '核查中')
+      : hasReport
+        ? (() => {
+            const rd = readinessMeta(j.readiness, j.counts);
+            return h('span.badge.' + rd.cls, rd.label);
+          })()
+        : h('span.badge.' + (j.state === 'failed' ? 'bad' : 'muted'), STATE_META[j.state]?.label || j.state);
+
+    set(headActions,
+      statusPill,
+      exportMenu?.wrap,
       running
         ? h('button.btn.warn.sm', {
             type: 'button',
@@ -204,221 +356,108 @@ export async function workspaceView(jobId, initialTab = 'findings') {
               await loadFull();
             }),
           }, '取消任务')
-        : h('button.btn.sm.wide', {
+        : (!hasReport && h('button.btn.pri.sm', {
             type: 'button',
             onclick: () => openRetryModal(j, () => loadFull()),
-          }, '重试 / 切换引擎'),
-      h('button.btn.quiet.sm.wide', { type: 'button', onclick: confirmDelete }, '删除')
+          }, '重新核查')),
+      moreMenu.wrap
     );
   }
 
-  function renderRunningPane() {
-    const j = D.job || {};
-    const pg = D.progress || {};
-    const steps = pg.steps || [];
-    const doneSteps = steps.filter(s => s.state && s.state !== 'wait' && s.state !== 'running').length;
-    const activeStage = pg.stage || j.stage || (j.state === 'queued' ? 'queued' : 'render_pages');
-    const curIdx = j.state === 'queued' ? -1 : stageIndex(activeStage);
-    const pct = typeof pg.percent === 'number'
-      ? Math.max(3, Math.min(99, pg.percent))
-      : (j.state === 'queued' ? 4 : Math.max(6, Math.min(95, (curIdx / 4) * 85 + (steps.length ? (doneSteps / steps.length) * 15 : 0))));
-
-    const started = pg.started || j.started || j.created;
-    const elapsed = started ? Math.max(0, Math.floor(Date.now() / 1000 - started)) : 0;
-    const logs = Array.isArray(D.log_tail) ? D.log_tail.join('\n') : String(D.log_tail || '');
-    const live = D.live || [];
-
-    return h('div.pane',
-      h('div.row', { style: 'align-items:baseline' },
-        h('h2.grow', j.state === 'queued' ? '排队等待执行…' : '正在执行论文核查'),
-        h('span.sub.small.num.live-timer', fmtDuration(elapsed))),
-      h('div.bar', { style: 'margin:.65rem 0 .45rem' }, h('i', { style: `width:${pct}%` })),
-      h('p.sub.xs',
-        j.state === 'queued'
-          ? '前面还有任务在执行，轮到后将自动启动。页面会通过 SSE 实时更新。'
-          : `当前阶段：${activeStage}${pg.agent?.act ? ' · ' + pg.agent.act : ''} · 可在左侧同步翻阅论文。`),
-      h('div.stepper',
-        PIPELINE_STAGES.map(([key, label], idx) => {
-          const cls = idx < curIdx ? '.done' : idx === curIdx ? '.now' : '';
-          return h('div.step-node' + cls, `${idx + 1}. ${label}`);
-        })),
-      steps.length > 0 && h('details.stage-box', {
-        open: openSteps,
-        ontoggle: e => { openSteps = e.target.open; },
-      },
-        h('summary',
-          h('span.dot.' + (doneSteps === steps.length ? 'ok' : 'spin')),
-          h('span.grow', `程序确定性检查 (${doneSteps}/${steps.length})`),
-          h('span.faint.xs', openSteps ? '收起' : '展开')),
-        h('div', { style: 'margin-top:.5rem' },
-          steps.map(s => {
-            const ic = { ok: '✓', partial: '△', error: '✕', skipped: '–', running: '…', wait: '○' }[s.state] || '○';
-            return h('div.tick-row',
-              h('i.tick-icon.' + (s.state || 'skipped'), ic),
-              h('div', h('span', s.name || s.id), s.note && h('span.sub.xs', ` · ${s.note}`)),
-              h('span.faint.xs.num', s.n > 0 ? `${s.n} 处` : ''));
-          }))),
-      h('details.stage-box', {
-        open: openLogs,
-        ontoggle: e => { openLogs = e.target.open; },
-      },
-        h('summary',
-          h('span.grow', '实时执行日志'),
-          h('span.faint.xs', openLogs ? '收起' : '展开')),
-        h('pre.log-box', { dataset: { sk: 'live-log' } }, logs || '等待进程输出日志…')),
-      live.length > 0 && [
-        h('h3', { style: 'margin:1.1rem 0 .45rem' }, `已发现问题预览 (${live.length})`),
-        [...live].sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9)).map(f => {
-          const on = filterState.sel === f.fingerprint;
-          const sm = SEV_META[f.severity] || { label: f.severity_zh || f.severity, cls: f.severity };
-          return h('article.iss' + (on ? '.sel' : ''), { dataset: { fp: f.fingerprint } },
-            h('button.iss-h', {
-              type: 'button',
-              onclick: () => on ? unpick() : pick(f.fingerprint, true),
-            },
-              h('span.sv.' + sm.cls, f.severity_zh || sm.label),
-              h('b', f.title),
-              h('span.iss-loc', f.locate?.[0]?.page ? `p.${f.locate[0].page}` : (f.location || '').slice(0, 12))));
-        }),
-      ]
-    );
-  }
-
-  function renderFailedPane() {
+  // ------------------------------------------------------------------ Side Mode Sync
+  function renderFailedView() {
     const j = D.job || {};
     const logs = Array.isArray(D.log_tail) ? D.log_tail.join('\n') : String(D.log_tail || '');
     const isCancel = j.state === 'cancelled';
 
-    return h('div.pane.col', { style: 'gap:.9rem' },
-      h('div.note.' + (isCancel ? 'warn' : 'err'),
-        h('h2', { style: 'margin-bottom:.35rem' }, isCancel ? '核查任务已取消' : '核查未能完整完成'),
-        h('p.small', { style: 'white-space:pre-wrap' }, j.error || (isCancel ? '任务在完成前被手动停止。' : '运行过程中遇到异常，请展开下方日志查看详情。'))),
-      h('div.row.wrap',
-        h('button.btn.pri', {
-          type: 'button',
-          onclick: () => openRetryModal(j, () => loadFull()),
-        }, '重试 / 切换 Harness'),
-        j.has_signals && h('button.btn.soft', {
-          type: 'button',
-          onclick: e => busy(e.target, async () => {
-            await api(`/jobs/${encodeURIComponent(jobId)}/fallback-export`, {});
-            toast('已导出程序扫描结果');
-            await loadFull();
-          }),
-        }, '仅导出程序扫描结果 (Fallback Export)')),
-      j.has_signals && h('p.sub.xs', '提示：程序确定性取证 (signals.json) 已成功生成。若 AI 阶段因限流、超时或格式问题中断，可一键导出程序扫描报告查看已检出的书目/数值/图像问题。'),
-      h('details.stage-box', { open: true },
-        h('summary', '查看执行日志尾部'),
-        h('pre.log-box', logs || '暂无日志输出'))
+    set(failedPane,
+      h('div.col', { style: 'gap:.85rem' },
+        h('div.note.' + (isCancel ? 'warn' : 'err'),
+          h('h2', { style: 'margin-bottom:.32rem' }, isCancel ? '核查任务已取消' : '本次核查未能完整完成'),
+          h('p.small', { style: 'white-space:pre-wrap' },
+            j.error || (isCancel ? '任务在完成前被手动停止。' : '运行过程中遇到异常，可重试或切换其他审稿引擎。'))),
+        h('div.row.wrap',
+          h('button.btn.pri', {
+            type: 'button',
+            onclick: () => openRetryModal(j, () => loadFull()),
+          }, '重试 / 切换引擎'),
+          j.has_signals && h('button.btn.soft', {
+            type: 'button',
+            onclick: e => busy(e.target, async () => {
+              await api(`/jobs/${encodeURIComponent(jobId)}/fallback-export`, {});
+              toast('已生成程序扫描报告');
+              await loadFull();
+            }),
+          }, '仅导出程序扫描结果')),
+        j.has_signals && h('p.sub.xs', '提示：程序规则取证已完成。若 AI 通读因限流或超时中断，可直接导出已检出的书目、数值与图像问题。'),
+        h('details.log-details',
+          h('summary', h('span.grow', '查看底层执行日志'), h('span.faint.xs', '展开 ▾')),
+          h('pre.log-box', logs || '暂无日志输出'))
+      )
     );
   }
 
-  function paintSide() {
-    if (!D) {
-      set(side, h('div.pane', h('div.skel', { style: 'height:80px;margin-bottom:12px' }), h('div.skel', { style: 'height:120px' })));
-      return;
-    }
+  function syncSide() {
+    if (!D) return;
+    loadingPane.hidden = true;
     const j = D.job || {};
     const running = ['queued', 'running'].includes(j.state);
+    const hasReport = Boolean(D.report || j.has_report);
+
     if (running) {
-      const keepPane = side.querySelector('.pane')?.scrollTop || 0;
-      const logEl = side.querySelector('.log-box');
-      const stickLog = !logEl || (logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40);
-      set(side, renderRunningPane());
-      side.dataset.tab = '__running__';
-      const p = side.querySelector('.pane');
-      if (p && keepPane) p.scrollTop = keepPane;
-      const newLog = side.querySelector('.log-box');
-      if (newLog && stickLog) newLog.scrollTop = newLog.scrollHeight;
-      return;
-    }
-    if (!D.report && !j.has_report) {
-      set(side, renderFailedPane());
-      side.dataset.tab = '__failed__';
+      tabBar.hidden = true;
+      failedPane.hidden = true;
+      findingsPanel.el.hidden = true;
+      calcsPanel.el.hidden = true;
+      covPanel.el.hidden = true;
+      chat.el.hidden = true;
+      runningCtrl.el.hidden = false;
+      runningCtrl.update(D);
       return;
     }
 
-    const prevPane = side.querySelector('.pane');
-    const keepTop = side.dataset.tab === tab ? (prevPane?.scrollTop || 0) : 0;
-    const focusKey = side.contains(document.activeElement) ? document.activeElement?.dataset?.k : null;
-    const focusPos = focusKey ? document.activeElement?.selectionStart : null;
+    runningCtrl.el.hidden = true;
+
+    if (!hasReport) {
+      tabBar.hidden = true;
+      findingsPanel.el.hidden = true;
+      calcsPanel.el.hidden = true;
+      covPanel.el.hidden = true;
+      chat.el.hidden = true;
+      failedPane.hidden = false;
+      renderFailedView();
+      return;
+    }
+
+    // Report ready: show 4 compact tabs & update badge counts in-place
+    failedPane.hidden = true;
+    tabBar.hidden = false;
 
     const findingsN = (D.findings || []).length;
     const highN = (D.findings || []).filter(f => ['BLOCKER', 'HIGH'].includes(f.severity)).length;
     const calcsN = (D.calculations || []).length;
     const gapsN = (D.checks || []).filter(c => c.status !== 'ok').length;
 
-    const TABS = [
-      ['findings', '问题与证据', findingsN, highN > 0 ? 'warn' : 'ok'],
-      ['calculations', '数据复算', calcsN, ''],
-      ['coverage', '覆盖与缺口', gapsN, gapsN > 0 ? 'warn' : 'ok'],
-      ['chat', '追问对话', null, ''],
-    ];
-
-    const tabBar = h('div.tabs', { role: 'tablist' },
-      TABS.map(([k, zh, n, cls]) =>
-        h('button', {
-          type: 'button',
-          role: 'tab',
-          'aria-selected': String(tab === k),
-          onclick: () => {
-            setTab(k);
-            paintSide();
-            if (k === 'chat') chat.open();
-          },
-        }, zh, n != null ? h('i' + (cls ? '.' + cls : ''), String(n)) : null)));
-
-    if (tab === 'chat') {
-      if (side.lastChild === chat.el) side.firstChild.replaceWith(tabBar);
-      else {
-        set(side, tabBar, chat.el);
-        chat.open();
-      }
-      side.dataset.tab = 'chat';
-      return;
+    const fBadge = tabBadges.get('findings');
+    if (fBadge) {
+      fBadge.textContent = String(findingsN);
+      fBadge.className = highN > 0 ? 'warn' : 'ok';
+    }
+    const cBadge = tabBadges.get('calculations');
+    if (cBadge) cBadge.textContent = String(calcsN);
+    const gBadge = tabBadges.get('coverage');
+    if (gBadge) {
+      gBadge.textContent = String(gapsN);
+      gBadge.className = gapsN > 0 ? 'warn' : 'ok';
     }
 
-    const panelActions = {
-      redraw: () => paintSide(),
-      pick: (fp, scrollPdf) => pick(fp, scrollPdf),
-      unpick: () => unpick(),
-      locateAt: (f, li) => viewer.locateFinding(f, li),
-      goPage: p => viewer.goToPage(p, true),
-      setVisibleFps: fps => { visibleFps = fps; },
-      triageDrafts,
-      askAbout: f => {
-        setTab('chat');
-        paintSide();
-        chat.open(f);
-      },
-      saveTriage: async (fp, status, note) => {
-        const res = await api(`/jobs/${encodeURIComponent(jobId)}/triage`, { fingerprint: fp, status, note });
-        D.triage = res.triage || { ...(D.triage || {}), [fp]: { status, note } };
-        toast('处置状态已保存');
-        paintSide();
-      },
-    };
-
-    const content = tab === 'findings'
-      ? renderFindingsPanel(D, filterState, panelActions)
-      : tab === 'calculations'
-        ? renderCalculationsPanel(D, panelActions)
-        : renderCoveragePanel(D, panelActions);
-
-    set(side, tabBar, h('div.pane', { role: 'tabpanel' }, content));
-    side.dataset.tab = tab;
-
-    const p = side.querySelector('.pane');
-    if (p && keepTop) p.scrollTop = keepTop;
-    if (focusKey) {
-      const el = side.querySelector(`[data-k="${focusKey}"]`);
-      if (el) {
-        el.focus({ preventScroll: true });
-        if (typeof focusPos === 'number' && el.setSelectionRange) el.setSelectionRange(focusPos, focusPos);
-      }
-    }
+    findingsPanel.update(D);
+    calcsPanel.update(D);
+    covPanel.update(D);
+    switchTab(tab);
   }
 
+  // ------------------------------------------------------------------ Live Stream (In-Place)
   function connectLiveStream() {
     stopEvents?.();
     stopEvents = null;
@@ -428,9 +467,8 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     if (!D || !['queued', 'running'].includes(D.job?.state)) return;
 
     tickTimer = setInterval(() => {
-      const el = side.querySelector('.live-timer');
       const started = D?.progress?.started || D?.job?.started || D?.job?.created;
-      if (el && started) el.textContent = fmtDuration(Math.max(0, Math.floor(Date.now() / 1000 - started)));
+      if (started) runningCtrl.setElapsed(Math.max(0, Math.floor(Date.now() / 1000 - started)));
     }, 1000);
 
     stopEvents = subscribeJobEvents(jobId, {
@@ -439,23 +477,23 @@ export async function workspaceView(jobId, initialTab = 'findings') {
         if (payload?.job) D.job = { ...D.job, ...payload.job };
         if (payload?.progress) D.progress = { ...D.progress, ...payload.progress };
         viewer.setPages(D.progress?.pages || []);
-        paintHead();
-        paintSide();
+        syncHeader();
+        runningCtrl.update(D);
       },
       onLog: payload => {
         if (dead || !D) return;
         const lines = Array.isArray(payload?.lines) ? payload.lines : (payload?.line ? [payload.line] : []);
         if (lines.length) {
           D.log_tail = [...(Array.isArray(D.log_tail) ? D.log_tail : []), ...lines].slice(-250);
-          paintSide();
+          runningCtrl.appendLogs(D.log_tail);
         }
       },
       onFinding: payload => {
         if (dead || !D) return;
         if (Array.isArray(payload?.live)) {
           D.live = payload.live;
-          viewer.setFindings(D.live, filterState.sel);
-          paintSide();
+          viewer.setFindings(D.live, null);
+          runningCtrl.updateLive(D.live);
         }
       },
       onDone: () => { if (!dead) loadFull(); },
@@ -470,9 +508,9 @@ export async function workspaceView(jobId, initialTab = 'findings') {
       if (dead) return;
       D = next;
       viewer.setPages(D.progress?.pages || []);
-      viewer.setFindings(D.findings || D.live || [], filterState.sel);
-      paintHead();
-      paintSide();
+      viewer.setFindings(D.findings || D.live || [], findingsPanel.getSelected());
+      syncHeader();
+      syncSide();
       if (['queued', 'running'].includes(D.job?.state)) {
         if (!stopEvents) connectLiveStream();
       } else {
@@ -483,33 +521,33 @@ export async function workspaceView(jobId, initialTab = 'findings') {
       }
     } catch (e) {
       if (!silent && !dead) {
-        set(head, h('a.btn.quiet.sm', { href: '#/' }, '← 返回工作台'));
-        set(side, h('div.pane', h('div.note.err', h('h2', '加载任务失败'), h('p', e.message))));
+        titleEl.textContent = '无法加载核查任务';
+        loadingPane.hidden = true;
+        failedPane.hidden = false;
+        set(failedPane, h('div.note.err', h('h2', '加载任务失败'), h('p.small', e.message)));
       }
     }
   }
 
   // Global keyboard shortcuts
   const onKeyDown = e => {
-    if (!D || document.querySelector('dialog')) return;
+    if (!D || document.querySelector('dialog[open]')) return;
     if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
-    if (e.key === 'Escape' && filterState.sel) {
-      unpick();
+    if (e.key === 'Escape' && findingsPanel.getSelected()) {
+      findingsPanel.select(null, false);
+      viewer.setSelected(null, false);
       return;
     }
     if (e.key === 'ArrowLeft') { e.preventDefault(); viewer.goToPage(viewer.curPage() - 1); return; }
     if (e.key === 'ArrowRight') { e.preventDefault(); viewer.goToPage(viewer.curPage() + 1); return; }
-    if (e.key === '/' && tab === 'findings') {
+    if (e.key === '/' && tab === 'findings' && !findingsPanel.el.hidden) {
       e.preventDefault();
-      side.querySelector('input[data-k="f-q"]')?.focus();
+      findingsPanel.focusSearch();
       return;
     }
-    if ((e.key === 'j' || e.key === 'k') && tab === 'findings' && visibleFps.length) {
-      const idx = visibleFps.indexOf(filterState.sel);
-      const nextIdx = e.key === 'j'
-        ? Math.min(visibleFps.length - 1, idx + 1)
-        : Math.max(0, idx <= 0 ? 0 : idx - 1);
-      pick(visibleFps[nextIdx], true);
+    if ((e.key === 'j' || e.key === 'k') && tab === 'findings' && !findingsPanel.el.hidden) {
+      e.preventDefault();
+      findingsPanel.step(e.key === 'j' ? 1 : -1);
     }
   };
   document.addEventListener('keydown', onKeyDown);
@@ -521,9 +559,168 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     dead = true;
     stopEvents?.();
     clearInterval(tickTimer);
-    exportMenu?._cleanup?.();
+    exportMenu?.destroy();
+    moreMenu?.destroy();
+    findingsPanel.destroy();
     viewer.destroy();
     chat.destroy();
     document.removeEventListener('keydown', onKeyDown);
   };
+}
+
+// ------------------------------------------------------------------ Calm In-Place Running Controller
+function createRunningController({ onPickLive }) {
+  let lastStepsSig = '';
+  let lastLiveSig = '';
+  let lastStepperMode = '';
+  let selLiveFp = null;
+
+  const titleEl = h('h2.grow', '正在启动核查任务…');
+  const timerEl = h('span.sub.small.num', '');
+  const barFill = h('i', { style: 'width:5%' });
+  const subEl = h('p.sub.xs', { style: 'margin-top:.4rem' }, '正在准备运行环境，请稍候…');
+  const stepperEl = h('div.stepper');
+  const runCard = h('div.run-card',
+    h('div.row', { style: 'align-items:baseline' }, titleEl, timerEl),
+    h('div.bar', { style: 'margin:.58rem 0 0' }, barFill),
+    subEl,
+    stepperEl
+  );
+
+  const checkDot = h('span.dot.spin');
+  const checkTitle = h('span.grow', '程序规则取证');
+  const checkListEl = h('div', { style: 'margin-top:.45rem' });
+  const checkBox = h('details.log-details', { open: true, hidden: true },
+    h('summary', checkDot, checkTitle, h('span.faint.xs', '收起 / 展开')),
+    checkListEl
+  );
+
+  const liveHeading = h('h3', { style: 'margin:.95rem 0 .4rem', hidden: true });
+  const liveListEl = h('div');
+
+  const logPre = h('pre.log-box', '等待进程输出日志…');
+  // Collapsed by default so non-technical researchers see calm progress, not a terminal wall
+  const logBox = h('details.log-details', { open: false },
+    h('summary', h('span.grow', '查看底层日志'), h('span.faint.xs', '展开 ▾')),
+    logPre
+  );
+
+  const root = h('div.pane', runCard, checkBox, liveHeading, liveListEl, logBox);
+
+  function setElapsed(sec) {
+    timerEl.textContent = fmtDuration(sec) || '0s';
+  }
+
+  function appendLogs(logTail) {
+    const text = Array.isArray(logTail) ? logTail.join('\n') : String(logTail || '');
+    const stick = logBox.open && (logPre.scrollHeight - logPre.scrollTop - logPre.clientHeight < 48);
+    logPre.textContent = text || '等待进程输出日志…';
+    if (stick) logPre.scrollTop = logPre.scrollHeight;
+  }
+
+  function updateLive(live) {
+    const list = Array.isArray(live) ? live : [];
+    const sig = JSON.stringify(list.map(f => [f.fingerprint, f.severity, f.title]));
+    if (sig === lastLiveSig) return;
+    lastLiveSig = sig;
+
+    if (!list.length) {
+      liveHeading.hidden = true;
+      set(liveListEl);
+      return;
+    }
+    liveHeading.hidden = false;
+    liveHeading.textContent = `已初步发现 (${list.length})`;
+    const sorted = [...list].sort((a, b) => (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9));
+    set(liveListEl,
+      sorted.map(f => {
+        const sm = SEV_META[f.severity] || { cls: f.severity || 'INFO' };
+        return h(`article.iss.sev-${sm.cls}` + (selLiveFp === f.fingerprint ? '.sel' : ''), { dataset: { fp: f.fingerprint } },
+          h('button.iss-h', {
+            type: 'button',
+            onclick: () => onPickLive?.(f),
+          },
+            h('span.sv.' + sm.cls, sevLabel(f.severity)),
+            h('div.iss-title', f.title),
+            h('span.iss-page', f.locate?.[0]?.page ? `p.${f.locate[0].page}` : '')));
+      })
+    );
+  }
+
+  function highlightLive(fp) {
+    selLiveFp = fp;
+    liveListEl.querySelectorAll('.iss').forEach(el => {
+      el.classList.toggle('sel', el.dataset.fp === fp);
+    });
+  }
+
+  function update(D) {
+    const j = D.job || {};
+    const pg = D.progress || {};
+    const mode = j.mode || 'full';
+    const stages = pipelineSteps(mode);
+    const activeStage = pg.stage || j.stage || (j.state === 'queued' ? 'queued' : 'render');
+    const curIdx = j.state === 'queued' ? -1 : stageStepIndex(activeStage, mode);
+    const steps = pg.steps || [];
+    const doneSteps = steps.filter(s => s.state && s.state !== 'wait' && s.state !== 'running').length;
+
+    const queueAhead = Number(j.queue_ahead || 0);
+    if (j.state === 'queued') {
+      titleEl.textContent = queueAhead > 0 ? '排队等待执行…' : '正在启动核查任务…';
+      subEl.textContent = queueAhead > 0
+        ? `前方还有 ${queueAhead} 篇任务排队，轮到后将自动开始核查。`
+        : '正在分配检查引擎并解析 PDF，通常几秒内开始。';
+    } else {
+      titleEl.textContent = `正在执行${humanMode(mode)}`;
+      const stageText = humanStageLabel(activeStage);
+      subEl.textContent = pg.agent?.act
+        ? `${stageText} · ${pg.agent.act}`
+        : `${stageText} · 左侧页面就绪后可随时预览原文。`;
+    }
+
+    const totalStages = Math.max(1, stages.length - 1);
+    const pct = typeof pg.percent === 'number'
+      ? Math.max(4, Math.min(99, pg.percent))
+      : (j.state === 'queued' ? 5 : Math.max(8, Math.min(95, (curIdx / totalStages) * 80 + (steps.length ? (doneSteps / steps.length) * 18 : 0))));
+    barFill.style.width = `${pct}%`;
+
+    const started = pg.started || j.started || j.created;
+    if (started) setElapsed(Math.max(0, Math.floor(Date.now() / 1000 - started)));
+
+    // Dynamic stepper (rebuilt only if mode changes, else classes mutated in-place)
+    if (lastStepperMode !== mode) {
+      lastStepperMode = mode;
+      set(stepperEl, stages.map(([, label], idx) => h('div.step-node', `${idx + 1}. ${label}`)));
+    }
+    stepperEl.querySelectorAll('.step-node').forEach((node, idx) => {
+      node.classList.toggle('done', idx < curIdx);
+      node.classList.toggle('now', idx === curIdx);
+    });
+
+    // Program checks checklist (in-place update when steps change)
+    if (steps.length > 0) {
+      checkBox.hidden = false;
+      checkDot.className = 'dot ' + (doneSteps === steps.length ? 'ok' : 'spin');
+      checkTitle.textContent = `程序规则取证 (${doneSteps}/${steps.length})`;
+      const sSig = JSON.stringify(steps);
+      if (sSig !== lastStepsSig) {
+        lastStepsSig = sSig;
+        set(checkListEl, steps.map(s => {
+          const ic = { ok: '✓', partial: '△', error: '✕', skipped: '–', running: '…', wait: '○' }[s.state] || '○';
+          const label = CHECK_ZH[s.id] || s.name || s.id;
+          return h('div.tick-row',
+            h('i.tick-icon.' + (s.state || 'skipped'), ic),
+            h('div', h('span', label), s.note && h('span.sub.xs', ` · ${s.note}`)),
+            h('span.faint.xs.num', s.n > 0 ? `${s.n} 处` : ''));
+        }));
+      }
+    } else {
+      checkBox.hidden = true;
+    }
+
+    updateLive(D.live || []);
+    appendLogs(D.log_tail);
+  }
+
+  return { el: root, update, appendLogs, updateLive, highlightLive, setElapsed };
 }

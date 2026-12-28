@@ -1,24 +1,107 @@
-// Split-pane PDF page reader with finding-density strip, zoom, page jumper,
-// bounding-box highlight overlays (.hl), and graceful page-only jump banner.
+// Interactive Continuous-Scroll PDF Studio:
+// - Paper-aspect loading skeleton (fixes blank gray void when pages === [])
+// - Sticky issue page rail synced via IntersectionObserver + prev/next issue nav
+// - In-place .hl.sel toggling (zero DOM destroy/recreate on selection change)
+// - Rich hover tooltip (.hl-tip) & floating zoom capsule
 import { modal } from './api.js';
-import { SEV_ORDER, extractPageFromLocation, h, set } from './dom.js';
+import { SEV_ORDER, extractPageFromLocation, h, set, sevLabel } from './dom.js';
 
-export function createViewer(jobId, { onPickFinding, onModeChange }) {
+export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding } = {}) {
   let pages = []; // [[w, h], ...]
+  let lastPagesSig = null;
   let findings = [];
+  let lastFindingsSig = null;
   let selectedFp = null;
   let zoom = 1;
+  let activePage = 1;
   let bannerTimer = null;
+  let pageObserver = null;
+  const visibleRatios = new Map();
+  const hlByFp = new Map(); // fingerprint -> HTMLElement[]
 
-  const strip = h('div.pg-strip', { 'aria-label': '页面问题分布导览' });
+  // Sticky Issue Page Rail
+  const railPillsEl = h('div.rail-pills');
+  const prevBtn = h('button.btn.quiet.xs', {
+    type: 'button',
+    title: '上一处问题 (k)',
+    'aria-label': '上一处问题',
+    onclick: () => onStepFinding?.(-1),
+  }, '‹ 上一处');
+  const stepCounterEl = h('span.faint.xs.num', { style: 'padding:0 .22rem;white-space:nowrap' }, '');
+  const nextBtn = h('button.btn.quiet.xs', {
+    type: 'button',
+    title: '下一处问题 (j)',
+    'aria-label': '下一处问题',
+    onclick: () => onStepFinding?.(1),
+  }, '下一处 ›');
+  const railNavEl = h('div.rail-nav', prevBtn, stepCounterEl, nextBtn);
+  const rail = h('div.page-rail', { hidden: true, 'aria-label': '问题页码导览' }, railPillsEl, railNavEl);
+
   const banner = h('div.pdf-banner', { hidden: true, role: 'status' });
-  const scrollBox = h('div.pdf-scroll', { tabIndex: 0, 'aria-label': '论文 PDF 页面预览' });
+  const scrollBox = h('div.pdf-scroll', { tabIndex: 0, 'aria-label': '论文 PDF 原文阅读区' });
   let inner = h('div.pdf-in');
 
-  const pgIn = h('input.pg-in', { type: 'text', inputMode: 'numeric', 'aria-label': '跳转页码', value: '1' });
-  const pgTot = h('span.sub.xs.num', '/ 1');
+  // Floating hover tooltip for .hl overlays
+  const tipEl = h('div.hl-tip', { hidden: true, role: 'tooltip' });
 
-  const curPage = () => {
+  const hideTip = () => { tipEl.hidden = true; };
+  const positionTip = e => {
+    if (tipEl.hidden) return;
+    const pad = 12;
+    const w = tipEl.offsetWidth || 220;
+    const ht = tipEl.offsetHeight || 40;
+    let x = e.clientX + 14;
+    let y = e.clientY - ht - 10;
+    if (x + w + pad > window.innerWidth) x = Math.max(pad, window.innerWidth - w - pad);
+    if (y < pad) y = Math.min(window.innerHeight - ht - pad, e.clientY + 18);
+    tipEl.style.left = `${Math.round(x)}px`;
+    tipEl.style.top = `${Math.round(y)}px`;
+  };
+  const showTip = (text, e) => {
+    tipEl.textContent = text;
+    tipEl.hidden = false;
+    positionTip(e);
+  };
+
+  // Floating bottom zoom capsule (hidden until pages are rendered)
+  const pgIn = h('input.pg-in', { type: 'text', inputMode: 'numeric', 'aria-label': '当前页码', value: '1' });
+  const pgTot = h('span.sub.xs.num', '/ 1');
+  const zoomPctBtn = h('button.btn.quiet.xs.num', {
+    type: 'button',
+    title: '恢复适合宽度 (100%)',
+    onclick: () => setZoom(1),
+  }, '100%');
+
+  const showShortcuts = () => {
+    modal('快捷键说明',
+      h('div.sc-grid',
+        [
+          ['j / k', '切换下一条 / 上一条问题'],
+          ['← / →', 'PDF 上一页 / 下一页'],
+          ['/', '聚焦右侧问题搜索框'],
+          ['Esc', '收起当前展开的问题卡片'],
+          ['双击分栏线', '恢复默认左右栏宽'],
+        ].map(([k, desc]) => [h('kbd', k), h('span.sub.small', desc)])),
+      close => h('button.btn.pri', { type: 'button', onclick: close }, '知道了'));
+  };
+
+  const zoomBar = h('div.zoom-bar', { hidden: true },
+    h('button.btn.quiet.xs', { type: 'button', title: '上一页 (←)', 'aria-label': '上一页', onclick: () => goToPage(activePage - 1) }, '‹'),
+    pgIn,
+    pgTot,
+    h('button.btn.quiet.xs', { type: 'button', title: '下一页 (→)', 'aria-label': '下一页', onclick: () => goToPage(activePage + 1) }, '›'),
+    h('i.zsep'),
+    h('button.btn.quiet.xs', { type: 'button', title: '缩小', 'aria-label': '缩小', onclick: () => setZoom(zoom / 1.18) }, '−'),
+    zoomPctBtn,
+    h('button.btn.quiet.xs', { type: 'button', title: '放大', 'aria-label': '放大', onclick: () => setZoom(zoom * 1.18) }, '＋'),
+    h('i.zsep'),
+    h('button.btn.quiet.xs', { type: 'button', title: '快捷键', 'aria-label': '快捷键说明', onclick: showShortcuts }, '?')
+  );
+
+  const shell = h('section.pdf-shell', rail, banner, scrollBox, zoomBar, tipEl);
+
+  const computeCurPageFromScroll = () => {
+    if (!pages.length) return 1;
     const y = scrollBox.scrollTop + scrollBox.clientHeight * 0.35;
     let cur = 1;
     scrollBox.querySelectorAll('.pg').forEach((el, idx) => {
@@ -27,41 +110,80 @@ export function createViewer(jobId, { onPickFinding, onModeChange }) {
     return cur;
   };
 
-  const syncPager = () => {
-    pgTot.textContent = '/ ' + (pages.length || 1);
-    const cp = pages.length ? curPage() : 1;
-    if (document.activeElement !== pgIn) pgIn.value = String(cp);
-    strip.querySelectorAll('.pg-pill').forEach(p => {
-      p.classList.toggle('cur', Number(p.dataset.p) === cp);
+  const syncPagerUI = pageNum => {
+    activePage = Math.min(Math.max(1, pageNum || 1), pages.length || 1);
+    pgTot.textContent = `/ ${pages.length || 1}`;
+    if (document.activeElement !== pgIn) pgIn.value = String(activePage);
+    railPillsEl.querySelectorAll('.rail-pill').forEach(p => {
+      p.classList.toggle('cur', Number(p.dataset.p) === activePage);
     });
   };
 
   let scrollRaf = 0;
   scrollBox.addEventListener('scroll', () => {
-    if (!scrollRaf) scrollRaf = requestAnimationFrame(() => { scrollRaf = 0; syncPager(); });
+    hideTip();
+    if (!scrollRaf) {
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        if (!pageObserver) syncPagerUI(computeCurPageFromScroll());
+      });
+    }
   }, { passive: true });
+
+  const setupPageObserver = () => {
+    pageObserver?.disconnect();
+    pageObserver = null;
+    visibleRatios.clear();
+    if (!pages.length || typeof IntersectionObserver === 'undefined') return;
+
+    pageObserver = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        const p = Number(entry.target.dataset.page);
+        if (!p) continue;
+        if (entry.isIntersecting) visibleRatios.set(p, entry.intersectionRatio);
+        else visibleRatios.delete(p);
+      }
+      if (visibleRatios.size > 0) {
+        let bestP = activePage;
+        let bestRatio = -1;
+        for (const [p, ratio] of visibleRatios.entries()) {
+          if (ratio > bestRatio || (ratio === bestRatio && p < bestP)) {
+            bestRatio = ratio;
+            bestP = p;
+          }
+        }
+        syncPagerUI(bestP);
+      }
+    }, {
+      root: scrollBox,
+      threshold: [0.1, 0.25, 0.5, 0.75, 0.95],
+    });
+
+    scrollBox.querySelectorAll('.pg').forEach(el => pageObserver.observe(el));
+  };
 
   const hideBanner = () => { banner.hidden = true; clearTimeout(bannerTimer); };
   const showBanner = msg => {
     clearTimeout(bannerTimer);
     banner.hidden = false;
     set(banner, h('span', msg), h('button.btn.quiet.xs', { type: 'button', onclick: hideBanner }, '关闭'));
-    bannerTimer = setTimeout(hideBanner, 6000);
+    bannerTimer = setTimeout(hideBanner, 6500);
   };
 
   const goToPage = (n, flash = false) => {
-    const total = pages.length || 1;
-    const target = Math.min(total, Math.max(1, parseInt(n, 10) || 1));
+    if (!pages.length) return;
+    const target = Math.min(pages.length, Math.max(1, parseInt(n, 10) || 1));
     const el = scrollBox.querySelector('#pg-' + target);
     if (!el) return;
     if (matchMedia('(max-width:960px)').matches) onModeChange?.('pdf');
     scrollBox.scrollTo({ top: Math.max(0, el.offsetTop - 12), behavior: 'smooth' });
-    pgIn.value = String(target);
+    syncPagerUI(target);
     if (flash) {
+      el.classList.remove('flash');
+      void el.offsetWidth;
       el.classList.add('flash');
       setTimeout(() => el.classList.remove('flash'), 1400);
     }
-    syncPager();
   };
 
   pgIn.onkeydown = e => {
@@ -69,52 +191,24 @@ export function createViewer(jobId, { onPickFinding, onModeChange }) {
   };
   pgIn.onblur = () => {
     const v = parseInt(pgIn.value, 10);
-    if (v) goToPage(v, false);
-    else syncPager();
+    if (v && v !== activePage) goToPage(v, false);
+    else syncPagerUI(activePage);
   };
 
   const setZoom = nextZ => {
     zoom = Math.min(3, Math.max(0.55, nextZ));
     const ratio = scrollBox.scrollTop / (scrollBox.scrollHeight || 1);
     inner.style.width = zoom === 1 ? '' : `${Math.round(100 * zoom)}%`;
-    inner.style.maxWidth = zoom === 1 ? '980px' : 'none';
+    inner.style.maxWidth = zoom === 1 ? '960px' : 'none';
+    zoomPctBtn.textContent = zoom === 1 ? '适合' : `${Math.round(zoom * 100)}%`;
     scrollBox.scrollTop = ratio * scrollBox.scrollHeight;
   };
 
-  const showShortcuts = () => {
-    modal('快捷键说明',
-      h('div.sc-grid',
-        [
-          ['j / k', '切换下一条 / 上一条问题'],
-          ['← / →', 'PDF 上一页 / 下一页'],
-          ['/', '聚焦问题搜索框'],
-          ['Esc', '收起当前展开的问题'],
-          ['双击分栏线', '恢复默认左右栏宽'],
-        ].map(([k, desc]) => [h('kbd', k), h('span.sub.small', desc)])),
-      close => h('button.btn.pri', { type: 'button', onclick: close }, '知道了'));
-  };
-
-  const zoomBar = h('div.zoom-bar',
-    h('button.btn.quiet.xs', { type: 'button', title: '上一页 (←)', 'aria-label': '上一页', onclick: () => goToPage(curPage() - 1) }, '‹'),
-    pgIn,
-    pgTot,
-    h('button.btn.quiet.xs', { type: 'button', title: '下一页 (→)', 'aria-label': '下一页', onclick: () => goToPage(curPage() + 1) }, '›'),
-    h('i.zsep'),
-    h('button.btn.quiet.xs', { type: 'button', title: '缩小', 'aria-label': '缩小', onclick: () => setZoom(zoom / 1.18) }, '−'),
-    h('button.btn.quiet.xs', { type: 'button', title: '适合宽度', onclick: () => setZoom(1) }, '适合'),
-    h('button.btn.quiet.xs', { type: 'button', title: '放大', 'aria-label': '放大', onclick: () => setZoom(zoom * 1.18) }, '＋'),
-    h('i.zsep'),
-    h('button.btn.quiet.xs', { type: 'button', title: '快捷键', 'aria-label': '快捷键说明', onclick: showShortcuts }, '?')
-  );
-
-  const shell = h('section.pdf-shell', strip, banner, scrollBox, zoomBar);
-
-  function paintStrip() {
+  function paintRail() {
     if (!pages.length) {
-      strip.hidden = true;
+      rail.hidden = true;
       return;
     }
-    // Aggregate findings by page (from locate boxes or stated location page)
     const perPage = new Map();
     for (const f of findings) {
       const fPages = new Set();
@@ -130,25 +224,51 @@ export function createViewer(jobId, { onPickFinding, onModeChange }) {
         perPage.set(p, cur);
       }
     }
-    if (!perPage.size) {
-      strip.hidden = true;
+    if (!perPage.size && !findings.length) {
+      rail.hidden = true;
       return;
     }
-    strip.hidden = false;
+    rail.hidden = false;
     const sorted = [...perPage.entries()].sort((a, b) => a[0] - b[0]);
-    set(strip,
-      h('span.faint.xs', { style: 'white-space:nowrap;margin-right:.2rem' }, '问题页码:'),
-      sorted.map(([p, info]) =>
-        h('button.pg-pill', {
-          type: 'button',
-          dataset: { p },
-          title: `第 ${p} 页：${info.count} 条发现`,
-          onclick: () => goToPage(p, true),
-        },
-          h('span.pdot.' + info.topSev),
-          `p.${p}`,
-          info.count > 1 && h('span.faint', `(${info.count})`))));
-    syncPager();
+    set(railPillsEl,
+      sorted.length
+        ? [
+            h('span.faint.xs', { style: 'white-space:nowrap;margin-right:.15rem' }, '问题页'),
+            sorted.map(([p, info]) =>
+              h('button.rail-pill' + (p === activePage ? '.cur' : ''), {
+                type: 'button',
+                dataset: { p },
+                title: `第 ${p} 页：${info.count} 处发现`,
+                onclick: () => goToPage(p, true),
+              },
+                h('span.pdot.' + info.topSev),
+                `p.${p}`,
+                info.count > 1 && h('span.faint', `(${info.count})`))),
+          ]
+        : h('span.faint.xs', `共 ${pages.length} 页 · 无定位高亮`)
+    );
+    railNavEl.hidden = findings.length === 0;
+  }
+
+  function renderLoadingSkeleton() {
+    zoomBar.hidden = true;
+    rail.hidden = true;
+    set(scrollBox,
+      h('div.pdf-skel',
+        h('div.pdf-skel-label',
+          h('span.dot.spin'),
+          h('span', '正在解析并渲染论文页面…')),
+        h('div.skel', { style: 'height:24px;width:72%;margin:0 auto .4rem' }),
+        h('div.skel', { style: 'height:13px;width:44%;margin:0 auto 1.2rem' }),
+        h('div.skel', { style: 'height:12px;width:100%' }),
+        h('div.skel', { style: 'height:12px;width:96%' }),
+        h('div.skel', { style: 'height:12px;width:88%' }),
+        h('div.skel', { style: 'height:140px;width:100%;margin:.6rem 0' }),
+        h('div.skel', { style: 'height:12px;width:94%' }),
+        h('div.skel', { style: 'height:12px;width:82%' }),
+        h('p.faint.xs', { style: 'text-align:center;margin-top:auto' }, '页面就绪后将在此连续展示原文与可点击高亮定位')
+      )
+    );
   }
 
   function drawPages(nextPages) {
@@ -156,36 +276,61 @@ export function createViewer(jobId, { onPickFinding, onModeChange }) {
     const keepTop = prevCount ? scrollBox.scrollTop : 0;
     pages = nextPages || [];
     if (!pages.length) {
-      scrollBox.replaceChildren(h('div.empty', { style: 'padding-top:5rem' },
-        h('h3', '正在渲染论文页面…'),
-        h('p.sub.small', '渲染完成后即可在此对照原文并点击定位高亮。')));
-      paintStrip();
-      syncPager();
+      pageObserver?.disconnect();
+      pageObserver = null;
+      hlByFp.clear();
+      renderLoadingSkeleton();
       return;
     }
-    const style = zoom === 1 ? 'max-width:980px' : `width:${Math.round(100 * zoom)}%;max-width:none`;
+
+    zoomBar.hidden = false;
+    const style = zoom === 1 ? 'max-width:960px' : `width:${Math.round(100 * zoom)}%;max-width:none`;
     inner = h('div.pdf-in', { style },
       pages.map(([w, ht], idx) =>
-        h('div.pg', { id: 'pg-' + (idx + 1), style: `aspect-ratio:${w || 612}/${ht || 792}` },
+        h('div.pg', {
+          id: 'pg-' + (idx + 1),
+          dataset: { page: idx + 1 },
+          style: `aspect-ratio:${w || 612}/${ht || 792}`,
+        },
           h('img', {
             src: `/api/jobs/${encodeURIComponent(jobId)}/pages/${idx + 1}.jpg`,
             loading: idx < 3 ? 'eager' : 'lazy',
             alt: `第 ${idx + 1} 页`,
           }),
           h('span.pg-num.num', `${idx + 1} / ${pages.length}`))));
+
     scrollBox.replaceChildren(inner);
     if (keepTop) scrollBox.scrollTop = keepTop;
-    paintMarks();
-    paintStrip();
-    syncPager();
+    setupPageObserver();
+    mountMarks();
+    paintRail();
+    syncPagerUI(activePage);
   }
 
-  function paintMarks() {
+  // Mount .hl overlays ONCE per findings/pages update; never called on selection toggle
+  function mountMarks() {
     scrollBox.querySelectorAll('.hl').forEach(el => el.remove());
-    // Draw lowest severity first so higher severity / selected stays on top
-    const ordered = [...findings].sort((a, b) => (SEV_ORDER[b.severity] ?? 9) - (SEV_ORDER[a.severity] ?? 9));
-    for (const f of ordered) {
-      const isSel = f.fingerprint === selectedFp;
+    hlByFp.clear();
+    if (!pages.length || !findings.length) return;
+
+    // Assign human #1..N numbers in severity order, draw lowest severity first so BLOCKER/HIGH sit on top
+    const byPriority = [...findings].sort((a, b) =>
+      (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9)
+      || (a.locate?.[0]?.page || 999) - (b.locate?.[0]?.page || 999)
+    );
+    const numByFp = new Map(byPriority.map((f, idx) => [f.fingerprint, idx + 1]));
+    const drawOrder = [...byPriority].reverse();
+
+    for (const f of drawOrder) {
+      const fp = f.fingerprint;
+      const isSel = fp === selectedFp;
+      const num = numByFp.get(fp) || 1;
+      const shortTitle = String(f.title || '').length > 44
+        ? String(f.title).slice(0, 44) + '…'
+        : String(f.title || '');
+      const tipText = `#${num} · ${sevLabel(f.severity)} · ${shortTitle}`;
+      const bucket = [];
+
       for (const loc of f.locate || []) {
         const pgEl = scrollBox.querySelector('#pg-' + loc.page);
         if (!pgEl) continue;
@@ -197,15 +342,53 @@ export function createViewer(jobId, { onPickFinding, onModeChange }) {
             loc.role === 'b' ? 'role-b' : '',
             isSel ? 'sel' : '',
           ].filter(Boolean).join(' ');
-          pgEl.append(h('div', {
+
+          const hlEl = h('div', {
             class: cls,
-            title: `[${f.severity_zh || f.severity}] ${f.title}`,
+            role: 'button',
+            tabIndex: 0,
+            dataset: { fp },
+            'aria-label': tipText,
             style: `left:${x0 * 100}%;top:${y0 * 100}%;width:${Math.max(0.5, (x1 - x0) * 100)}%;height:${Math.max(0.5, (y1 - y0) * 100)}%`,
+            onmouseenter: e => showTip(tipText, e),
+            onmousemove: positionTip,
+            onmouseleave: hideTip,
             onclick: e => {
               e.stopPropagation();
-              onPickFinding?.(f.fingerprint);
+              hideTip();
+              onPickFinding?.(fp);
             },
-          }));
+            onkeydown: e => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                hideTip();
+                onPickFinding?.(fp);
+              }
+            },
+          });
+          pgEl.append(hlEl);
+          bucket.push(hlEl);
+        }
+      }
+      if (bucket.length) hlByFp.set(fp, bucket);
+    }
+  }
+
+  // Pure in-place selection toggle — NEVER destroys or recreates .hl DOM nodes
+  function setSelected(nextFp, triggerPulse = false) {
+    if (selectedFp && selectedFp !== nextFp) {
+      for (const el of hlByFp.get(selectedFp) || []) {
+        el.classList.remove('sel', 'pulse');
+      }
+    }
+    selectedFp = nextFp || null;
+    if (selectedFp) {
+      for (const el of hlByFp.get(selectedFp) || []) {
+        el.classList.add('sel');
+        if (triggerPulse) {
+          el.classList.remove('pulse');
+          void el.offsetWidth;
+          el.classList.add('pulse');
         }
       }
     }
@@ -213,49 +396,76 @@ export function createViewer(jobId, { onPickFinding, onModeChange }) {
 
   function locateFinding(finding, locIndex = 0) {
     hideBanner();
-    const locs = finding?.locate || [];
+    if (!finding) return false;
+    setSelected(finding.fingerprint, true);
+
+    const locs = finding.locate || [];
     const loc = locs[locIndex] || locs[0];
     if (loc && loc.page && loc.rects?.length) {
       const pgEl = scrollBox.querySelector('#pg-' + loc.page);
       if (pgEl) {
         if (matchMedia('(max-width:960px)').matches) onModeChange?.('pdf');
-        const top = pgEl.offsetTop + loc.rects[0][1] * pgEl.offsetHeight - scrollBox.clientHeight * 0.25;
+        const top = pgEl.offsetTop + loc.rects[0][1] * pgEl.offsetHeight - scrollBox.clientHeight * 0.28;
         scrollBox.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
-        syncPager();
+        syncPagerUI(loc.page);
         return true;
       }
     }
-    const fallbackPage = extractPageFromLocation(finding?.location, finding?.page);
+    const fallbackPage = extractPageFromLocation(finding.location, finding.page);
     if (fallbackPage && pages.length) {
       goToPage(fallbackPage, true);
-      showBanner(`无法精确定位高亮框，已为您跳转至第 ${fallbackPage} 页（${finding.location || '原文参考位置'}）`);
+      showBanner(`已跳转至第 ${fallbackPage} 页对照原文（${finding.location || '未匹配到精确文字框'}）`);
       return true;
     }
     return false;
   }
 
+  function setStepState(curIdx, total) {
+    if (!total) {
+      stepCounterEl.textContent = '';
+      prevBtn.disabled = true;
+      nextBtn.disabled = true;
+      return;
+    }
+    stepCounterEl.textContent = curIdx >= 0 ? `${curIdx + 1}/${total}` : `${total} 处`;
+    prevBtn.disabled = curIdx === 0;
+    nextBtn.disabled = curIdx >= 0 && curIdx >= total - 1;
+  }
+
+  // Immediately render the paper-aspect loading skeleton on mount (fixes blank gray void bug)
+  renderLoadingSkeleton();
+
   return {
     el: shell,
-    curPage,
+    curPage: () => activePage,
     goToPage,
     setPages(nextPages) {
-      if (JSON.stringify(nextPages || []) !== JSON.stringify(pages)) {
-        drawPages(nextPages || []);
-      }
+      const normalized = Array.isArray(nextPages) ? nextPages : [];
+      const sig = JSON.stringify(normalized);
+      if (sig === lastPagesSig) return;
+      lastPagesSig = sig;
+      drawPages(normalized);
     },
     setFindings(nextFindings, selFp) {
-      findings = nextFindings || [];
-      selectedFp = selFp;
-      paintMarks();
-      paintStrip();
+      const list = Array.isArray(nextFindings) ? nextFindings : [];
+      const sig = JSON.stringify(list.map(f => [f.fingerprint, f.severity, (f.locate || []).length]));
+      findings = list;
+      if (sig !== lastFindingsSig) {
+        lastFindingsSig = sig;
+        selectedFp = selFp || null;
+        mountMarks();
+        paintRail();
+      } else {
+        setSelected(selFp, false);
+      }
     },
-    setSelected(selFp) {
-      selectedFp = selFp;
-      paintMarks();
-    },
+    setSelected,
+    setStepState,
     locateFinding,
     destroy() {
       clearTimeout(bannerTimer);
+      pageObserver?.disconnect();
+      pageObserver = null;
     },
   };
 }

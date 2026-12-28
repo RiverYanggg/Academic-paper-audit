@@ -34,6 +34,24 @@ CATEGORIES_ZH = {
     "logic": "论文逻辑与论证",
 }
 
+EXAMPLE_CATALOG: dict[str, dict[str, Any]] = {
+    "01_fabricated_curves_and_citations": {
+        "title": "伪随机曲线与虚假引用演示",
+        "description": "内置伪随机学习曲线、克隆曲线共享噪声、3 处虚假/错配参考文献，以及表格均值、比例和与公式矛盾。",
+        "tags": ["伪随机曲线", "共享噪声", "虚假引用", "表格算术"],
+    },
+    "02_image_duplication_and_llm_residue": {
+        "title": "图像复用与 AI 生成残留演示",
+        "description": "演示跨图翻转复用、白色隐藏提示词注入、大模型对话残留文本、未填占位符及失效图表引用。",
+        "tags": ["图像复用", "隐藏白字", "AI 残留", "占位符"],
+    },
+    "03_clean_control_paper": {
+        "title": "规范论文对照样本",
+        "description": "全部参考文献可联网核验、曲线独立平滑、表格计算准确并含 AI 声明，用于验证零高危误报。",
+        "tags": ["干净对照", "零高危误报"],
+    },
+}
+
 _BENCHMARK_CACHE: dict[str, Any] = {"key": None, "samples": []}
 
 
@@ -316,12 +334,15 @@ def list_benchmarks(repo_root: Path = REPO_ROOT) -> list[dict[str, Any]]:
         for pdf in sorted(examples_dir.glob("*.pdf")):
             if not pdf.is_file() or not re.fullmatch(r"[A-Za-z0-9_\-]+", pdf.stem):
                 continue
-            title, pages = _example_pdf_meta(pdf)
+            pdf_title, pages = _example_pdf_meta(pdf)
+            catalog = EXAMPLE_CATALOG.get(pdf.stem) or {}
             samples.append(
                 {
                     "id": f"example:{pdf.stem}",
                     "group": "内置演示样例",
-                    "title": title,
+                    "title": catalog.get("title") or pdf_title,
+                    "description": catalog.get("description", ""),
+                    "tags": list(catalog.get("tags") or []),
                     "path": f"examples/{pdf.name}",
                     "filename": pdf.name,
                     "pages": pages,
