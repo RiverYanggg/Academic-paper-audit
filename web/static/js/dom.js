@@ -1,6 +1,9 @@
 // XSS-safe DOM helpers, canonical academic product vocabulary, custom popovers,
-// inline+line-start evidence parser, and lightweight Markdown renderer.
-// All dynamic text flows exclusively through textContent.
+// inline+line-start evidence parser, and pure-DOM Markdown integration.
+// All dynamic text flows exclusively through textContent / createTextNode.
+import { renderMarkdown } from './markdown.js';
+
+export { renderMarkdown };
 
 export const h = (tag, attrs, ...kids) => {
   const [t, ...cls] = tag.split('.');
@@ -311,7 +314,50 @@ export function linkPagesInline(text, onPage) {
   });
 }
 
+export function stripDevTokens(text) {
+  let s = String(text || '');
+  // Remove parenthetical dev config hints like （tex:） / (gallery:) / (data:) / (--online)
+  s = s.replace(/[（(]\s*(?:tex|gallery|data|logs|code|pdf|cache)\s*[:：][^）)]*[）)]/gi, '');
+  s = s.replace(/[（(]\s*--[a-z0-9_-]+(?:\s+[^\s）)]+)?\s*[）)]/gi, '');
+  // Clean standalone technical file / flag names
+  s = s.replace(/\bsignals\.json\b/gi, '程序扫描结果');
+  s = s.replace(/\breview\.json\b/gi, 'AI 审读结果');
+  s = s.replace(/\bpreflight\.yaml\b/gi, '项目配置');
+  s = s.replace(/(?<!\S)(?:--online|--only\s+citation)(?!\S)/gi, '');
+  // Replace raw dot-delimited check IDs (e.g. figure.gallery, text.overlap, citation.verify) with friendly Chinese
+  for (const [cid, zh] of Object.entries(CHECK_ZH)) {
+    if (!cid.includes('.')) continue;
+    const escaped = cid.replace(/\./g, '\\.');
+    s = s.replace(new RegExp(`\\b${escaped}\\b`, 'g'), zh);
+  }
+  // Clean orphaned empty parens and duplicate spaces/punctuation
+  s = s.replace(/[（(]\s*[）)]/g, '');
+  s = s.replace(/\s{2,}/g, ' ').replace(/([，。；：])\s*([，。；])/g, '$1').trim();
+  return s;
+}
+
+const API_HOST_NAMES = {
+  'api.openalex.org': 'OpenAlex',
+  'api.semanticscholar.org': 'Semantic Scholar',
+  'api.crossref.org': 'Crossref',
+  'export.arxiv.org': 'arXiv',
+  'arxiv.org': 'arXiv',
+  'dblp.org': 'DBLP',
+  'dblp.uni-trier.de': 'DBLP',
+};
+
+export function humanApiHost(host) {
+  const clean = String(host || '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+  if (!clean) return '外部学术数据库';
+  if (API_HOST_NAMES[clean]) return API_HOST_NAMES[clean];
+  for (const [k, v] of Object.entries(API_HOST_NAMES)) {
+    if (clean.includes(k)) return v;
+  }
+  return clean.replace(/^api\./, '');
+}
+
 // Upgraded Evidence Parser: extracts BOTH line-start and inline 原文「...」, 对照「...」, 重算：...
+// and renders remaining narrative via pure-DOM renderMarkdown(..., { onPage, compact: true }).
 export function renderEvidence(text, keyOrOnPage, maybeOnPage) {
   const onPage = typeof keyOrOnPage === 'function' ? keyOrOnPage : maybeOnPage;
   const key = typeof keyOrOnPage === 'string' ? keyOrOnPage : null;
@@ -323,31 +369,34 @@ export function renderEvidence(text, keyOrOnPage, maybeOnPage) {
   const narrativeLines = [];
 
   // 1. Extract inline or line-start 原文「...」 / 对照「...」 blocks
-  let remaining = src.replace(/(原文|对照)「([\s\S]*?)」/g, (_, kind, body) => {
+  const remaining = src.replace(/(原文|对照)「([\s\S]*?)」/g, (_, kind, body) => {
     const clean = body.trim();
     if (clean) quotes.push({ kind: kind === '原文' ? 'quote' : 'ref', label: kind, body: clean });
     return '\n';
   });
 
-  // 2. Process remaining lines for 重算/复算 formulas vs clean narrative
+  // 2. Separate explicit 重算/复算 lines while preserving Markdown blocks (lists/tables/code)
   for (const rawLine of remaining.split('\n')) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const cm = line.match(/^(?:重算|复算|计算)\s*[:：]\s*(.+)$/);
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      if (narrativeLines.length && narrativeLines[narrativeLines.length - 1] !== '') narrativeLines.push('');
+      continue;
+    }
+    const cm = trimmed.match(/^(?:重算|复算|计算)\s*[:：]\s*(.+)$/);
     if (cm) {
       calcs.push(cm[1].trim());
       continue;
     }
-    // Check inline 重算：... after Chinese/English sentence terminator
-    const inlineCalc = line.match(/^(.+?[。；;])\s*(?:重算|复算)\s*[:：]\s*(.+)$/);
+    const inlineCalc = trimmed.match(/^(.+?[。；;])\s*(?:重算|复算)\s*[:：]\s*(.+)$/);
     if (inlineCalc) {
       narrativeLines.push(inlineCalc[1].trim());
       calcs.push(inlineCalc[2].trim());
       continue;
     }
-    narrativeLines.push(line);
+    narrativeLines.push(rawLine);
   }
 
+  const narrativeText = narrativeLines.join('\n').trim();
   return h('div.ev-box.ev-stack', key ? { dataset: { sk: 'ev:' + key } } : {},
     quotes.map(q =>
       h(q.kind === 'quote' ? 'div.ev-quote' : 'div.ev-ref',
@@ -357,73 +406,11 @@ export function renderEvidence(text, keyOrOnPage, maybeOnPage) {
       h('div.ev-calc',
         h('span.ev-lb', '复算'),
         h('code', c))),
-    narrativeLines.map(ln => h('p.ev-p', linkPagesInline(ln, onPage)))
+    narrativeText && renderMarkdown(narrativeText, { onPage, compact: true, autoStructure: true })
   );
 }
 
-// Lightweight XSS-safe Markdown renderer with clickable p.N / 第N页 links
+// Backward-compatible Markdown helper wrapping renderMarkdown
 export function md(src, onPage) {
-  const inline = t => String(t).split(/(\*\*[^*\n]+\*\*|`[^`\n]+`|\bp\.\s?\d+(?:[–-]\d+)?|第\s?\d+\s?页)/).map((s, idx) => {
-    if (!(idx % 2)) return s;
-    if (s.startsWith('**')) return h('strong', inline(s.slice(2, -2)));
-    if (s.startsWith('`')) return h('code', s.slice(1, -1));
-    const m = s.match(/\d+/);
-    if (onPage && m) return h('button.plink', { type: 'button', onclick: () => onPage(parseInt(m[0], 10)) }, s);
-    return s;
-  });
-
-  const out = [];
-  const L = String(src || '').split('\n');
-  let i = 0;
-  while (i < L.length) {
-    const l = L[i];
-    if (/^\s*```/.test(l)) {
-      const b = [];
-      while (++i < L.length && !/^\s*```/.test(L[i])) b.push(L[i]);
-      i++;
-      out.push(h('pre', b.join('\n')));
-      continue;
-    }
-    if (/^\s*\|.*\|\s*$/.test(l)) {
-      const R = [];
-      while (i < L.length && /^\s*\|.*\|\s*$/.test(L[i])) {
-        R.push(L[i++].trim().slice(1, -1).split('|').map(c => c.trim()));
-      }
-      const B = R.filter(r => !r.every(c => /^:?-+:?$/.test(c)));
-      out.push(h('div.tw', h('table', B.map((r, k) => h('tr', r.map(c => h(k || B.length === R.length ? 'td' : 'th', inline(c))))))));
-      continue;
-    }
-    const li = /^(\s*)([-*•]|\d+[.)、])\s+/;
-    if (li.test(l)) {
-      const ol = /^\s*\d/.test(l);
-      const K = [];
-      while (i < L.length && (li.test(L[i]) || (/^\s{2,}\S/.test(L[i]) && K.length))) {
-        const m = L[i].match(li);
-        if (m) K.push([m[1].length > 1, L[i].slice(m[0].length)]);
-        else K[K.length - 1][1] += ' ' + L[i].trim();
-        i++;
-      }
-      out.push(h(ol ? 'ol' : 'ul', K.map(([indent, txt]) => h('li' + (indent ? '.d' : ''), inline(txt)))));
-      continue;
-    }
-    if (/^>\s?/.test(l)) {
-      const b = [];
-      while (i < L.length && /^>\s?/.test(L[i])) b.push(L[i++].replace(/^>\s?/, ''));
-      out.push(h('blockquote', inline(b.join('\n'))));
-      continue;
-    }
-    if (/^#{1,5}\s/.test(l)) {
-      out.push(h('h4', inline(l.replace(/^#+\s/, ''))));
-      i++;
-      continue;
-    }
-    if (!l.trim() || /^\s*(---+|\*\*\*+)\s*$/.test(l)) {
-      i++;
-      continue;
-    }
-    const b = [l];
-    while (++i < L.length && L[i].trim() && !/^\s*(```|\||#{1,5}\s|>|[-*•]\s|\d+[.)、]\s)/.test(L[i])) b.push(L[i]);
-    out.push(h('p', inline(b.join('\n'))));
-  }
-  return out;
+  return renderMarkdown(src, { onPage });
 }

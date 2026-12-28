@@ -1,9 +1,10 @@
-// Printable / Save-to-PDF Report Sheet (#/jobs/:id/print) with canonical product labels.
+// Printable / Save-to-PDF Report Sheet (#/jobs/:id/print) with pure-DOM Markdown & canonical labels.
 import { api } from './api.js';
 import { topbar } from './chrome.js';
 import {
   CATEGORY_ZH, CERTAINTY_META, CHECK_ZH, SEV_META, SEV_ORDER, TRIAGE_META,
-  fmtDuration, h, humanHarness, humanMode, readinessMeta, render, set, sevLabel, when,
+  fmtDuration, h, humanHarness, humanMode, readinessMeta, render, renderEvidence,
+  renderMarkdown, set, sevLabel, stripDevTokens, when,
 } from './dom.js';
 
 export async function printView(jobId) {
@@ -53,7 +54,7 @@ export async function printView(jobId) {
 
       D.summary && [
         h('h2', '一、核查综述'),
-        h('p', { style: 'line-height:1.7' }, D.summary),
+        renderMarkdown(D.summary, { autoStructure: true }),
       ],
 
       h('h2', `二、问题明细（共 ${findings.length} 条）`),
@@ -73,27 +74,37 @@ export async function printView(jobId) {
                 tm && h('span.badge.' + tm.cls, tm.label),
                 h('span.grow'),
                 h('span.sub.xs', f.location || '—')),
-              h('h3', { style: 'margin-bottom:.32rem' }, f.title),
-              f.evidence && h('p.small', { style: 'white-space:pre-wrap;color:var(--ink-2);margin-bottom:.34rem' }, f.evidence),
-              f.action && h('p.xs', { style: 'margin-top:.2rem;color:#0a4835' }, h('b', '修改建议：'), f.action),
-              f.benign && h('p.xs.sub', { style: 'margin-top:.18rem' }, `可能的合理解释：${f.benign}`),
-              trInfo?.note && h('p.xs.sub', { style: 'margin-top:.22rem' }, `核对备注：${trInfo.note}`));
+              h('h3', { style: 'margin-bottom:.38rem' }, f.title),
+              f.evidence && h('div', { style: 'margin-bottom:.42rem' }, renderEvidence(f.evidence)),
+              f.action && h('div.ev-action', { style: 'margin-bottom:.32rem' },
+                h('b', '修改建议'),
+                renderMarkdown(f.action, { compact: true })),
+              f.benign && h('div.ev-benign',
+                h('b', '可能的合理解释：'),
+                renderMarkdown(f.benign, { compact: true })),
+              trInfo?.note && h('p.xs.sub', { style: 'margin-top:.28rem' }, `核对备注：${trInfo.note}`));
           }),
 
       calcs.length > 0 && [
         h('h2', `三、数据复算追溯（${calcs.length} 条）`),
-        h('ol', { style: 'padding-left:1.3em;margin:.4rem 0 0;font-size:.9rem;line-height:1.62' },
-          calcs.map(c => h('li', { style: 'margin-bottom:.42rem;white-space:pre-wrap' }, c))),
+        h('div.col', { style: 'gap:.55rem;margin-top:.45rem' },
+          calcs.map((c, idx) => h('div.print-card',
+            h('div.xs.faint.num', { style: 'margin-bottom:.25rem;font-weight:600' }, `复算 #${idx + 1}`),
+            renderMarkdown(c, { autoStructure: true, compact: true })))),
       ],
 
       h('h2', '四、覆盖范围与缺口说明'),
-      D.limitations && h('p.small', { style: 'margin-bottom:.5rem;white-space:pre-wrap' }, h('b', '覆盖局限与缺失材料：'), D.limitations),
-      D.fallback && h('p.small', { style: 'margin-bottom:.65rem;white-space:pre-wrap' }, h('b', '主动补查记录：'), D.fallback),
+      D.limitations && h('div', { style: 'margin-bottom:.65rem' },
+        h('h3', { style: 'margin-bottom:.25rem' }, '覆盖局限与缺失材料'),
+        renderMarkdown(stripDevTokens(D.limitations), { autoStructure: true, compact: true })),
+      D.fallback && h('div', { style: 'margin-bottom:.75rem' },
+        h('h3', { style: 'margin-bottom:.25rem' }, 'AI 主动补查记录'),
+        renderMarkdown(stripDevTokens(D.fallback), { autoStructure: true, compact: true })),
       gaps.length > 0
         ? [
             h('p.small', { style: 'font-weight:600;margin-bottom:.35rem' }, `未执行或未查全项（${gaps.length}/${checks.length}）：`),
             h('table.meta-t',
-              gaps.map(c => tr(CHECK_ZH[c.check] || c.name || c.check, c.note || '未覆盖'))),
+              gaps.map(c => tr(CHECK_ZH[c.check] || c.name || c.check, renderMarkdown(stripDevTokens(c.note || '未覆盖'), { compact: true })))),
           ]
         : h('p.sub.small', `全部 ${checks.length} 项检查均已完整覆盖。`),
 

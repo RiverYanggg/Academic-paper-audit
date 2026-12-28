@@ -1,16 +1,18 @@
-// Editorial Review Panels (In-Place State Architecture — Zero Destructive Re-renders):
+// Editorial Review Panels (In-Place State Architecture + Pure-DOM Markdown):
 // - buildExportMenu (custom popMenu)
 // - openRetryModal (clean mode/engine cards, zero CLI jargon)
-// - createFindingsPanel (collapsible 2-line summary, single-row filter bar + popMenu,
+// - createFindingsPanel (collapsible 2-line summary w/ Markdown expand, single-row filter bar,
 //   canonical severity pills, in-place card expand/collapse & 1-click triage pills)
-// - createCalculationsPanel (Pass/Mismatch auto-badged cards with target & page jump)
-// - createCoveragePanel (coverage scorecard, gaps-first layout, collapsed passed checks)
+// - createCalculationsPanel + summarizeCalculations (accurate anomaly classifier,
+//   1-line verdict, Tier 1 expanded anomalies w/ diff strip & action hints, Tier 2 compact passed list)
+// - createCoveragePanel + summarizeCoverage (1-line coverage verdict, clickable 1-row bibliography strip,
+//   Tier 1 deduplicated gap cards + collapsible AI fallback, Tier 2 grouped passed & optional extensions)
 import { Env, api, busy, modal, toast } from './api.js';
 import {
   CATEGORY_ZH, CERTAINTY_META, CHECK_ZH, MODE_LABEL, SEV_META, SEV_ORDER,
   TRIAGE_META, copyText, extractPageFromLocation, fmtDuration, h,
-  humanHarness, humanMode, linkPagesInline, popMenu, readinessMeta,
-  renderEvidence, set, sevLabel,
+  humanApiHost, humanHarness, humanMode, popMenu, readinessMeta,
+  renderEvidence, renderMarkdown, set, sevLabel, stripDevTokens,
 } from './dom.js';
 
 export function buildExportMenu(jobId) {
@@ -267,16 +269,30 @@ export function createFindingsPanel(actions) {
     const summaryText = String(D?.summary || '').trim();
     const isLong = summaryText.length > 78;
 
-    const textEl = summaryText
-      ? h('p.sum-text' + (summaryExpanded ? '' : '.clamped'), summaryText)
-      : null;
+    const summaryBodyHost = h('div');
+    const paintSummaryBody = () => {
+      if (!summaryText) {
+        set(summaryBodyHost);
+        return;
+      }
+      if (!summaryExpanded) {
+        set(summaryBodyHost, h('p.sum-text.clamped', summaryText));
+      } else {
+        set(summaryBodyHost, h('div.sum-text', renderMarkdown(summaryText, {
+          onPage: p => actions.goPage(p),
+          autoStructure: true,
+          compact: true,
+        })));
+      }
+    };
+    paintSummaryBody();
 
     const toggleBtn = isLong
       ? h('button.linkbtn.xs', {
           type: 'button',
           onclick: () => {
             summaryExpanded = !summaryExpanded;
-            textEl?.classList.toggle('clamped', !summaryExpanded);
+            paintSummaryBody();
             toggleBtn.textContent = summaryExpanded ? '收起 ▴' : '展开完整综述 ▾';
           },
         }, summaryExpanded ? '收起 ▴' : '展开完整综述 ▾')
@@ -297,6 +313,10 @@ export function createFindingsPanel(actions) {
             }, `${sevLabel(s)} ${countSev(s)}`)))
       : null;
 
+    const rdTone = (D?.job?.counts?.BLOCKER || 0) > 0 ? 'BLOCK'
+      : (D?.job?.counts?.HIGH || 0) > 0 ? 'HIGH'
+      : 'PASS';
+    sumBar.className = `sum-bar ${rdTone}`;
     set(sumBar,
       h('div.sum-head',
         h('span.badge.' + rd.cls, rd.label),
@@ -304,7 +324,7 @@ export function createFindingsPanel(actions) {
         h('span.faint.xs.num', `共 ${all.length} 条`),
         h('span.grow'),
         toggleBtn),
-      textEl,
+      summaryBodyHost,
       pillsWrap
     );
   }
@@ -385,6 +405,7 @@ export function createFindingsPanel(actions) {
     const idx = visibleFps.indexOf(fp);
     const statedPage = extractPageFromLocation(f.location, f.page);
     const draftNote = triageDrafts.has(fp) ? triageDrafts.get(fp) : (tr.note || '');
+    const onPage = p => actions.goPage(p);
 
     const saveTriageAction = async (nextStatus, nextNote, btn) => {
       await busy(btn, async () => {
@@ -473,18 +494,20 @@ export function createFindingsPanel(actions) {
         f.location ? `位置：${f.location}` : '',
         f.location && checkZh ? ' · ' : '',
         checkZh),
-      renderEvidence(f.evidence, p => actions.goPage(p)),
+      renderEvidence(f.evidence, onPage),
       f.repro && h('div.col', { style: 'gap:.28rem' },
         h('div.row', { style: 'justify-content:space-between' },
           h('span.faint.xs', { style: 'font-weight:600' }, '复现命令 / 脚本'),
           h('button.linkbtn.xs', { type: 'button', onclick: () => copyText(f.repro, toast, '已复制复现代码') }, '复制')),
         h('pre.repro-box', f.repro)),
       f.action && h('div.ev-action',
-        h('div.row', { style: 'justify-content:space-between;margin-bottom:.14rem' },
+        h('div.row', { style: 'justify-content:space-between;margin-bottom:.16rem' },
           h('b', { style: 'margin:0' }, '修改与核对建议'),
           h('button.linkbtn.xs', { type: 'button', onclick: () => copyText(f.action, toast, '已复制修改建议') }, '复制')),
-        h('div', f.action)),
-      f.benign && h('p.ev-benign', h('b', '可能的合理解释：'), f.benign),
+        renderMarkdown(f.action, { onPage, compact: true })),
+      f.benign && h('div.ev-benign',
+        h('b', '可能的合理解释：'),
+        renderMarkdown(f.benign, { onPage, compact: true })),
       h('div.tri-row',
         h('div.row.wrap', { style: 'justify-content:space-between' },
           h('span.faint.xs', { style: 'font-weight:600' }, '处置状态'),
@@ -598,7 +621,6 @@ export function createFindingsPanel(actions) {
 
     set(listEl, sorted.map(buildCard));
 
-    // Re-expand active card in-place if still visible
     if (state.sel && cardMap.has(state.sel)) {
       const entry = cardMap.get(state.sel);
       entry.card.classList.add('sel');
@@ -649,14 +671,30 @@ export function createFindingsPanel(actions) {
         btn.classList.toggle('on', btn.dataset.tri === status);
       });
     }
-    // Only re-filter if active triage filter now excludes this item
     if (state.triageF && state.triageF !== status) {
       rebuildList();
     }
   }
 
-  // Filter-safe reveal when clicking a highlight in the PDF:
-  // only clears the specific conflicting filter(s) if hidden
+  function setCategoryFilter(cat) {
+    const all = D?.findings || [];
+    const hasCat = all.some(f => f.category === cat);
+    state.sev = '';
+    state.cert = '';
+    state.onlyCorr = false;
+    state.triageF = '';
+    state.q = '';
+    searchIn.value = '';
+    state.cat = hasCat ? cat : '';
+    renderSummary();
+    syncFilterBtnLabel();
+    renderActiveFilterChips();
+    rebuildList();
+    root.scrollTop = 0;
+    return hasCat;
+  }
+
+  // Filter-safe reveal when clicking a highlight in the PDF
   function revealForFinding(fp) {
     if (cardMap.has(fp)) {
       select(fp, true);
@@ -719,6 +757,7 @@ export function createFindingsPanel(actions) {
     },
     select,
     updateTriageInPlace,
+    setCategoryFilter,
     revealForFinding,
     step,
     focusSearch() { searchIn.focus(); },
@@ -731,71 +770,210 @@ export function createFindingsPanel(actions) {
   };
 }
 
-// ------------------------------------------------------------------ Calculations Panel
-function parseCalcEntry(entry, idx) {
-  const s = String(entry || '').trim();
-  const isMismatch = /(不符|偏差|错误|矛盾|超出|少计|多计|错加粗|不一致|差异|mismatch|discrepanc|error)/i.test(s);
-  const isMatch = !isMismatch && /(一致|相符|通过|无误|吻合|match|verified)/i.test(s);
-  const page = extractPageFromLocation(s);
-  // Extract crisp identifier before "(" / "（" / "：" / ":", falling back to Table/Figure/Section/Abstract token
-  const beforeDelim = s.match(/^([^：:(（\n]{2,32}?)(?=\s*(?:\(|（|[：:]))/);
-  const namedRef = s.match(/^(?:(?:Table|Fig\.?|Figure|Section|Sec\.?|Eq\.?|Equation|Algorithm|Appendix|表|图)\s*[A-Za-z0-9.-]+|Abstract|摘要)/i);
+// ------------------------------------------------------------------ Action-First Calculations Engine
+const CALC_ACTION_HINTS = {
+  curve: '核查作图脚本与原始训练日志，确认未误用仿真/占位数据，必要时使用真实实验日志重绘图表。',
+  bold: '核对该列真实最优数值，修正错误的加粗标注，并同步复查正文“全面超越”类结论表述。',
+  sum: '核查比例归一化与原始分组计数，确保互斥分布求和为 100%（或在表注说明非互斥口径）。',
+  mean: '回查表格汇总脚本，修正表中均值，并同步更新摘要、正文及结论中的交叉引用数值。',
+  ratio: '核对正文声称的加速比/变化倍率与实测数据口径，修正夸大或计算不一致的表述。',
+  symbol: '统一符号表与正文/附录的记号定义，补齐未定义符号说明，避免同一符号多义复用。',
+  formula: '补全公式/定理成立的边界前提条件，并复核边界取值下的推导严谨性。',
+  numeric: '对照原始实验日志与制表脚本复核该项数值，并同步检查正文及图表中的引用。',
+};
+
+function extractCalcDiff(raw, kind) {
+  const pills = [];
+  if (kind === 'curve') {
+    const seedM = raw.match(/np\.random\.seed\(\s*\d+\s*\)/i);
+    if (seedM) pills.push({ label: '命中伪随机种子', val: seedM[0], delta: true });
+    const rM = raw.match(/(?:Pearson\s*)?r\s*=\s*([+-]?0\.999\d*|[+-]?1\.0+)/i);
+    if (rM) pills.push({ label: '二阶差分相关性', val: `r = ${rM[1]}`, delta: true });
+    return pills;
+  }
+
+  // Isolate the specific anomalous clause (when semicolon-separated passing rows precede the failing row)
+  const clauses = raw.split(/[；;]/).map(x => x.trim()).filter(Boolean);
+  const focus = clauses.find(c => /(?:不符|不一致|错误加粗|错加粗|偏差\s*[+-]?\d|delta\s*=|矛盾|误算)/i.test(c)) || raw;
+
+  if (kind === 'bold') {
+    const boldM = focus.match(/(?:错误加粗|错加粗)\s*[^=，。；)]*?=\s*([+-]?\d+(?:\.\d+)?)/i);
+    const bestM = focus.match(/max\s*=\s*([+-]?\d+(?:\.\d+)?)/i);
+    const deltaM = focus.match(/(?:delta\s*=|偏差)\s*(?:[^=，。；)）]*=\s*)?([+-]?\d+(?:\.\d+)?)/i);
+    if (boldM) pills.push({ label: '错误加粗', val: boldM[1], delta: false });
+    if (bestM) pills.push({ label: '实算最优', val: bestM[1], delta: false });
+    if (deltaM) pills.push({ label: '偏差', val: deltaM[1], delta: true });
+    return pills;
+  }
+
+  const printM = focus.match(/(?:文中印为|印为|印)\s*([+-]?\d+(?:\.\d+)?(?:%|x|倍)?)/i);
+  const printMutual = !printM && /印互斥分布/.test(focus);
+  const calcM = focus.match(/(?:mean|sum|ratio)\([^)]*\)\s*=\s*(?:[^=，。；(（]*=\s*)?([+-]?\d+(?:\.\d+)?(?:%|x)?)/i)
+    || focus.match(/实算\s*(?:max=)?([+-]?\d+(?:\.\d+)?(?:%|x)?)/i);
+  const deltaM = focus.match(/(?:偏差|delta\s*=)\s*(?:[^=，。；)）]*=\s*)?([+-]?\d+(?:\.\d+)?(?:%|x)?)/i);
+
+  if (printM) pills.push({ label: '原文印值', val: printM[1], delta: false });
+  else if (printMutual) pills.push({ label: '原文口径', val: '互斥分布 (100%)', delta: false });
+  if (calcM) pills.push({ label: '独立复算', val: calcM[1], delta: false });
+  if (deltaM) pills.push({ label: '偏差', val: deltaM[1], delta: true });
+  return pills;
+}
+
+function classifyCalculation(entry, idx) {
+  const raw = String(entry || '').trim();
+  const page = extractPageFromLocation(raw);
+
+  // Extract crisp identifier before "(" / "（" / "：" / ":"
+  const beforeDelim = raw.match(/^([^：:(（\n]{2,32}?)(?=\s*(?:\(|（|[：:]))/);
+  const namedRef = raw.match(/^(?:(?:Table|Fig\.?|Figure|Section|Sec\.?|Eq\.?|Equation|Algorithm|Appendix|表|图)\s*[A-Za-z0-9.-]+|Abstract|摘要)/i);
   const target = (beforeDelim ? beforeDelim[1] : (namedRef ? namedRef[0] : '')).trim() || `复算 #${idx + 1}`;
-  return { raw: s, status: isMismatch ? 'mismatch' : (isMatch ? 'match' : 'neutral'), target, page };
+
+  // 1. Curve fabrication / shared-noise signatures (even if trailing text says "与 signals.json 一致")
+  if (/np\.random\.seed|伪随机|共享噪声|克隆曲线|(?:Pearson\s*)?r\s*=\s*[+-]?0\.999/i.test(raw)) {
+    return {
+      raw,
+      target,
+      page,
+      status: 'anomaly',
+      kind: 'curve',
+      diffPills: extractCalcDiff(raw, 'curve'),
+      actionHint: CALC_ACTION_HINTS.curve,
+    };
+  }
+
+  // 2. Scrub benign rounding / neutral verification phrases before anomaly detection
+  const scrubbed = raw
+    .replace(/[（(][^（）()]*?(?:(?:在|满足)[^（）()]*?(?:舍入|精度)?(?:误差|容差)[^（）()]*?(?:内|一致)|computed before rounding)[^（）()]*?[）)]/gi, '')
+    .replace(/(?:在|满足)[^，。；]*?(?:舍入|精度)?(?:误差|容差)[^，。；]*?(?:内|一致)/g, '')
+    .replace(/跨表差值核验|差值核验|差值复算|差值绝对值|对应差值|无(?:误差|偏差|错误|矛盾)|未发现[^，。；]*?(?:不符|矛盾|异常|错误)|computed before rounding|与\s*signals\.json[^）)]*一致/gi, '');
+
+  const hasExplicitMismatch = /(?:不符|不一致|错误加粗|错加粗|误算|矛盾|少计|多计|超出|伪造|偏差\s*[+-]?\d|delta\s*=\s*-?\d|遗漏[^，。；]{0,16}前提|而非有效|全文无定义|实际记为|mismatch|discrepanc)/i.test(scrubbed);
+
+  if (hasExplicitMismatch) {
+    let kind = 'numeric';
+    if (/加粗/.test(raw)) kind = 'bold';
+    else if (/加速比|ratio|倍率|降幅/i.test(raw)) kind = 'ratio';
+    else if (/求和|互斥|分布|总和|sum\(/i.test(raw)) kind = 'sum';
+    else if (/均值|平均|mean\(/i.test(raw)) kind = 'mean';
+    else if (/符号|记为|无定义/.test(raw)) kind = 'symbol';
+    else if (/式\s*\(|公式|前提|下界/.test(raw)) kind = 'formula';
+
+    return {
+      raw,
+      target,
+      page,
+      status: 'anomaly',
+      kind,
+      diffPills: extractCalcDiff(raw, kind),
+      actionHint: CALC_ACTION_HINTS[kind] || CALC_ACTION_HINTS.numeric,
+    };
+  }
+
+  return {
+    raw,
+    target,
+    page,
+    status: 'pass',
+    kind: 'pass',
+    diffPills: [],
+    actionHint: '',
+  };
+}
+
+export function summarizeCalculations(calcs) {
+  const list = Array.isArray(calcs) ? calcs : [];
+  const items = list.map(classifyCalculation);
+  const anomalies = items.filter(x => x.status === 'anomaly');
+  const passed = items.filter(x => x.status !== 'anomaly');
+  return { total: items.length, items, anomalies, passed };
 }
 
 export function createCalculationsPanel(actions) {
   let D = null;
-  let filter = 'all'; // 'all' | 'mismatch' | 'match'
   const root = h('div.pane', { role: 'tabpanel' });
 
   function paint() {
-    const calcs = D?.calculations || [];
-    if (!calcs.length) {
+    const summary = summarizeCalculations(D?.calculations || []);
+    const onPage = p => actions.goPage(p);
+
+    if (!summary.total) {
       set(root,
-        h('div.note', '本次核查未记录独立的数据复算清单（例如快速体检、仅查参考文献或论文不含数值汇总表）。'),
-        h('p.sub.small', { style: 'margin-top:.6rem' }, '在深度审稿模式下，系统会逐表重算均值、比例之和与派生指标，并将结果展示于此。'));
+        h('div.calc-verdict',
+          h('div.row', { style: 'gap:.45rem' },
+            h('span.badge.muted', '无复算记录'),
+            h('b.small', '本次核查未生成独立的数据复算清单')),
+          h('p.sub.xs', { style: 'margin-top:.3rem' },
+            '在深度审稿模式下，系统会逐表重算均值、比例之和与派生指标；快速体检或无数值汇总表的稿件不会生成复算条目。')));
       return;
     }
 
-    const parsed = calcs.map(parseCalcEntry);
-    const mismatchN = parsed.filter(x => x.status === 'mismatch').length;
-    const matchN = parsed.filter(x => x.status === 'match').length;
-    const shown = parsed.filter(x => filter === 'all' || x.status === filter);
+    const { anomalies, passed, total } = summary;
+    const verdictEl = anomalies.length > 0
+      ? h('div.calc-verdict.has-anomaly',
+          h('b', `发现 ${anomalies.length} 项数值/图表复算异常，建议优先核对原表与绘图脚本`),
+          h('p',
+            passed.length > 0
+              ? `其余 ${passed.length} 项复算均一致并已默认折叠，可按需展开追溯算式。`
+              : '请逐项对照下方「原文印值 vs 独立复算」与处理建议，必要时点击「问 AI」继续深挖。'))
+      : h('div.calc-verdict',
+          h('b', `✓ 全部 ${total} 项表格与派生量复算均一致，无需修改`),
+          h('p', '所有核验项目均在原始精度或舍入容差内自洽；点击下方任意条目可展开详细算式。'));
 
-    const summaryBar = h('div.row.wrap', { style: 'justify-content:space-between;margin-bottom:.6rem;gap:.45rem' },
-      h('div.small.sub',
-        `共 ${parsed.length} 项数据复算`,
-        mismatchN > 0 ? ` · ${mismatchN} 项发现偏差` : '',
-        matchN > 0 ? ` · ${matchN} 项复算一致` : ''),
-      (mismatchN > 0 && matchN > 0) && h('div.chips',
-        [['all', `全部 ${parsed.length}`], ['mismatch', `仅看偏差 ${mismatchN}`], ['match', `一致 ${matchN}`]].map(([k, zh]) =>
-          h('button.chip' + (filter === k ? '.on' : ''), {
-            type: 'button',
-            onclick: () => { filter = k; paint(); },
-          }, zh)))
-    );
-
-    set(root,
-      summaryBar,
-      shown.map((item, idx) => {
-        const badge = item.status === 'mismatch'
-          ? h('span.badge.bad', '✕ 复算不符')
-          : item.status === 'match'
-            ? h('span.badge.ok', '✓ 复算一致')
-            : h('span.badge.info', `复算 #${idx + 1}`);
-
-        return h('article.calc-card' + (item.status !== 'neutral' ? '.' + item.status : ''),
+    // Tier 1: Expanded Anomalous Cards
+    const anomalySection = anomalies.length > 0 && h('section', { style: 'margin-top:.7rem' },
+      anomalies.map(item => {
+        const cleanRaw = stripDevTokens(item.raw);
+        const prompt = `请针对「${item.target}${item.page ? ` (p.${item.page})` : ''}」的复算异常进一步核实：原文印值与独立复算偏差的具体原因是什么？我应该如何修正原文表格/表述？\n\n复算记录：${cleanRaw.slice(0, 360)}`;
+        return h('article.calc-card.anomaly',
           h('div.calc-head',
             h('div.row.wrap', { style: 'gap:.4rem' },
-              badge,
-              h('b.small', item.target)),
-            h('div.row', { style: 'gap:.45rem' },
-              item.page && h('button.linkbtn.xs', { type: 'button', onclick: () => actions.goPage(item.page) }, `定位 p.${item.page}`),
+              h('span.calc-status.bad', '✕ 复算异常'),
+              h('span.calc-target', item.target)),
+            h('div.row', { style: 'gap:.42rem' },
+              item.page && h('button.linkbtn.xs', { type: 'button', onclick: () => onPage(item.page) }, `定位 p.${item.page}`),
+              h('button.btn.soft.xs', { type: 'button', onclick: () => actions.askWithPrompt?.(prompt) }, '问 AI'),
               h('button.linkbtn.xs', { type: 'button', onclick: () => copyText(item.raw, toast, '已复制复算记录') }, '复制'))),
-          h('div.calc-body', linkPagesInline(item.raw, p => actions.goPage(p))));
+          item.diffPills.length > 0 && h('div.calc-diff-strip',
+            item.diffPills.map((p, pIdx) => [
+              pIdx > 0 && !p.delta && h('span.calc-diff-arrow', '→'),
+              h('span.calc-diff-item' + (p.delta ? '.delta' : ''),
+                h('span', p.label),
+                h('b', p.val)),
+            ])),
+          h('div.calc-body', renderMarkdown(cleanRaw, { onPage, autoStructure: true, compact: true })),
+          item.actionHint && h('div.calc-action-hint',
+            h('b', '建议怎么处理：'),
+            h('span', item.actionHint))
+        );
       })
     );
+
+    // Tier 2: Passed Calculations — compact scannable rows inside <details class="calc-passed-group">
+    const passedSection = passed.length > 0 && h('details.calc-passed-group', { open: anomalies.length === 0 },
+      h('summary',
+        h('span', anomalies.length > 0
+          ? `✓ 已复算一致（${passed.length} 项）— 无需修改，点击展开追溯`
+          : `✓ 已核验一致明细（${passed.length} 项，点击单行展开算式）`),
+        h('span.faint.xs', '展开 / 收起')),
+      passed.map(item => {
+        const cleanRaw = stripDevTokens(item.raw);
+        const preview = cleanRaw.replace(/^[^：:(（\n]{2,32}(?:\s*[（(][^）)]*[）)])?\s*[：:]?\s*/, '').slice(0, 64);
+        return h('details.calc-pass-row',
+          h('summary',
+            h('span.calc-target', { style: 'font-size:.85rem;white-space:nowrap' }, item.target),
+            h('span.calc-pass-preview', preview + (cleanRaw.length > 64 ? '…' : '')),
+            item.page && h('button.linkbtn.xs', {
+              type: 'button',
+              onclick: e => { e.preventDefault(); e.stopPropagation(); onPage(item.page); },
+            }, `p.${item.page}`)),
+          h('div.calc-pass-body',
+            renderMarkdown(cleanRaw, { onPage, autoStructure: true, compact: true }),
+            h('div.row', { style: 'justify-content:flex-end;margin-top:.38rem' },
+              h('button.linkbtn.xs', { type: 'button', onclick: () => copyText(item.raw, toast, '已复制复算记录') }, '复制算式'))));
+      })
+    );
+
+    set(root, verdictEl, anomalySection, passedSection);
   }
 
   return {
@@ -807,34 +985,131 @@ export function createCalculationsPanel(actions) {
   };
 }
 
-// ------------------------------------------------------------------ Coverage & Gaps Panel
+// ------------------------------------------------------------------ Action-First Coverage Engine
+const OPTIONAL_CHECKS = new Set(['figure.gallery', 'text.overlap']);
+
+const CHECK_GROUPS = [
+  ['参考文献', c => c.startsWith('citation.')],
+  ['表格与统计', c => c.startsWith('numeric.')],
+  ['图表与曲线', c => c.startsWith('randomness.') || c.startsWith('figure.')],
+  ['正文与逻辑', c => c.startsWith('text.') || c.startsWith('logic.')],
+];
+
+function buildGapGuidance(check) {
+  const id = check.check || '';
+  const note = stripDevTokens(check.note || '');
+  if (id === 'citation.verify' || id === 'citation.retracted') {
+    if (/离线/.test(note)) {
+      return {
+        title: '离线模式下未执行参考文献联网核验',
+        detail: note || '本次以离线模式运行，未向外部学术数据库核对参考文献真实性。',
+        action: '建议开启「联网参考文献核验」重新核查，或人工抽查关键引文的作者、年份与 arXiv/DOI 编号。',
+        cta: 'retry',
+      };
+    }
+    if (/粘连|切开|切分|未能解析/.test(note)) {
+      return {
+        title: '部分参考文献版式粘连，未能完全自动切分',
+        detail: note,
+        action: '提交前请手动核对参考文献页粘连条目，或导出规范 .bib 文件对照作者与年份。',
+        cta: 'ai',
+      };
+    }
+    return {
+      title: `${CHECK_ZH[id] || check.name || '参考文献核验'}未完全覆盖`,
+      detail: note || '部分文献因接口限流或格式异常未能完成自动查证。',
+      action: '请核对下方未匹配条目，或稍后开启联网模式重跑。',
+      cta: 'ai',
+    };
+  }
+  return {
+    title: `${CHECK_ZH[id] || check.name || '核查项'}未完全覆盖`,
+    detail: note || '该项检查仅部分完成或执行受限。',
+    action: '请结合论文原稿与原始实验材料进行人工复核。',
+    cta: 'ai',
+  };
+}
+
+export function summarizeCoverage(D) {
+  const checks = D?.checks || [];
+  const okChecks = checks.filter(c => c.status === 'ok');
+  const optionalChecks = checks.filter(c => OPTIONAL_CHECKS.has(c.check) && c.status !== 'ok');
+  const rawActionable = checks.filter(c => !OPTIONAL_CHECKS.has(c.check) && c.status !== 'ok');
+
+  const citCheck = checks.find(c => c.check === 'citation.verify');
+  const citStats = citCheck?.stats || {};
+  const citUnresolved = (citStats.unverified_refs?.length || 0)
+    + (citStats.unparsed_refs?.length || 0)
+    + (citStats.id_unchecked_refs?.length || 0);
+
+  // Deduplicate identical notes (e.g. citation.retracted duplicating citation.verify's glued-ref warning,
+  // or logic.agent.note duplicating D.limitations)
+  const limClean = stripDevTokens(D?.limitations || '');
+  const gapCards = [];
+  const seenNotes = new Set();
+
+  for (const c of rawActionable) {
+    const cleanNote = stripDevTokens(c.note || '');
+    if (c.check === 'logic.agent' && limClean && cleanNote && limClean.slice(0, 60) === cleanNote.slice(0, 60)) {
+      continue; // Merged into the unified Limitations card below
+    }
+    if (cleanNote && seenNotes.has(cleanNote)) continue;
+    if (cleanNote) seenNotes.add(cleanNote);
+    gapCards.push({ id: c.check, ...buildGapGuidance(c) });
+  }
+
+  if (limClean) {
+    gapCards.push({
+      id: 'limitations',
+      title: '需您自行核对的材料边界与局限',
+      detail: limClean,
+      action: '以上内容超出单份 PDF 文件可见范围，投稿前请对照原始训练日志、源码与补充材料逐项确认。',
+      cta: 'ai',
+    });
+  }
+
+  // Actionable badge count for the right-pane 覆盖 tab:
+  // counts ONLY required non-ok checks (deduped) + unresolved citation gaps, NOT optional local-gallery skips.
+  const requiredNonOk = [];
+  const reqNotes = new Set();
+  for (const c of rawActionable) {
+    if (!c.required) continue;
+    const cn = stripDevTokens(c.note || '');
+    if (cn && reqNotes.has(cn)) continue;
+    if (cn) reqNotes.add(cn);
+    requiredNonOk.push(c);
+  }
+  const actionableCount = requiredNonOk.length + (requiredNonOk.some(c => c.check === 'citation.verify') ? 0 : (citUnresolved > 0 ? 1 : 0));
+
+  return {
+    totalChecks: checks.length,
+    okChecks,
+    optionalChecks,
+    gapCards,
+    actionableCount,
+    citCheck,
+    citStats,
+    fallbackText: stripDevTokens(D?.fallback || ''),
+  };
+}
+
+function formatSourceDownName(entry) {
+  const s = String(entry || '').trim();
+  if (!s) return '';
+  if (/[\u4e00-\u9fa5]/.test(s)) return s; // already human Chinese (e.g. "本地 DBLP 索引未安装")
+  return humanApiHost(s);
+}
+
 export function createCoveragePanel(actions) {
   let D = null;
   const root = h('div.pane', { role: 'tabpanel' });
 
-  const tickIcon = st => ({ ok: '✓', partial: '△', error: '✕', skipped: '–' }[st] || '○');
-
-  const renderCheck = c => {
-    const label = CHECK_ZH[c.check] || c.name || c.check;
-    return h('div.tick-row',
-      h('i.tick-icon.' + (c.status || 'skipped'), tickIcon(c.status)),
-      h('div',
-        h('div.row.wrap', { style: 'gap:.35rem' },
-          h('b', { title: c.check }, label),
-          c.required && c.status !== 'ok' && h('span.badge.warn', '关键项未查全')),
-        c.note && h('div.sub.xs', { style: 'margin-top:.16rem;line-height:1.5' }, c.note)),
-      h('div.faint.xs.num', { style: 'white-space:nowrap;text-align:right' },
-        c.finding_count > 0 ? `${c.finding_count} 处发现` : '',
-        c.seconds > 0 ? h('div', fmtDuration(c.seconds)) : null)
-    );
-  };
-
   const renderRefList = (key, items, badgeCls) => {
     if (!Array.isArray(items) || !items.length) return null;
     const label = CHECK_ZH[key] || key;
-    return h('details', { style: 'margin-top:.5rem' },
-      h('summary', { style: 'cursor:pointer;font-size:.86rem;font-weight:600' },
-        h('span.badge.' + badgeCls, { style: 'margin-right:.4rem' }, String(items.length)),
+    return h('details', { style: 'margin-top:.45rem' },
+      h('summary', { style: 'cursor:pointer;font-size:.84rem;font-weight:600' },
+        h('span.badge.' + badgeCls, { style: 'margin-right:.38rem' }, String(items.length)),
         label),
       items.map(r => {
         const txt = typeof r === 'string'
@@ -846,78 +1121,135 @@ export function createCoveragePanel(actions) {
 
   function paint() {
     if (!D) return;
-    const checks = D.checks || [];
-    const bad = checks.filter(c => c.status === 'error' || c.status === 'partial');
-    const skipped = checks.filter(c => c.status === 'skipped');
-    const ok = checks.filter(c => c.status === 'ok');
-    const gapTotal = bad.length + skipped.length;
-    const pct = checks.length ? Math.round((ok.length / checks.length) * 100) : 0;
+    const cov = summarizeCoverage(D);
+    const onPage = p => actions.goPage(p);
+    const pct = cov.totalChecks ? Math.round((cov.okChecks.length / cov.totalChecks) * 100) : 100;
 
-    const citCheck = checks.find(c => c.check === 'citation.verify');
-    const citStats = citCheck?.stats || {};
-    const hasCitDetail = citCheck && (
-      citStats.references != null
-      || citStats.sources_down?.length
-      || citStats.unverified_refs?.length
-      || citStats.unparsed_refs?.length
-      || citStats.id_unchecked_refs?.length
+    // 1. Top 1-Line Coverage Verdict + Plain-Chinese Guidance
+    const headline = cov.actionableCount > 0
+      ? `已完成 ${cov.okChecks.length} / ${cov.totalChecks} 项自动核查 · ${cov.actionableCount} 项需人工关注`
+      : cov.optionalChecks.length > 0
+        ? `全部关键核查已覆盖 · ${cov.optionalChecks.length} 项可选扩展未启用`
+        : `全部 ${cov.totalChecks} 项自动核查均已完整覆盖`;
+
+    const verdictEl = h('div.cov-verdict' + (cov.actionableCount > 0 ? '.has-gap' : ''),
+      h('div.row.wrap', { style: 'justify-content:space-between;gap:.4rem;margin-bottom:.35rem' },
+        h('b', headline),
+        h('span.faint.xs.num', `${pct}%`)),
+      h('div.bar', h('i', { style: `width:${pct}%` })),
+      h('p', '未覆盖不代表存在问题；请优先处理下方「需人工补查的盲区」，其余已完成项目已折叠归档。')
     );
 
-    const scoreCard = checks.length > 0 && h('div.cov-score',
-      h('div.grow',
-        h('div.row', { style: 'gap:.5rem;margin-bottom:.35rem' },
-          h('b', `已完成 ${ok.length} / ${checks.length} 项检查`),
-          gapTotal > 0
-            ? h('span.badge.warn', `${gapTotal} 项未覆盖`)
-            : h('span.badge.ok', '全部覆盖')),
-        h('div.bar', h('i', { style: `width:${pct}%` }))),
-      h('span.faint.small.num', `${pct}%`)
+    // 2. Compact 1-Row Bibliography Verification Strip
+    const cs = cov.citStats;
+    const hasCit = cov.citCheck && (cs.references != null || cs.verdicts || cs.sources_down?.length);
+    let citStrip = null;
+    if (hasCit) {
+      const verdicts = cs.verdicts || {};
+      const okCount = (verdicts.ok || 0) + (verdicts.web || 0);
+      const anomalyCount = Object.entries(verdicts)
+        .filter(([k]) => !['ok', 'web'].includes(k))
+        .reduce((acc, [, v]) => acc + Number(v || 0), 0);
+      const downHuman = (cs.sources_down || []).map(formatSourceDownName).filter(Boolean);
+      const hasCitFindings = (D.findings || []).some(f => f.category === 'citation');
+
+      citStrip = h('section.cov-cit-strip',
+        h('div.cov-cit-row',
+          h('div.row.wrap', { style: 'gap:.38rem' },
+            h('b', `参考文献核验${cs.references != null ? `（解析 ${cs.references} 条）` : ''}`),
+            okCount > 0 && h('span.badge.ok.num', `已核实 ${okCount}`),
+            anomalyCount > 0 && h('span.badge.warn.num', `需关注 ${anomalyCount}`)),
+          (hasCitFindings || anomalyCount > 0) && h('button.linkbtn.xs', {
+            type: 'button',
+            onclick: () => actions.jumpToCitationIssues?.(),
+          }, '去问题清单看文献问题 →')),
+        downHuman.length > 0 && h('p.faint.xs',
+          `部分外部库本次未响应或未配置：${downHuman.join('、')}（未命中不代表文献不存在）。`),
+        renderRefList('unverified_refs', cs.unverified_refs, 'warn'),
+        renderRefList('unparsed_refs', cs.unparsed_refs, 'warn'),
+        renderRefList('id_unchecked_refs', cs.id_unchecked_refs, 'info')
+      );
+    }
+
+    // 3. Tier 1: Actionable Gap Cards ("需人工补查的盲区")
+    const gapSection = cov.gapCards.length > 0 && h('section', { style: 'margin-top:.72rem' },
+      h('h3', { style: 'margin-bottom:.42rem;font-size:.9rem;color:var(--ink)' }, `需人工补查的盲区 (${cov.gapCards.length})`),
+      cov.gapCards.map(g => {
+        const aiPrompt = `请针对核查覆盖盲区「${g.title}」给我一份可操作的人工自查清单，说明投稿前应优先核对哪些具体内容：\n\n${g.detail.slice(0, 320)}`;
+        return h('article.cov-gap-card',
+          h('div.cov-gap-head',
+            h('b', g.title),
+            g.cta === 'retry'
+              ? h('button.btn.soft.xs', { type: 'button', onclick: () => actions.openRetry?.() }, '开启联网重跑')
+              : h('button.btn.soft.xs', { type: 'button', onclick: () => actions.askWithPrompt?.(aiPrompt) }, '问 AI 协助核对')),
+          renderMarkdown(g.detail, { onPage, autoStructure: true, compact: true }),
+          h('div.cov-gap-action',
+            h('b', '建议怎么处理：'),
+            h('span', g.action))
+        );
+      })
     );
 
-    const citCard = hasCitDetail && h('section.cit-card',
-      h('div.row.wrap', { style: 'justify-content:space-between;margin-bottom:.42rem' },
-        h('h3', CHECK_ZH['citation.verify'] || '参考文献核验详情'),
-        citStats.references != null && h('span.sub.xs.num', `共解析 ${citStats.references} 条`)),
-      citStats.verdicts && h('div.chips', { style: 'margin-bottom:.45rem' },
-        Object.entries(citStats.verdicts).map(([k, v]) =>
-          h('span.badge.muted.num', `${CHECK_ZH[k] || k}: ${v}`))),
-      citStats.sources_down?.length > 0 && h('div.note.warn.xs', { style: 'margin-bottom:.45rem' },
-        `${CHECK_ZH.sources_down}：${citStats.sources_down.join('、')}（接口限流不代表文献不存在，请人工核对）`),
-      renderRefList('unverified_refs', citStats.unverified_refs, 'warn'),
-      renderRefList('unparsed_refs', citStats.unparsed_refs, 'warn'),
-      renderRefList('id_unchecked_refs', citStats.id_unchecked_refs, 'info')
+    // 4. Calm Collapsible AI Fallback Card
+    const fallbackEl = cov.fallbackText && h('details.cov-fallback',
+      h('summary', '✓ AI 已主动补查部分程序盲区 — 点击展开补查详情 ▾'),
+      h('div.cov-fallback-body',
+        renderMarkdown(cov.fallbackText, { onPage, autoStructure: true, compact: true }))
     );
 
-    set(root,
-      scoreCard,
-      D.limitations && h('div.note.warn', { style: 'margin-bottom:.7rem' },
-        h('b', { style: 'display:block;margin-bottom:.2rem' }, '核查局限与缺失材料'),
-        h('div', { style: 'white-space:pre-wrap' }, linkPagesInline(D.limitations, p => actions.goPage(p)))),
-      D.fallback && h('div.note.info', { style: 'margin-bottom:.75rem' },
-        h('b', { style: 'display:block;margin-bottom:.2rem' }, 'AI 主动补查记录'),
-        h('div', { style: 'white-space:pre-wrap' }, linkPagesInline(D.fallback, p => actions.goPage(p)))),
-      bad.length > 0 && h('section', { style: 'margin-bottom:.95rem' },
-        h('h3', { style: 'margin-bottom:.3rem;color:var(--sev-high)' }, `未查全 / 异常检查 (${bad.length})`),
-        bad.map(renderCheck)),
-      skipped.length > 0 && h('section', { style: 'margin-bottom:.95rem' },
-        h('h3', { style: 'margin-bottom:.3rem;color:var(--sub)' }, `未执行 / 跳过检查 (${skipped.length})`),
-        skipped.map(renderCheck)),
-      citCard,
-      ok.length > 0 && h('details.cov-passed',
-        h('summary', `查看全部 ${ok.length} 项已完成检查 ▾`),
-        h('div', { style: 'margin-top:.45rem' }, ok.map(renderCheck))),
-      h('div.note.small', { style: 'margin-top:.9rem' },
-        h('b', { style: 'display:block;margin-bottom:.22rem' }, '单文件核查边界说明'),
-        h('ul', { style: 'margin:0;padding-left:1.25em' },
-          [
-            '本工具仅分析提交的 PDF 原稿，无法直接验证未附上的原始实验日志、训练代码与补充材料。',
-            '未执行或未查全的项目绝不视作“通过”，请结合上述缺口清单人工复核。',
-            '跨论文查重与微观图像细微拼接建议配合专业查重与图像取证工具使用。',
-          ].map(t => h('li', t)))),
-      D.log_tail?.length > 0 && h('details.log-details',
-        h('summary', h('span.grow', '查看底层执行日志'), h('span.faint.xs', '展开 ▾')),
-        h('pre.log-box', Array.isArray(D.log_tail) ? D.log_tail.join('\n') : String(D.log_tail)))
+    // 5. Tier 2: Collapsed Passed Checks grouped into 4 clean Chinese categories (zero raw IDs!)
+    const passedGroups = CHECK_GROUPS.map(([groupTitle, matchFn]) => {
+      const items = cov.okChecks.filter(c => matchFn(c.check || ''));
+      return items.length ? { groupTitle, items } : null;
+    }).filter(Boolean);
+    const matchedIds = new Set(passedGroups.flatMap(g => g.items.map(c => c.check)));
+    const otherOk = cov.okChecks.filter(c => !matchedIds.has(c.check));
+    if (otherOk.length) passedGroups.push({ groupTitle: '其他核查', items: otherOk });
+
+    const passedEl = cov.okChecks.length > 0 && h('details.cov-passed',
+      h('summary', `✓ 已自动完成核查（${cov.okChecks.length} 项）▾`),
+      h('div.col', { style: 'gap:.6rem;margin-top:.55rem' },
+        passedGroups.map(g =>
+          h('div.cov-group',
+            h('div.cov-group-title', `${g.groupTitle} (${g.items.length})`),
+            g.items.map(c => {
+              const label = CHECK_ZH[c.check] || c.name || '已完成核查项';
+              const cleanNote = stripDevTokens(c.note || '');
+              return h('div.tick-row',
+                h('i.tick-icon.ok', '✓'),
+                h('div',
+                  h('span', label),
+                  cleanNote && h('div.sub.xs', { style: 'margin-top:.12rem' }, cleanNote)),
+                h('div.faint.xs.num', { style: 'white-space:nowrap;text-align:right' },
+                  c.finding_count > 0 ? `${c.finding_count} 处发现` : '',
+                  c.seconds > 0 ? h('div', fmtDuration(c.seconds)) : null));
+            }))))
     );
+
+    // 6. Tier 2: Collapsed Optional Extensions (figure.gallery / text.overlap) + single-PDF boundary
+    const optionalEl = h('details.cov-optional',
+      h('summary',
+        cov.optionalChecks.length > 0
+          ? `未启用的可选扩展（${cov.optionalChecks.length} 项，如本地图库 / 全网查重）与核查边界 ▾`
+          : '单文件核查边界说明 ▾'),
+      h('div.col', { style: 'gap:.45rem;margin-top:.5rem' },
+        cov.optionalChecks.map(c =>
+          h('div.tick-row',
+            h('i.tick-icon.skipped', '–'),
+            h('div',
+              h('b.small', CHECK_ZH[c.check] || c.name || '可选扩展'),
+              h('div.sub.xs', stripDevTokens(c.note || '未配置本地扩展库；全网跨论文查重请使用 iThenticate 或 Turnitin。'))),
+            h('span.faint.xs', '可选'))),
+        h('p.sub.xs', { style: 'line-height:1.58;margin-top:.2rem' },
+          '说明：本工具仅基于您上传的单份 PDF 原稿进行审阅，无法直接访问未附上的原始实验日志、训练代码或外部付费查重库；全网跨论文查重请配合 iThenticate / Turnitin。'))
+    );
+
+    // 7. Collapsed raw log
+    const logEl = D.log_tail?.length > 0 && h('details.log-details',
+      h('summary', h('span.grow', '查看底层执行日志'), h('span.faint.xs', '展开 ▾')),
+      h('pre.log-box', Array.isArray(D.log_tail) ? D.log_tail.join('\n') : String(D.log_tail)));
+
+    set(root, verdictEl, citStrip, gapSection, fallbackEl, passedEl, optionalEl, logEl);
   }
 
   return {

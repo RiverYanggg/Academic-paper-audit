@@ -1,13 +1,14 @@
 // Editorial Follow-up Q&A Chat linked to current job, finding chip, and PDF page jumps.
-// Uses incremental in-place DOM updates during streaming so scroll position never jumps.
+// Uses pure-DOM renderMarkdown for AI replies and incremental in-place streaming updates.
 import { api, busy, toast } from './api.js';
-import { SEV_META, h, md, set, sevLabel } from './dom.js';
+import { SEV_META, h, renderMarkdown, set, sevLabel } from './dom.js';
 
 export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
   let messages = [];
   let available = true;
   let about = null;
   let loaded = false;
+  let loadPromise = null;
   let dead = false;
   let timer = null;
   let lastSig = '';
@@ -66,10 +67,10 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
     const bad = m.state === 'failed';
     node.className = 'ai' + (bad ? ' bad' : '');
     if (m.state === 'done') {
-      set(node, md(m.text || '（无回复内容）', goPage));
+      set(node, renderMarkdown(m.text || '（无回复内容）', { onPage: goPage, compact: true }));
     } else if (m.state === 'running') {
       set(node,
-        m.text ? md(m.text, goPage) : null,
+        m.text ? renderMarkdown(m.text, { onPage: goPage, compact: true }) : null,
         (m.act || !m.text) && h('div.act', m.act || '正在查阅论文与核查报告…'));
     } else {
       set(node,
@@ -134,12 +135,10 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
       // Incremental in-place update when only the tail message changed
       const existingNodes = log.querySelectorAll(':scope > .me, :scope > .ai');
       if (renderedCount > 0 && existingNodes.length === renderedCount && messages.length >= renderedCount) {
-        // Patch the previously-last message (e.g. streaming assistant reply)
         const lastIdx = renderedCount - 1;
         if (messages[lastIdx]?.role !== 'user') {
           patchAssistantNode(existingNodes[lastIdx], messages[lastIdx], lastIdx);
         }
-        // Append any brand new messages
         for (let i = renderedCount; i < messages.length; i++) {
           log.append(buildMessageNode(messages[i], i));
         }
@@ -225,23 +224,52 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
     }
   };
 
+  async function ensureLoaded() {
+    if (loaded) return;
+    if (loadPromise) return loadPromise;
+    loadPromise = (async () => {
+      try {
+        const res = await api(`/jobs/${encodeURIComponent(jobId)}/chat`);
+        ingest(res);
+      } catch (e) {
+        available = false;
+        toast(e.message, true);
+      } finally {
+        loadPromise = null;
+      }
+    })();
+    return loadPromise;
+  }
+
   return {
     el,
     async open(finding) {
       if (finding !== undefined) about = finding;
-      if (!loaded) {
-        try {
-          const res = await api(`/jobs/${encodeURIComponent(jobId)}/chat`);
-          ingest(res);
-        } catch (e) {
-          available = false;
-          toast(e.message, true);
-        }
-      }
+      paint(true);
+      await ensureLoaded();
       paint(true);
       poll();
       if (available && matchMedia('(min-width:961px)').matches) {
         ta.focus({ preventScroll: true });
+      }
+    },
+    async openWithPrompt(prefillText) {
+      about = null;
+      const text = String(prefillText || '').trim();
+      if (text) ta.value = text;
+      paint(true);
+      autoGrow();
+      if (available) {
+        ta.focus({ preventScroll: true });
+        if (ta.setSelectionRange) ta.setSelectionRange(ta.value.length, ta.value.length);
+      }
+      await ensureLoaded();
+      if (available && text && !ta.value.trim()) ta.value = text;
+      paint(true);
+      poll();
+      if (available) {
+        ta.focus({ preventScroll: true });
+        if (ta.setSelectionRange) ta.setSelectionRange(ta.value.length, ta.value.length);
       }
     },
     destroy() {

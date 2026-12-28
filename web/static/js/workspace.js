@@ -1,6 +1,7 @@
 // Split-Pane Audit Workspace (#/jobs/:id[/:tab]):
 // - Mounted ONCE: slim 52px .ws-head, .ws-body, continuous-scroll PDF studio,
-//   persistent 4-tab .tabs bar, and pre-mounted panels toggled in-place.
+//   3-tier .ws-tabbar (Primary 问题清单 | Secondary 复算 & 覆盖 | Right-aligned ✦ 追问 AI),
+//   and pre-mounted panels toggled in-place.
 // - Calm dynamic Running stepper (4 steps for full, 3 for rule/citation) with
 //   accurate queue_ahead copy, collapsed raw logs, and in-place SSE patching.
 import { api, busy, loadEnv, modal, subscribeJobEvents, toast } from './api.js';
@@ -12,7 +13,7 @@ import {
 } from './dom.js';
 import {
   buildExportMenu, createCalculationsPanel, createCoveragePanel,
-  createFindingsPanel, openRetryModal,
+  createFindingsPanel, openRetryModal, summarizeCalculations, summarizeCoverage,
 } from './panels.js';
 import { createViewer } from './viewer.js';
 
@@ -98,28 +99,68 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     },
   });
 
-  // Persistent 4-tab bar (fit 430px cleanly with zero overflow)
-  const tabDefs = [
-    ['findings', '问题'],
-    ['calculations', '复算'],
-    ['coverage', '覆盖'],
-    ['chat', '追问 AI'],
-  ];
-  const tabBtns = new Map();
-  const tabBadges = new Map();
-  const tabBar = h('div.tabs', { role: 'tablist', hidden: true },
-    tabDefs.map(([k, zh]) => {
-      const badge = k === 'chat' ? null : h('i', '0');
-      const btn = h('button', {
-        type: 'button',
-        role: 'tab',
-        'aria-selected': String(tab === k),
-        onclick: () => switchTab(k),
-      }, zh, badge);
-      tabBtns.set(k, btn);
-      if (badge) tabBadges.set(k, badge);
-      return btn;
-    }));
+  // 3-Tier Right-Pane Header (.ws-tabbar):
+  // Primary (问题清单) | Divider (.tab-sep) | Secondary (复算, 覆盖) | Right-Aligned Utility Pill (✦ 追问 AI)
+  const findingsBadge = h('i', '0');
+  const findingsBtn = h('button.tab-primary', {
+    type: 'button',
+    role: 'tab',
+    'aria-selected': String(tab === 'findings'),
+    onclick: () => switchTab('findings'),
+  }, '问题清单', findingsBadge);
+
+  const calcBadge = h('i', { hidden: true });
+  const calcBtn = h('button.tab-secondary', {
+    type: 'button',
+    role: 'tab',
+    'aria-selected': String(tab === 'calculations'),
+    onclick: () => switchTab('calculations'),
+  }, '复算', calcBadge);
+
+  const covBadge = h('i', { hidden: true });
+  const covBtn = h('button.tab-secondary', {
+    type: 'button',
+    role: 'tab',
+    'aria-selected': String(tab === 'coverage'),
+    onclick: () => switchTab('coverage'),
+  }, '覆盖', covBadge);
+
+  const chatBtn = h('button.tab-ai-pill', {
+    type: 'button',
+    role: 'tab',
+    'aria-selected': String(tab === 'chat'),
+    onclick: () => switchTab('chat'),
+  }, '✦ 追问 AI');
+
+  const tabBtns = new Map([
+    ['findings', findingsBtn],
+    ['calculations', calcBtn],
+    ['coverage', covBtn],
+    ['chat', chatBtn],
+  ]);
+
+  const tabBar = h('div.ws-tabbar', { role: 'tablist', hidden: true },
+    findingsBtn,
+    h('span.tab-sep', { 'aria-hidden': 'true' }),
+    calcBtn,
+    covBtn,
+    chatBtn
+  );
+
+  const askWithPrompt = promptText => {
+    switchTab('chat', true);
+    chat.openWithPrompt(promptText);
+  };
+
+  const jumpToCitationIssues = () => {
+    switchTab('findings');
+    const hasCat = findingsPanel.setCategoryFilter('citation');
+    if (!hasCat) toast('当前问题清单中暂无参考文献类问题');
+  };
+
+  const openRetry = () => {
+    if (D?.job) openRetryModal(D.job, () => loadFull());
+  };
 
   // Pre-mounted panels inside .side-body
   const findingsPanel = createFindingsPanel({
@@ -139,7 +180,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     },
     onStepState: (curIdx, total) => viewer.setStepState(curIdx, total),
     askAbout: f => {
-      switchTab('chat');
+      switchTab('chat', true);
       chat.open(f);
     },
     saveTriage: async (fp, status, note) => {
@@ -153,10 +194,14 @@ export async function workspaceView(jobId, initialTab = 'findings') {
 
   const calcsPanel = createCalculationsPanel({
     goPage: p => viewer.goToPage(p, true),
+    askWithPrompt,
   });
 
   const covPanel = createCoveragePanel({
     goPage: p => viewer.goToPage(p, true),
+    jumpToCitationIssues,
+    openRetry,
+    askWithPrompt,
   });
 
   const chat = createChat(jobId, {
@@ -256,7 +301,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
   }
   paintMobileSwitch();
 
-  function switchTab(next) {
+  function switchTab(next, skipChatOpen = false) {
     tab = next;
     const suffix = tab === 'findings' ? '' : '/' + tab;
     history.replaceState(null, '', `#/jobs/${encodeURIComponent(jobId)}${suffix}`);
@@ -267,7 +312,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     calcsPanel.el.hidden = tab !== 'calculations';
     covPanel.el.hidden = tab !== 'coverage';
     chat.el.hidden = tab !== 'chat';
-    if (tab === 'chat') chat.open();
+    if (tab === 'chat' && !skipChatOpen) chat.open();
   }
 
   const confirmDelete = () => {
@@ -326,7 +371,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     moreMenu = popMenu(moreBtn, close => [
       !running && h('button.pop-item', {
         type: 'button',
-        onclick: () => { close(); openRetryModal(j, () => loadFull()); },
+        onclick: () => { close(); openRetry(); },
       }, h('span', '重新核查 / 切换引擎')),
       !running && h('div.pop-div'),
       h('button.pop-item.danger', {
@@ -358,7 +403,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
           }, '取消任务')
         : (!hasReport && h('button.btn.pri.sm', {
             type: 'button',
-            onclick: () => openRetryModal(j, () => loadFull()),
+            onclick: openRetry,
           }, '重新核查')),
       moreMenu.wrap
     );
@@ -377,10 +422,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
           h('p.small', { style: 'white-space:pre-wrap' },
             j.error || (isCancel ? '任务在完成前被手动停止。' : '运行过程中遇到异常，可重试或切换其他审稿引擎。'))),
         h('div.row.wrap',
-          h('button.btn.pri', {
-            type: 'button',
-            onclick: () => openRetryModal(j, () => loadFull()),
-          }, '重试 / 切换引擎'),
+          h('button.btn.pri', { type: 'button', onclick: openRetry }, '重试 / 切换引擎'),
           j.has_signals && h('button.btn.soft', {
             type: 'button',
             onclick: e => busy(e.target, async () => {
@@ -395,6 +437,44 @@ export async function workspaceView(jobId, initialTab = 'findings') {
           h('pre.log-box', logs || '暂无日志输出'))
       )
     );
+  }
+
+  function syncTabBadges() {
+    const findings = D?.findings || [];
+    const blockerN = findings.filter(f => f.severity === 'BLOCKER').length;
+    const highN = findings.filter(f => f.severity === 'HIGH').length;
+    findingsBadge.textContent = String(findings.length);
+    findingsBadge.className = blockerN > 0 ? 'bad' : highN > 0 ? 'warn' : 'ok';
+
+    // Secondary tab 1: 复算 — alert badge ONLY on genuine anomalies; quiet ✓ when all pass
+    const calcSum = summarizeCalculations(D?.calculations || []);
+    if (calcSum.anomalies.length > 0) {
+      calcBadge.hidden = false;
+      calcBadge.className = 'bad';
+      calcBadge.textContent = String(calcSum.anomalies.length);
+    } else if (calcSum.total > 0) {
+      calcBadge.hidden = false;
+      calcBadge.className = 'tab-ok';
+      calcBadge.textContent = '✓';
+    } else {
+      calcBadge.hidden = true;
+      calcBadge.textContent = '';
+    }
+
+    // Secondary tab 2: 覆盖 — alert badge ONLY on actionable required gaps; quiet ✓ when clean
+    const covSum = summarizeCoverage(D);
+    if (covSum.actionableCount > 0) {
+      covBadge.hidden = false;
+      covBadge.className = 'warn';
+      covBadge.textContent = String(covSum.actionableCount);
+    } else if (covSum.totalChecks > 0) {
+      covBadge.hidden = false;
+      covBadge.className = 'tab-ok';
+      covBadge.textContent = '✓';
+    } else {
+      covBadge.hidden = true;
+      covBadge.textContent = '';
+    }
   }
 
   function syncSide() {
@@ -429,27 +509,9 @@ export async function workspaceView(jobId, initialTab = 'findings') {
       return;
     }
 
-    // Report ready: show 4 compact tabs & update badge counts in-place
     failedPane.hidden = true;
     tabBar.hidden = false;
-
-    const findingsN = (D.findings || []).length;
-    const highN = (D.findings || []).filter(f => ['BLOCKER', 'HIGH'].includes(f.severity)).length;
-    const calcsN = (D.calculations || []).length;
-    const gapsN = (D.checks || []).filter(c => c.status !== 'ok').length;
-
-    const fBadge = tabBadges.get('findings');
-    if (fBadge) {
-      fBadge.textContent = String(findingsN);
-      fBadge.className = highN > 0 ? 'warn' : 'ok';
-    }
-    const cBadge = tabBadges.get('calculations');
-    if (cBadge) cBadge.textContent = String(calcsN);
-    const gBadge = tabBadges.get('coverage');
-    if (gBadge) {
-      gBadge.textContent = String(gapsN);
-      gBadge.className = gapsN > 0 ? 'warn' : 'ok';
-    }
+    syncTabBadges();
 
     findingsPanel.update(D);
     calcsPanel.update(D);
@@ -599,7 +661,6 @@ function createRunningController({ onPickLive }) {
   const liveListEl = h('div');
 
   const logPre = h('pre.log-box', '等待进程输出日志…');
-  // Collapsed by default so non-technical researchers see calm progress, not a terminal wall
   const logBox = h('details.log-details', { open: false },
     h('summary', h('span.grow', '查看底层日志'), h('span.faint.xs', '展开 ▾')),
     logPre
@@ -687,7 +748,6 @@ function createRunningController({ onPickLive }) {
     const started = pg.started || j.started || j.created;
     if (started) setElapsed(Math.max(0, Math.floor(Date.now() / 1000 - started)));
 
-    // Dynamic stepper (rebuilt only if mode changes, else classes mutated in-place)
     if (lastStepperMode !== mode) {
       lastStepperMode = mode;
       set(stepperEl, stages.map(([, label], idx) => h('div.step-node', `${idx + 1}. ${label}`)));
@@ -697,7 +757,6 @@ function createRunningController({ onPickLive }) {
       node.classList.toggle('now', idx === curIdx);
     });
 
-    // Program checks checklist (in-place update when steps change)
     if (steps.length > 0) {
       checkBox.hidden = false;
       checkDot.className = 'dot ' + (doneSteps === steps.length ? 'ok' : 'spin');
