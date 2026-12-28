@@ -332,8 +332,8 @@ def _fallback_text_refs(paper) -> list[tuple[int, str]]:
 def split_pdf_refs(paper) -> list[tuple[int, str]]:
     res = _split_pdf_refs_layout(paper)
     est = estimate_ref_count(paper)
-    has_glued = any(len(t) > 900 for _, t in res)
-    if not res or (len(res) < 3 and est >= 6) or (est >= 6 and (has_glued or len(res) + 2 < est)):
+    has_glued = any(len(t) > 900 or len(re.findall(r"(?:^|\s)\[\d{1,3}\]\s+[A-Z]", t)) >= 2 for _, t in res)
+    if not res or (len(res) < 3 and est >= 6) or (est >= 6 and (has_glued or len(res) + 1 < est)):
         fb = _fallback_text_refs(paper)
         if len(fb) > len(res):
             return fb
