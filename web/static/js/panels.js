@@ -3,10 +3,9 @@
 // - openRetryModal (clean mode/engine cards, zero CLI jargon)
 // - createFindingsPanel (collapsible 2-line summary w/ Markdown expand, single-row filter bar,
 //   canonical severity pills, in-place card expand/collapse & 1-click triage pills)
-// - createCalculationsPanel + summarizeCalculations (accurate anomaly classifier,
-//   1-line verdict, Tier 1 expanded anomalies w/ diff strip & action hints, Tier 2 compact passed list)
-// - createCoveragePanel + summarizeCoverage (1-line coverage verdict, clickable 1-row bibliography strip,
-//   Tier 1 deduplicated gap cards + collapsible AI fallback, Tier 2 grouped passed & optional extensions)
+// - createAuditDetailsPanel + summarizeCalculations + summarizeCoverage:
+//   Unified progressive-disclosure「核查明细」panel (Top 2-KPI hero strip,
+//   Section 1 需人工补查的盲区, Section 2 数值验算底稿, Section 3 完整检查清单与留档)
 import { Env, api, busy, modal, toast } from './api.js';
 import {
   CATEGORY_ZH, CERTAINTY_META, CHECK_ZH, MODE_LABEL, SEV_META, SEV_ORDER,
@@ -589,7 +588,7 @@ export function createFindingsPanel(actions) {
     visibleFps = sorted.map(f => f.fingerprint);
 
     if (all.length === 0) {
-      set(listEl, h('div.note.ok', '本次核查未检出需要关注的问题。未报问题不代表零风险，请查看「覆盖」确认实际核查范围。'));
+      set(listEl, h('div.note.ok', '本次核查未检出需要关注的问题。未报问题不代表零风险，请查看「核查明细」确认检查范围与核查盲区。'));
       actions.onStepState?.(-1, 0);
       return;
     }
@@ -934,110 +933,7 @@ export function summarizeCalculations(calcs) {
   return { total: items.length, items, anomalies, uncertains, passed };
 }
 
-export function createCalculationsPanel(actions) {
-  let D = null;
-  const root = h('div.pane', { role: 'tabpanel' });
-
-  function paint() {
-    const summary = summarizeCalculations(D?.calculations || []);
-    const onPage = p => actions.goPage(p);
-
-    if (!summary.total) {
-      set(root,
-        h('div.calc-verdict',
-          h('div.row', { style: 'gap:.45rem' },
-            h('span.badge.muted', '无复算记录'),
-            h('b.small', '本次核查未生成独立的数据复算清单')),
-          h('p.sub.xs', { style: 'margin-top:.3rem' },
-            '在深度审稿模式下，系统会逐表重算均值、比例之和与派生指标；快速体检或无数值汇总表的稿件不会生成复算条目。')));
-      return;
-    }
-
-    const { anomalies, uncertains, passed, total } = summary;
-    const attention = [...anomalies, ...uncertains];
-    const verdictEl = anomalies.length > 0
-      ? h('div.calc-verdict.has-anomaly',
-          h('b', `发现 ${anomalies.length} 项复算不符${uncertains.length ? `（另有 ${uncertains.length} 项存疑）` : ''}，建议优先核对原表与绘图脚本`),
-          h('p',
-            passed.length > 0
-              ? `其余 ${passed.length} 项复算均一致并已默认折叠，可按需展开追溯算式。`
-              : '请逐项对照下方「原文印值 vs 独立复算」与处理建议，必要时点击「问 AI」继续深挖。'))
-      : uncertains.length > 0
-        ? h('div.calc-verdict.has-uncertain',
-            h('b', `有 ${uncertains.length} 项复算存疑（其余 ${passed.length} 项一致）`),
-            h('p', '存疑项通常因缺少原始数据或有效数字精度不足导致，建议补充数据后复核。'))
-        : h('div.calc-verdict',
-            h('b', `✓ 全部 ${total} 项表格与派生量复算均一致，无需修改`),
-            h('p', '所有核验项目均在原始精度或舍入容差内自洽；点击下方任意条目可展开详细算式。'));
-
-    // Tier 1: Expanded Anomalous & Uncertain Cards
-    const anomalySection = attention.length > 0 && h('section', { style: 'margin-top:.7rem' },
-      attention.map(item => {
-        const isUncertain = item.status === 'uncertain';
-        const cleanRaw = stripDevTokens(item.raw);
-        const prompt = `请针对「${item.target}${item.page ? ` (p.${item.page})` : ''}」的复算${isUncertain ? '存疑' : '不符'}进一步核实：原文印值与独立复算偏差的具体原因是什么？我应该如何修正或补充说明？\n\n复算记录：${cleanRaw.slice(0, 360)}`;
-        return h('article.calc-card.' + (isUncertain ? 'uncertain' : 'anomaly'),
-          h('div.calc-head',
-            h('div.row.wrap', { style: 'gap:.4rem' },
-              h('span.calc-status.' + (isUncertain ? 'warn' : 'bad'), isUncertain ? '? 复算存疑' : '✕ 复算不符'),
-              h('span.calc-target', item.target)),
-            h('div.row', { style: 'gap:.42rem' },
-              item.page && h('button.linkbtn.xs', { type: 'button', onclick: () => onPage(item.page) }, `定位 p.${item.page}`),
-              h('button.btn.soft.xs', { type: 'button', onclick: () => actions.askWithPrompt?.(prompt) }, '问 AI'),
-              h('button.linkbtn.xs', { type: 'button', onclick: () => copyText(item.raw, toast, '已复制复算记录') }, '复制'))),
-          item.diffPills.length > 0 && h('div.calc-diff-strip',
-            item.diffPills.map((p, pIdx) => [
-              pIdx > 0 && !p.delta && h('span.calc-diff-arrow', '→'),
-              h('span.calc-diff-item' + (p.delta ? '.delta' : ''),
-                h('span', p.label),
-                h('b', p.val)),
-            ])),
-          h('div.calc-body', renderMarkdown(cleanRaw, { onPage, autoStructure: true, compact: true })),
-          item.actionHint && h('div.calc-action-hint',
-            h('b', '建议怎么处理：'),
-            h('span', item.actionHint))
-        );
-      })
-    );
-
-    // Tier 2: Passed Calculations — compact scannable rows inside <details class="calc-passed-group">
-    const passedSection = passed.length > 0 && h('details.calc-passed-group', { open: attention.length === 0 },
-      h('summary',
-        h('span', attention.length > 0
-          ? `✓ 已复算一致（${passed.length} 项）— 无需修改，点击展开追溯`
-          : `✓ 已核验一致明细（${passed.length} 项，点击单行展开算式）`),
-        h('span.faint.xs', '展开 / 收起')),
-      passed.map(item => {
-        const cleanRaw = stripDevTokens(item.raw);
-        const preview = cleanRaw.replace(/^[^：:(（\n]{2,32}(?:\s*[（(][^）)]*[）)])?\s*[：:]?\s*/, '').slice(0, 64);
-        return h('details.calc-pass-row',
-          h('summary',
-            h('span.calc-target', { style: 'font-size:.85rem;white-space:nowrap' }, item.target),
-            h('span.calc-pass-preview', preview + (cleanRaw.length > 64 ? '…' : '')),
-            item.page && h('button.linkbtn.xs', {
-              type: 'button',
-              onclick: e => { e.preventDefault(); e.stopPropagation(); onPage(item.page); },
-            }, `p.${item.page}`)),
-          h('div.calc-pass-body',
-            renderMarkdown(cleanRaw, { onPage, autoStructure: true, compact: true }),
-            h('div.row', { style: 'justify-content:flex-end;margin-top:.38rem' },
-              h('button.linkbtn.xs', { type: 'button', onclick: () => copyText(item.raw, toast, '已复制复算记录') }, '复制算式'))));
-      })
-    );
-
-    set(root, verdictEl, anomalySection, passedSection);
-  }
-
-  return {
-    el: root,
-    update(nextData) {
-      D = nextData;
-      paint();
-    },
-  };
-}
-
-// ------------------------------------------------------------------ Action-First Coverage Engine
+// ------------------------------------------------------------------ Coverage Summary Engine
 const OPTIONAL_CHECKS = new Set(['figure.gallery', 'text.overlap']);
 
 const CHECK_GROUPS = [
@@ -1103,7 +999,7 @@ export function summarizeCoverage(D) {
   for (const c of rawActionable) {
     const cleanNote = stripDevTokens(c.note || '');
     if (c.check === 'logic.agent' && limClean && cleanNote && limClean.slice(0, 60) === cleanNote.slice(0, 60)) {
-      continue; // Merged into the unified Limitations card below
+      continue;
     }
     if (cleanNote && seenNotes.has(cleanNote)) continue;
     if (cleanNote) seenNotes.add(cleanNote);
@@ -1120,7 +1016,7 @@ export function summarizeCoverage(D) {
     });
   }
 
-  // Actionable badge count for the right-pane 覆盖 tab:
+  // Actionable badge count for the「核查明细」tab:
   // counts ONLY required non-ok checks (deduped) + unresolved citation gaps, NOT optional local-gallery skips.
   const requiredNonOk = [];
   const reqNotes = new Set();
@@ -1148,13 +1044,14 @@ export function summarizeCoverage(D) {
 function formatSourceDownName(entry) {
   const s = String(entry || '').trim();
   if (!s) return '';
-  if (/[\u4e00-\u9fa5]/.test(s)) return s; // already human Chinese (e.g. "本地 DBLP 索引未安装")
+  if (/[\u4e00-\u9fa5]/.test(s)) return s;
   return humanApiHost(s);
 }
 
-export function createCoveragePanel(actions) {
+// ------------------------------------------------------------------ Unified「核查明细」Panel (Plan B)
+export function createAuditDetailsPanel(actions) {
   let D = null;
-  const root = h('div.pane', { role: 'tabpanel' });
+  const root = h('div.pane.det-root', { role: 'tabpanel' });
 
   const renderRefList = (key, items, badgeCls) => {
     if (!Array.isArray(items) || !items.length) return null;
@@ -1171,28 +1068,157 @@ export function createCoveragePanel(actions) {
       }));
   };
 
+  const renderPassedCalcRows = (items, onPage) =>
+    items.map(item => {
+      const cleanRaw = stripDevTokens(item.raw);
+      const preview = cleanRaw.replace(/^[^：:(（\n]{2,32}(?:\s*[（(][^）)]*[）)])?\s*[：:]?\s*/, '').slice(0, 64);
+      return h('details.calc-pass-row',
+        h('summary',
+          h('span.calc-target', { style: 'font-size:.85rem;white-space:nowrap' }, item.target),
+          h('span.calc-pass-preview', preview + (cleanRaw.length > 64 ? '…' : '')),
+          item.page && h('button.linkbtn.xs', {
+            type: 'button',
+            onclick: e => { e.preventDefault(); e.stopPropagation(); onPage(item.page); },
+          }, `p.${item.page}`)),
+        h('div.calc-pass-body',
+          renderMarkdown(cleanRaw, { onPage, autoStructure: true, compact: true }),
+          h('div.row', { style: 'justify-content:flex-end;margin-top:.38rem' },
+            h('button.linkbtn.xs', { type: 'button', onclick: () => copyText(item.raw, toast, '已复制验算记录') }, '复制算式'))));
+    });
+
   function paint() {
     if (!D) return;
     const cov = summarizeCoverage(D);
+    const calcSum = summarizeCalculations(D.calculations || []);
     const onPage = p => actions.goPage(p);
-    const pct = cov.totalChecks ? Math.round((cov.okChecks.length / cov.totalChecks) * 100) : 100;
+    const hasGaps = cov.actionableCount > 0;
+    const attentionCalcs = [...calcSum.anomalies, ...calcSum.uncertains];
 
-    // 1. Top 1-Line Coverage Verdict + Plain-Chinese Guidance
-    const headline = cov.actionableCount > 0
-      ? `已完成 ${cov.okChecks.length} / ${cov.totalChecks} 项自动核查 · ${cov.actionableCount} 项需人工关注`
-      : cov.optionalChecks.length > 0
-        ? `全部关键核查已覆盖 · ${cov.optionalChecks.length} 项可选扩展未启用`
-        : `全部 ${cov.totalChecks} 项自动核查均已完整覆盖`;
-
-    const verdictEl = h('div.cov-verdict' + (cov.actionableCount > 0 ? '.has-gap' : ''),
-      h('div.row.wrap', { style: 'justify-content:space-between;gap:.4rem;margin-bottom:.35rem' },
-        h('b', headline),
-        h('span.faint.xs.num', `${pct}%`)),
-      h('div.bar', h('i', { style: `width:${pct}%` })),
-      h('p', '未覆盖不代表存在问题；请优先处理下方「需人工补查的盲区」，其余已完成项目已折叠归档。')
+    // ------------------------------------------------------------ Top Executive Strip (.det-hero)
+    const scopeTile = h('div.det-kpi',
+      h('div.det-kpi-label', '检查范围'),
+      h('div.det-kpi-val.num',
+        h('span', `已查 ${cov.okChecks.length}/${cov.totalChecks} 项`),
+        hasGaps
+          ? h('span.badge.warn', `${cov.actionableCount} 项需人工补查`)
+          : h('span.badge.ok', '已完整覆盖 ✓'))
     );
 
-    // 2. Compact 1-Row Bibliography Verification Strip
+    const calcPill = calcSum.anomalies.length > 0
+      ? h('span.badge.bad', `${calcSum.anomalies.length} 项不符`)
+      : calcSum.uncertains.length > 0
+        ? h('span.badge.warn', `${calcSum.uncertains.length} 项存疑`)
+        : calcSum.total > 0
+          ? h('span.badge.ok', '全部一致 ✓')
+          : h('span.badge.muted', '无需重算');
+
+    const calcTile = h('div.det-kpi',
+      h('div.det-kpi-label', '数值验算'),
+      h('div.det-kpi-val.num',
+        h('span', calcSum.total > 0 ? `重算 ${calcSum.total} 项` : '无汇总表'),
+        calcPill)
+    );
+
+    const heroEl = h('section.det-hero',
+      h('div.det-kpis', scopeTile, calcTile),
+      h('p.det-guide', hasGaps
+        ? '所有已查出的异常均已汇总到「问题清单」；下方优先列出需你人工补查的盲区，其余验算与检查记录已折叠留档。'
+        : '本次关键核查均已覆盖，异常均已汇总到「问题清单」；下方为数值验算底稿与完整检查清单留档。')
+    );
+
+    // ------------------------------------------------------------ Section 1: 需人工补查的盲区 (conditional)
+    const showSec1 = cov.gapCards.length > 0 || Boolean(cov.fallbackText);
+    const sec1 = showSec1 && h('section.det-sec',
+      h('div.det-sec-head',
+        h('h3.det-sec-title', cov.gapCards.length > 0 ? '需人工补查的盲区' : 'AI 主动补查说明'),
+        cov.gapCards.length > 0 && h('span.det-sec-meta', `${cov.gapCards.length} 项`)),
+      cov.gapCards.map(g => {
+        const aiPrompt = `请针对核查盲区「${g.title}」给我一份可操作的人工自查清单，说明投稿前应优先核对哪些具体内容：\n\n${g.detail.slice(0, 320)}`;
+        return h('article.cov-gap-card',
+          h('div.cov-gap-head',
+            h('b', g.title),
+            g.cta === 'retry'
+              ? h('button.btn.soft.xs', { type: 'button', onclick: () => actions.openRetry?.() }, '开启联网重跑')
+              : h('button.btn.soft.xs', { type: 'button', onclick: () => actions.askWithPrompt?.(aiPrompt) }, '问 AI 协助核对')),
+          renderMarkdown(g.detail, { onPage, autoStructure: true, compact: true }),
+          h('div.cov-gap-action',
+            h('b', '建议怎么处理：'),
+            h('span', g.action))
+        );
+      }),
+      cov.fallbackText && h('details.cov-fallback',
+        h('summary', '✓ AI 已主动补查部分盲区 — 点击展开 ▾'),
+        h('div.cov-fallback-body',
+          renderMarkdown(cov.fallbackText, { onPage, autoStructure: true, compact: true })))
+    );
+
+    // ------------------------------------------------------------ Section 2: 数值验算底稿
+    let calcContent;
+    if (attentionCalcs.length > 0) {
+      const noteText = calcSum.anomalies.length > 0
+        ? `以下 ${calcSum.anomalies.length} 项与原文不符${calcSum.uncertains.length ? `（另有 ${calcSum.uncertains.length} 项存疑）` : ''}（已同步列入「问题清单」，此处留存算式对照）`
+        : `以下 ${calcSum.uncertains.length} 项因缺少原始数据或精度不足而存疑，建议补充核对`;
+      calcContent = [
+        h('p.det-sec-note', noteText),
+        attentionCalcs.map(item => {
+          const isUncertain = item.status === 'uncertain';
+          const cleanRaw = stripDevTokens(item.raw);
+          const prompt = `请针对「${item.target}${item.page ? ` (p.${item.page})` : ''}」的数值验算${isUncertain ? '存疑' : '不符'}进一步核实：原文印值与独立验算偏差的具体原因是什么？我应该如何修正或补充说明？\n\n验算记录：${cleanRaw.slice(0, 360)}`;
+          return h('article.calc-card.' + (isUncertain ? 'uncertain' : 'anomaly'),
+            h('div.calc-head',
+              h('div.row.wrap', { style: 'gap:.4rem' },
+                h('span.calc-status.' + (isUncertain ? 'warn' : 'bad'), isUncertain ? '? 验算存疑' : '✕ 验算不符'),
+                h('span.calc-target', item.target)),
+              h('div.row', { style: 'gap:.42rem' },
+                item.page && h('button.linkbtn.xs', { type: 'button', onclick: () => onPage(item.page) }, `定位 p.${item.page}`),
+                h('button.btn.soft.xs', { type: 'button', onclick: () => actions.askWithPrompt?.(prompt) }, '问 AI'),
+                h('button.linkbtn.xs', { type: 'button', onclick: () => copyText(item.raw, toast, '已复制验算记录') }, '复制'))),
+            item.diffPills.length > 0 && h('div.calc-diff-strip',
+              item.diffPills.map((p, pIdx) => [
+                pIdx > 0 && !p.delta && h('span.calc-diff-arrow', '→'),
+                h('span.calc-diff-item' + (p.delta ? '.delta' : ''),
+                  h('span', p.label),
+                  h('b', p.val)),
+              ])),
+            h('div.calc-body', renderMarkdown(cleanRaw, { onPage, autoStructure: true, compact: true })),
+            item.actionHint && h('div.calc-action-hint',
+              h('b', '建议怎么处理：'),
+              h('span', item.actionHint))
+          );
+        }),
+        calcSum.passed.length > 0 && h('details.calc-passed-group',
+          h('summary',
+            h('span', `✓ 其余 ${calcSum.passed.length} 项数值验算均与原文一致 — 点击查看验算过程`),
+            h('span.faint.xs', '展开 ▾')),
+          renderPassedCalcRows(calcSum.passed, onPage)),
+      ];
+    } else if (calcSum.total > 0) {
+      // Single calm collapsed line when all calculations pass
+      calcContent = h('details.calc-passed-group', { style: 'margin-top:0' },
+        h('summary',
+          h('span', `✓ 全部 ${calcSum.total} 项数值验算均与原文一致 — 点击查看验算过程`),
+          h('span.faint.xs', '展开 ▾')),
+        renderPassedCalcRows(calcSum.passed, onPage));
+    } else {
+      calcContent = h('p.det-sec-note', '本论文未涉及需独立重算的汇总表格或派生数值。');
+    }
+
+    const sec2Meta = calcSum.anomalies.length > 0
+      ? `${calcSum.anomalies.length} 项不符`
+      : calcSum.uncertains.length > 0
+        ? `${calcSum.uncertains.length} 项存疑`
+        : calcSum.total > 0
+          ? `${calcSum.total} 项一致`
+          : '';
+
+    const sec2 = h('section.det-sec',
+      h('div.det-sec-head',
+        h('h3.det-sec-title', '数值验算底稿'),
+        sec2Meta && h('span.det-sec-meta', sec2Meta)),
+      calcContent
+    );
+
+    // ------------------------------------------------------------ Section 3: 完整检查清单与留档
     const cs = cov.citStats;
     const hasCit = cov.citCheck && (cs.references != null || cs.verdicts || cs.sources_down?.length);
     let citStrip = null;
@@ -1205,10 +1231,10 @@ export function createCoveragePanel(actions) {
       const downHuman = (cs.sources_down || []).map(formatSourceDownName).filter(Boolean);
       const hasCitFindings = (D.findings || []).some(f => f.category === 'citation');
 
-      citStrip = h('section.cov-cit-strip',
+      citStrip = h('div.cov-cit-strip', { style: 'margin-bottom:0' },
         h('div.cov-cit-row',
           h('div.row.wrap', { style: 'gap:.38rem' },
-            h('b', `参考文献核验${cs.references != null ? `（解析 ${cs.references} 条）` : ''}`),
+            h('b', `参考文献联网核验${cs.references != null ? `（${cs.references} 条）` : ''}`),
             okCount > 0 && h('span.badge.ok.num', `已核实 ${okCount}`),
             anomalyCount > 0 && h('span.badge.warn.num', `需关注 ${anomalyCount}`)),
           (hasCitFindings || anomalyCount > 0) && h('button.linkbtn.xs', {
@@ -1223,33 +1249,6 @@ export function createCoveragePanel(actions) {
       );
     }
 
-    // 3. Tier 1: Actionable Gap Cards ("需人工补查的盲区")
-    const gapSection = cov.gapCards.length > 0 && h('section', { style: 'margin-top:.72rem' },
-      h('h3', { style: 'margin-bottom:.42rem;font-size:.9rem;color:var(--ink)' }, `需人工补查的盲区 (${cov.gapCards.length})`),
-      cov.gapCards.map(g => {
-        const aiPrompt = `请针对核查覆盖盲区「${g.title}」给我一份可操作的人工自查清单，说明投稿前应优先核对哪些具体内容：\n\n${g.detail.slice(0, 320)}`;
-        return h('article.cov-gap-card',
-          h('div.cov-gap-head',
-            h('b', g.title),
-            g.cta === 'retry'
-              ? h('button.btn.soft.xs', { type: 'button', onclick: () => actions.openRetry?.() }, '开启联网重跑')
-              : h('button.btn.soft.xs', { type: 'button', onclick: () => actions.askWithPrompt?.(aiPrompt) }, '问 AI 协助核对')),
-          renderMarkdown(g.detail, { onPage, autoStructure: true, compact: true }),
-          h('div.cov-gap-action',
-            h('b', '建议怎么处理：'),
-            h('span', g.action))
-        );
-      })
-    );
-
-    // 4. Calm Collapsible AI Fallback Card
-    const fallbackEl = cov.fallbackText && h('details.cov-fallback',
-      h('summary', '✓ AI 已主动补查部分程序盲区 — 点击展开补查详情 ▾'),
-      h('div.cov-fallback-body',
-        renderMarkdown(cov.fallbackText, { onPage, autoStructure: true, compact: true }))
-    );
-
-    // 5. Tier 2: Collapsed Passed Checks grouped into 4 clean Chinese categories (zero raw IDs!)
     const passedGroups = CHECK_GROUPS.map(([groupTitle, matchFn]) => {
       const items = cov.okChecks.filter(c => matchFn(c.check || ''));
       return items.length ? { groupTitle, items } : null;
@@ -1259,13 +1258,13 @@ export function createCoveragePanel(actions) {
     if (otherOk.length) passedGroups.push({ groupTitle: '其他核查', items: otherOk });
 
     const passedEl = cov.okChecks.length > 0 && h('details.cov-passed',
-      h('summary', `✓ 已自动完成核查（${cov.okChecks.length} 项）▾`),
-      h('div.col', { style: 'gap:.6rem;margin-top:.55rem' },
+      h('summary', `✓ 已自动完成的检查项（${cov.okChecks.length} 项）▾`),
+      h('div.col', { style: 'gap:.55rem;margin-top:.5rem' },
         passedGroups.map(g =>
           h('div.cov-group',
             h('div.cov-group-title', `${g.groupTitle} (${g.items.length})`),
             g.items.map(c => {
-              const label = CHECK_ZH[c.check] || c.name || '已完成核查项';
+              const label = CHECK_ZH[c.check] || c.name || '已完成检查项';
               const cleanNote = stripDevTokens(c.note || '');
               return h('div.tick-row',
                 h('i.tick-icon.ok', '✓'),
@@ -1278,13 +1277,9 @@ export function createCoveragePanel(actions) {
             }))))
     );
 
-    // 6. Tier 2: Collapsed Optional Extensions (figure.gallery / text.overlap) + single-PDF boundary
-    const optionalEl = h('details.cov-optional',
-      h('summary',
-        cov.optionalChecks.length > 0
-          ? `未启用的可选扩展（${cov.optionalChecks.length} 项，如本地图库 / 全网查重）与核查边界 ▾`
-          : '单文件核查边界说明 ▾'),
-      h('div.col', { style: 'gap:.45rem;margin-top:.5rem' },
+    const optionalEl = cov.optionalChecks.length > 0 && h('details.cov-optional',
+      h('summary', '未启用的可选扩展（本地历史图库 / 全网查重）▾'),
+      h('div.col', { style: 'gap:.42rem;margin-top:.48rem' },
         cov.optionalChecks.map(c =>
           h('div.tick-row',
             h('i.tick-icon.skipped', '–'),
@@ -1292,16 +1287,25 @@ export function createCoveragePanel(actions) {
               h('b.small', CHECK_ZH[c.check] || c.name || '可选扩展'),
               h('div.sub.xs', stripDevTokens(c.note || '未配置本地扩展库；全网跨论文查重请使用 iThenticate 或 Turnitin。'))),
             h('span.faint.xs', '可选'))),
-        h('p.sub.xs', { style: 'line-height:1.58;margin-top:.2rem' },
-          '说明：本工具仅基于您上传的单份 PDF 原稿进行审阅，无法直接访问未附上的原始实验日志、训练代码或外部付费查重库；全网跨论文查重请配合 iThenticate / Turnitin。'))
+        h('p.sub.xs', { style: 'line-height:1.55;margin-top:.18rem' },
+          '说明：本工具仅基于单份 PDF 原稿进行审阅，无法直接访问未附上的原始日志、源码或付费查重库。'))
     );
 
-    // 7. Collapsed raw log
     const logEl = D.log_tail?.length > 0 && h('details.log-details',
       h('summary', h('span.grow', '查看底层执行日志'), h('span.faint.xs', '展开 ▾')),
       h('pre.log-box', Array.isArray(D.log_tail) ? D.log_tail.join('\n') : String(D.log_tail)));
 
-    set(root, verdictEl, citStrip, gapSection, fallbackEl, passedEl, optionalEl, logEl);
+    const sec3 = h('section.det-sec',
+      h('div.det-sec-head',
+        h('h3.det-sec-title', '完整检查清单与留档'),
+        cov.totalChecks > 0 && h('span.det-sec-meta', `共 ${cov.totalChecks} 项`)),
+      citStrip,
+      passedEl,
+      optionalEl,
+      logEl
+    );
+
+    set(root, heroEl, sec1, sec2, sec3);
   }
 
   return {

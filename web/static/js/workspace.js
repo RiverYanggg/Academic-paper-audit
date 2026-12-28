@@ -1,7 +1,7 @@
 // Split-Pane Audit Workspace (#/jobs/:id[/:tab]):
 // - Mounted ONCE: slim 52px .ws-head, .ws-body, continuous-scroll PDF studio,
-//   3-tier .ws-tabbar (Primary 问题清单 | Secondary 复算 & 覆盖 | Right-aligned ✦ 追问 AI),
-//   and pre-mounted panels toggled in-place.
+//   3-item .ws-tabbar (Primary 问题清单 | Secondary 核查明细 | Right-aligned ✦ 追问 AI),
+//   and 3 pre-mounted panes (issues, details, chat) toggled in-place.
 // - Calm dynamic Running stepper (4 steps for full, 3 for rule/citation) with
 //   accurate queue_ahead copy, collapsed raw logs, and in-place SSE patching.
 import { api, busy, loadEnv, modal, subscribeJobEvents, toast } from './api.js';
@@ -12,8 +12,8 @@ import {
   render, set, sevLabel,
 } from './dom.js';
 import {
-  buildExportMenu, createCalculationsPanel, createCoveragePanel,
-  createFindingsPanel, openRetryModal, summarizeCalculations, summarizeCoverage,
+  buildExportMenu, createAuditDetailsPanel, createFindingsPanel,
+  openRetryModal, summarizeCalculations, summarizeCoverage,
 } from './panels.js';
 import { createViewer } from './viewer.js';
 
@@ -52,9 +52,15 @@ function humanStageLabel(stage) {
   return '正在启动核查任务';
 }
 
-export async function workspaceView(jobId, initialTab = 'findings') {
+function normalizeTab(raw) {
+  if (raw === 'chat') return 'chat';
+  if (raw === 'details' || raw === 'calculations' || raw === 'coverage') return 'details';
+  return 'issues';
+}
+
+export async function workspaceView(jobId, initialTab = 'issues') {
   let D = null;
-  let tab = ['findings', 'calculations', 'coverage', 'chat'].includes(initialTab) ? initialTab : 'findings';
+  let tab = normalizeTab(initialTab);
   let mobileMode = 'side'; // 'side' | 'pdf'
   let dead = false;
   let stopEvents = null;
@@ -89,41 +95,34 @@ export async function workspaceView(jobId, initialTab = 'findings') {
         runningCtrl.highlightLive(fp);
         return;
       }
-      if (tab !== 'findings') switchTab('findings');
+      if (tab !== 'issues') switchTab('issues');
       findingsPanel.revealForFinding(fp);
       viewer.setSelected(fp, true);
     },
     onStepFinding: delta => {
-      if (tab !== 'findings') switchTab('findings');
+      if (tab !== 'issues') switchTab('issues');
       findingsPanel.step(delta);
     },
   });
 
-  // 3-Tier Right-Pane Header (.ws-tabbar):
-  // Primary (问题清单) | Divider (.tab-sep) | Secondary (复算, 覆盖) | Right-Aligned Utility Pill (✦ 追问 AI)
+  // Clean 3-Item Right-Pane Bar (.ws-tabbar):
+  // Primary (问题清单) | Divider (.tab-sep) | Secondary (核查明细) | Right-Aligned Utility Pill (✦ 追问 AI)
   const findingsBadge = h('i', '0');
   const findingsBtn = h('button.tab-primary', {
     type: 'button',
     role: 'tab',
-    'aria-selected': String(tab === 'findings'),
-    onclick: () => switchTab('findings'),
+    'aria-selected': String(tab === 'issues'),
+    onclick: () => switchTab('issues'),
   }, '问题清单', findingsBadge);
 
-  const calcBadge = h('i', { hidden: true });
-  const calcBtn = h('button.tab-secondary', {
+  const detailsBadge = h('i', { hidden: true });
+  const detailsBtn = h('button.tab-secondary', {
     type: 'button',
     role: 'tab',
-    'aria-selected': String(tab === 'calculations'),
-    onclick: () => switchTab('calculations'),
-  }, '复算', calcBadge);
-
-  const covBadge = h('i', { hidden: true });
-  const covBtn = h('button.tab-secondary', {
-    type: 'button',
-    role: 'tab',
-    'aria-selected': String(tab === 'coverage'),
-    onclick: () => switchTab('coverage'),
-  }, '覆盖', covBadge);
+    title: '数值验算底稿与检查范围盲区',
+    'aria-selected': String(tab === 'details'),
+    onclick: () => switchTab('details'),
+  }, '核查明细', detailsBadge);
 
   const chatBtn = h('button.tab-ai-pill', {
     type: 'button',
@@ -133,17 +132,15 @@ export async function workspaceView(jobId, initialTab = 'findings') {
   }, '✦ 追问 AI');
 
   const tabBtns = new Map([
-    ['findings', findingsBtn],
-    ['calculations', calcBtn],
-    ['coverage', covBtn],
+    ['issues', findingsBtn],
+    ['details', detailsBtn],
     ['chat', chatBtn],
   ]);
 
   const tabBar = h('div.ws-tabbar', { role: 'tablist', hidden: true },
     findingsBtn,
     h('span.tab-sep', { 'aria-hidden': 'true' }),
-    calcBtn,
-    covBtn,
+    detailsBtn,
     chatBtn
   );
 
@@ -153,7 +150,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
   };
 
   const jumpToCitationIssues = () => {
-    switchTab('findings');
+    switchTab('issues');
     const hasCat = findingsPanel.setCategoryFilter('citation');
     if (!hasCat) toast('当前问题清单中暂无参考文献类问题');
   };
@@ -162,7 +159,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     if (D?.job) openRetryModal(D.job, () => loadFull());
   };
 
-  // Pre-mounted panels inside .side-body
+  // Pre-mounted panels inside .side-body (3 report panes: issues, details, chat)
   const findingsPanel = createFindingsPanel({
     goPage: p => viewer.goToPage(p, true),
     locateAt: (f, li) => viewer.locateFinding(f, li),
@@ -192,12 +189,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     },
   });
 
-  const calcsPanel = createCalculationsPanel({
-    goPage: p => viewer.goToPage(p, true),
-    askWithPrompt,
-  });
-
-  const covPanel = createCoveragePanel({
+  const detailsPanel = createAuditDetailsPanel({
     goPage: p => viewer.goToPage(p, true),
     jumpToCitationIssues,
     openRetry,
@@ -210,7 +202,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     goPage: p => viewer.goToPage(p, true),
     goFinding: fp => {
       if ((D?.findings || []).some(f => f.fingerprint === fp)) {
-        switchTab('findings');
+        switchTab('issues');
         findingsPanel.revealForFinding(fp);
         const f = (D.findings || []).find(x => x.fingerprint === fp);
         if (f) viewer.locateFinding(f, 0);
@@ -237,8 +229,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
   );
 
   findingsPanel.el.hidden = true;
-  calcsPanel.el.hidden = true;
-  covPanel.el.hidden = true;
+  detailsPanel.el.hidden = true;
   chat.el.hidden = true;
   runningCtrl.el.hidden = true;
 
@@ -247,8 +238,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     runningCtrl.el,
     failedPane,
     findingsPanel.el,
-    calcsPanel.el,
-    covPanel.el,
+    detailsPanel.el,
     chat.el
   );
 
@@ -302,15 +292,14 @@ export async function workspaceView(jobId, initialTab = 'findings') {
   paintMobileSwitch();
 
   function switchTab(next, skipChatOpen = false) {
-    tab = next;
-    const suffix = tab === 'findings' ? '' : '/' + tab;
+    tab = normalizeTab(next);
+    const suffix = tab === 'issues' ? '' : '/' + tab;
     history.replaceState(null, '', `#/jobs/${encodeURIComponent(jobId)}${suffix}`);
     for (const [k, btn] of tabBtns.entries()) {
       btn.setAttribute('aria-selected', String(k === tab));
     }
-    findingsPanel.el.hidden = tab !== 'findings';
-    calcsPanel.el.hidden = tab !== 'calculations';
-    covPanel.el.hidden = tab !== 'coverage';
+    findingsPanel.el.hidden = tab !== 'issues';
+    detailsPanel.el.hidden = tab !== 'details';
     chat.el.hidden = tab !== 'chat';
     if (tab === 'chat' && !skipChatOpen) chat.open();
   }
@@ -446,38 +435,20 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     findingsBadge.textContent = String(findings.length);
     findingsBadge.className = blockerN > 0 ? 'bad' : highN > 0 ? 'warn' : 'ok';
 
-    // Secondary tab 1: 复算 — alert badge on mismatches/uncertain; quiet ✓ when all pass
-    const calcSum = summarizeCalculations(D?.calculations || []);
-    if (calcSum.anomalies.length > 0) {
-      calcBadge.hidden = false;
-      calcBadge.className = 'bad';
-      calcBadge.textContent = String(calcSum.anomalies.length);
-    } else if (calcSum.uncertains.length > 0) {
-      calcBadge.hidden = false;
-      calcBadge.className = 'warn';
-      calcBadge.textContent = String(calcSum.uncertains.length);
-    } else if (calcSum.total > 0) {
-      calcBadge.hidden = false;
-      calcBadge.className = 'tab-ok';
-      calcBadge.textContent = '✓';
-    } else {
-      calcBadge.hidden = true;
-      calcBadge.textContent = '';
-    }
-
-    // Secondary tab 2: 覆盖 — alert badge ONLY on actionable required gaps; quiet ✓ when clean
+    // Secondary tab: 核查明细 — amber "N 盲区" if required gaps > 0, else calm emerald ✓
     const covSum = summarizeCoverage(D);
+    const calcSum = summarizeCalculations(D?.calculations || []);
     if (covSum.actionableCount > 0) {
-      covBadge.hidden = false;
-      covBadge.className = 'warn';
-      covBadge.textContent = String(covSum.actionableCount);
-    } else if (covSum.totalChecks > 0) {
-      covBadge.hidden = false;
-      covBadge.className = 'tab-ok';
-      covBadge.textContent = '✓';
+      detailsBadge.hidden = false;
+      detailsBadge.className = 'warn';
+      detailsBadge.textContent = `${covSum.actionableCount} 盲区`;
+    } else if (covSum.totalChecks > 0 || calcSum.total > 0) {
+      detailsBadge.hidden = false;
+      detailsBadge.className = 'tab-ok';
+      detailsBadge.textContent = '✓';
     } else {
-      covBadge.hidden = true;
-      covBadge.textContent = '';
+      detailsBadge.hidden = true;
+      detailsBadge.textContent = '';
     }
   }
 
@@ -492,8 +463,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
       tabBar.hidden = true;
       failedPane.hidden = true;
       findingsPanel.el.hidden = true;
-      calcsPanel.el.hidden = true;
-      covPanel.el.hidden = true;
+      detailsPanel.el.hidden = true;
       chat.el.hidden = true;
       runningCtrl.el.hidden = false;
       runningCtrl.update(D);
@@ -505,8 +475,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     if (!hasReport) {
       tabBar.hidden = true;
       findingsPanel.el.hidden = true;
-      calcsPanel.el.hidden = true;
-      covPanel.el.hidden = true;
+      detailsPanel.el.hidden = true;
       chat.el.hidden = true;
       failedPane.hidden = false;
       renderFailedView();
@@ -518,8 +487,7 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     syncTabBadges();
 
     findingsPanel.update(D);
-    calcsPanel.update(D);
-    covPanel.update(D);
+    detailsPanel.update(D);
     switchTab(tab);
   }
 
@@ -606,12 +574,12 @@ export async function workspaceView(jobId, initialTab = 'findings') {
     }
     if (e.key === 'ArrowLeft') { e.preventDefault(); viewer.goToPage(viewer.curPage() - 1); return; }
     if (e.key === 'ArrowRight') { e.preventDefault(); viewer.goToPage(viewer.curPage() + 1); return; }
-    if (e.key === '/' && tab === 'findings' && !findingsPanel.el.hidden) {
+    if (e.key === '/' && tab === 'issues' && !findingsPanel.el.hidden) {
       e.preventDefault();
       findingsPanel.focusSearch();
       return;
     }
-    if ((e.key === 'j' || e.key === 'k') && tab === 'findings' && !findingsPanel.el.hidden) {
+    if ((e.key === 'j' || e.key === 'k') && tab === 'issues' && !findingsPanel.el.hidden) {
       e.preventDefault();
       findingsPanel.step(e.key === 'j' ? 1 : -1);
     }

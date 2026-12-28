@@ -86,35 +86,35 @@ export async function printView(jobId) {
           }),
 
       calcs.length > 0 && [
-        h('h2', `三、数据复算追溯（${calcs.length} 条）`),
+        h('h2', `三、数值验算底稿（${calcs.length} 项）`),
         h('div.col', { style: 'gap:.55rem;margin-top:.45rem' },
           calcs.map((c, idx) => {
             if (c && typeof c === 'object') {
-              const stMap = { consistent: ['符合', 'ok'], mismatch: ['不符合', 'bad'], uncertain: ['存疑', 'warn'] };
-              const [stZh, stCls] = stMap[c.status] || ['符合', 'ok'];
+              const stMap = { consistent: ['一致', 'ok'], mismatch: ['不符', 'bad'], uncertain: ['存疑', 'warn'] };
+              const [stZh, stCls] = stMap[c.status] || ['一致', 'ok'];
               const metaBits = [
                 c.printed && `原文=${c.printed}`,
-                c.computed && `复算=${c.computed}`,
+                c.computed && `验算=${c.computed}`,
                 c.diff && `偏差=${c.diff}`,
               ].filter(Boolean).join(' · ');
               return h('div.print-card',
                 h('div.row.wrap', { style: 'gap:.4rem;margin-bottom:.25rem' },
                   h('span.badge.' + stCls, stZh),
-                  h('b.small', c.target || `复算 #${idx + 1}`),
+                  h('b.small', c.target || `验算 #${idx + 1}`),
                   c.page && h('span.faint.xs', `p.${c.page}`),
                   metaBits && h('span.xs.mono', metaBits)),
                 renderMarkdown(c.detail || '', { autoStructure: true, compact: true }),
                 c.action && h('p.xs.sub', { style: 'margin-top:.25rem' }, `建议：${c.action}`));
             }
             return h('div.print-card',
-              h('div.xs.faint.num', { style: 'margin-bottom:.25rem;font-weight:600' }, `复算 #${idx + 1}`),
+              h('div.xs.faint.num', { style: 'margin-bottom:.25rem;font-weight:600' }, `验算 #${idx + 1}`),
               renderMarkdown(c, { autoStructure: true, compact: true }));
           })),
       ],
 
-      h('h2', '四、覆盖范围与缺口说明'),
+      h('h2', '四、检查范围与核查盲区'),
       D.limitations && h('div', { style: 'margin-bottom:.65rem' },
-        h('h3', { style: 'margin-bottom:.25rem' }, '覆盖局限与缺失材料'),
+        h('h3', { style: 'margin-bottom:.25rem' }, '需人工补查的盲区与缺失材料'),
         renderMarkdown(stripDevTokens(D.limitations), { autoStructure: true, compact: true })),
       D.fallback && h('div', { style: 'margin-bottom:.75rem' },
         h('h3', { style: 'margin-bottom:.25rem' }, 'AI 主动补查记录'),
