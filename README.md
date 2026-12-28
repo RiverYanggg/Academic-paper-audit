@@ -2,13 +2,15 @@
 
 用于投稿前检查论文 PDF 的原生 Codex Skill。Python 负责可重复的程序检查，Agent 独立审读原文、复核候选并补查遗漏。可以仅用 Python 查书目，无须配置模型密钥。
 
-**[打开离线开发文档](docs/开发文档.html)**　·　[在线阅读 Markdown](docs/开发文档.md)　·　[技能入口](.agents/skills/academic-paper-audit/SKILL.md)　·　[评测说明](benchmark/README.md)
+**[开发文档](docs/开发文档.md)**　·　[离线 HTML（下载后打开）](docs/开发文档.html)　·　[技能入口](.agents/skills/academic-paper-audit/SKILL.md)　·　[评测说明](benchmark/README.md)
 
 ## 快速开始
 
-在项目根目录执行，建议使用 Python 3.12。命令中的 `S` 指向可单独安装的技能目录。
+先安装 Git 和 [uv](https://docs.astral.sh/uv/)，然后克隆仓库并运行合成样例。以下命令适用于 macOS 和 Linux，建议使用 Python 3.12。命令中的 `S` 指向可单独安装的技能目录。
 
 ```sh
+git clone https://github.com/RiverYanggg/Academic-paper-audit.git
+cd Academic-paper-audit
 S=.agents/skills/academic-paper-audit
 uv venv --python 3.12
 uv pip install -r "$S/requirements.txt" pytest
@@ -37,7 +39,7 @@ python "$S/scripts/export.py" paper.pdf out/refs/signals.json - out/refs
 | 假引用专项 | 40/40 | 只查书目，切出 460/464 条，另有 8 条中高等级额外提醒 |
 | 植入错误 | 75/75 | 定向重审命中 48/48，沿用其余 27 处 |
 
-定向复测使用已见过的样本。排除假引用专项，其余 122 篇通读的可判定提醒中有 9/1,554（0.58%）为误读或无须处理，另有 84 条无法判断。详见[开发文档](docs/开发文档.md)和[匿名汇总](docs/metrics.json)。完整实验目录的本地报告位于 `benchmark/评审对比.html`。
+定向复测使用已见过的样本。排除假引用专项，其余 122 篇通读的可判定提醒中有 9/1,554（0.58%）为误读或无须处理，另有 84 条无法判断。详见[开发文档](docs/开发文档.md)和[匿名汇总](docs/metrics.json)。[分组结果与复测方法](benchmark/README.md)列出了公开材料和本地实验数据的范围。
 
 ## 仓库结构
 
