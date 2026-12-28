@@ -1,7 +1,6 @@
 // Split-Pane Audit Workspace (#/jobs/:id[/:tab]):
-// - Mounted ONCE: slim 52px .ws-head, .ws-body, continuous-scroll PDF studio,
-//   3-item .ws-tabbar (Primary 问题清单 | Secondary 核查明细 | Right-aligned ✦ 问问 AI),
-//   and 3 pre-mounted panes (issues, details, chat) toggled in-place.
+// - Mounted ONCE: slim header, continuous-scroll PDF on the left, and a right pane with
+//   three tabs (问题清单 · 核查明细 · 问问 AI) whose panels are toggled in place.
 // - Calm dynamic Running stepper (4 steps for full, 3 for rule/citation) with
 //   accurate queue_ahead copy, collapsed raw logs, and in-place SSE patching.
 import { api, busy, loadEnv, modal, subscribeJobEvents, toast } from './api.js';
@@ -13,7 +12,7 @@ import {
 } from './dom.js';
 import {
   buildExportMenu, createAuditDetailsPanel, createFindingsPanel,
-  openRetryModal, summarizeCalculations, summarizeCoverage,
+  openRetryModal,
 } from './panels.js';
 import { createViewer } from './viewer.js';
 
@@ -105,31 +104,18 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     },
   });
 
-  // Clean 3-Item Right-Pane Bar (.ws-tabbar):
-  // Primary (问题清单) | Divider (.tab-sep) | Secondary (核查明细) | Right-Aligned Utility Pill (✦ 问问 AI)
+  // Right pane tabs: 问题清单 · 核查明细 · 问问 AI
   const findingsBadge = h('i', '0');
-  const findingsBtn = h('button.tab-primary', {
-    type: 'button',
-    role: 'tab',
-    'aria-selected': String(tab === 'issues'),
-    onclick: () => switchTab('issues'),
-  }, '问题清单', findingsBadge);
-
   const detailsBadge = h('i', { hidden: true });
-  const detailsBtn = h('button.tab-secondary', {
+  const mkTab = (key, label, badge) => h('button', {
     type: 'button',
     role: 'tab',
-    title: '数值验算底稿与检查范围盲区',
-    'aria-selected': String(tab === 'details'),
-    onclick: () => switchTab('details'),
-  }, '核查明细', detailsBadge);
-
-  const chatBtn = h('button.tab-ai-pill', {
-    type: 'button',
-    role: 'tab',
-    'aria-selected': String(tab === 'chat'),
-    onclick: () => switchTab('chat'),
-  }, '✦ 问问 AI');
+    'aria-selected': String(tab === key),
+    onclick: () => switchTab(key),
+  }, label, badge);
+  const findingsBtn = mkTab('issues', '问题清单', findingsBadge);
+  const detailsBtn = mkTab('details', '核查明细', detailsBadge);
+  const chatBtn = mkTab('chat', '问问 AI');
 
   const tabBtns = new Map([
     ['issues', findingsBtn],
@@ -137,22 +123,16 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     ['chat', chatBtn],
   ]);
 
-  const tabBar = h('div.ws-tabbar', { role: 'tablist', hidden: true },
-    findingsBtn,
-    h('span.tab-sep', { 'aria-hidden': 'true' }),
-    detailsBtn,
-    chatBtn
-  );
+  const tabBar = h('div.ws-tabbar', { role: 'tablist', hidden: true }, findingsBtn, detailsBtn, chatBtn);
 
   const askWithPrompt = promptText => {
     switchTab('chat', true);
     chat.openWithPrompt(promptText);
   };
 
-  const jumpToCitationIssues = () => {
+  const showCheckFindings = checkId => {
     switchTab('issues');
-    const hasCat = findingsPanel.setCategoryFilter('citation');
-    if (!hasCat) toast('当前问题清单中暂无参考文献类问题');
+    if (!findingsPanel.setCheckFilter(checkId)) toast('该检查项没有对应的问题');
   };
 
   const openRetry = () => {
@@ -176,6 +156,9 @@ export async function workspaceView(jobId, initialTab = 'issues') {
       viewer.setSelected(null, false);
     },
     onStepState: (curIdx, total) => viewer.setStepState(curIdx, total),
+    openRetry: () => openRetry(),
+    askWithPrompt: t => askWithPrompt(t),
+    openDetails: () => switchTab('details'),
     askAbout: f => {
       switchTab('chat', true);
       chat.open(f);
@@ -191,7 +174,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
 
   const detailsPanel = createAuditDetailsPanel({
     goPage: p => viewer.goToPage(p, true),
-    jumpToCitationIssues,
+    showCheckFindings,
     openRetry,
     askWithPrompt,
   });
@@ -435,21 +418,8 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     findingsBadge.textContent = String(findings.length);
     findingsBadge.className = blockerN > 0 ? 'bad' : highN > 0 ? 'warn' : 'ok';
 
-    // Secondary tab: 核查明细 — amber "N 盲区" if required gaps > 0, else calm emerald ✓
-    const covSum = summarizeCoverage(D);
-    const calcSum = summarizeCalculations(D?.calculations || []);
-    if (covSum.actionableCount > 0) {
-      detailsBadge.hidden = false;
-      detailsBadge.className = 'warn';
-      detailsBadge.textContent = `${covSum.actionableCount} 盲区`;
-    } else if (covSum.totalChecks > 0 || calcSum.total > 0) {
-      detailsBadge.hidden = false;
-      detailsBadge.className = 'tab-ok';
-      detailsBadge.textContent = '✓';
-    } else {
-      detailsBadge.hidden = true;
-      detailsBadge.textContent = '';
-    }
+    // To-dos (incl. incomplete checks) now live in 问题清单, so 核查明细 carries no alert badge.
+    detailsBadge.hidden = true;
   }
 
   function syncSide() {

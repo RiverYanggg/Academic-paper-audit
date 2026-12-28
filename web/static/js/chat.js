@@ -29,7 +29,7 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
   let reqEpoch = 0;
 
   // 38px Multi-Session Bar (.chat-bar)
-  const sessLabelEl = h('span.chat-sess-label', '新对话');
+  const sessLabelEl = h('span.chat-sess-label', '历史对话');
   const sessCountEl = h('span.faint.xs.num', { hidden: true });
   const sessTrigger = h('button.chat-sess-btn', {
     type: 'button',
@@ -78,21 +78,21 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
     onclick: () => createNewSession(),
   }, '+ 新对话');
 
-  const sessionBar = h('div.chat-bar', sessPop.wrap, newSessBtn);
+  const sessionBar = h('div.chat-bar', { hidden: true }, sessPop.wrap, newSessBtn);
 
   const log = h('div.chat-l', { tabIndex: 0, 'aria-live': 'polite' });
   const chipWrap = h('div');
   const ta = h('textarea', {
     rows: 1,
     maxLength: 4000,
-    placeholder: '围绕这篇论文或核查发现向 AI 提问（Enter 发送，Shift+Enter 换行）',
+    placeholder: '输入问题，Enter 发送',
     'aria-label': '向 AI 提问',
   });
   const sendBtn = h('button.send', { type: 'button', 'aria-label': '发送' }, '↑');
   const composer = h('div.chat-c',
     chipWrap,
     h('div.chat-i', ta, sendBtn),
-    h('p.faint.xs', { style: 'margin-top:.36rem;text-align:center' }, 'AI 回答仅供参考，修改论文前请回到原文与原始数据亲自核实。'));
+    h('p.faint.xs', { style: 'margin-top:.32rem;text-align:center' }, 'AI 回答仅供参考，请以原文和原始数据为准'));
   const el = h('div.chat', sessionBar, log, composer);
 
   const isRunning = () => messages.length > 0 && messages[messages.length - 1].state === 'running';
@@ -115,18 +115,18 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
         '本次核查有哪些盲区需要我投稿前人工补查？',
       ];
 
+  // The bar only appears once there is something to manage: a history to switch to, or a
+  // conversation worth leaving for a fresh one.
   function paintSessionBar() {
     const cur = sessions.find(s => s.id === activeSessionId);
-    const rawTitle = cur?.title || '新对话';
-    sessLabelEl.textContent = rawTitle.length > 16 ? rawTitle.slice(0, 16) + '…' : rawTitle;
+    const rawTitle = cur?.title || '当前对话';
+    sessLabelEl.textContent = rawTitle.length > 18 ? rawTitle.slice(0, 18) + '…' : rawTitle;
     sessLabelEl.title = rawTitle;
-    if (sessions.length > 1) {
-      sessCountEl.hidden = false;
-      sessCountEl.textContent = `(${sessions.length})`;
-    } else {
-      sessCountEl.hidden = true;
-      sessCountEl.textContent = '';
-    }
+    sessCountEl.hidden = sessions.length < 2;
+    sessCountEl.textContent = sessions.length > 1 ? `共 ${sessions.length} 个` : '';
+    sessPop.wrap.hidden = sessions.length < 2 && !messages.length;
+    newSessBtn.hidden = !messages.length;
+    sessionBar.hidden = !available || (sessPop.wrap.hidden && newSessBtn.hidden);
     newSessBtn.disabled = !available || isRunning();
   }
 
@@ -181,7 +181,7 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
           'aria-label': '取消关联问题',
           onclick: () => { about = null; paintComposer(); },
         }, '×')),
-      available && !isRunning() && (!messages.length || about) && !ta.value.trim() && h('div.chips', { style: 'margin-bottom:.48rem' },
+      available && !isRunning() && messages.length > 0 && about && !ta.value.trim() && h('div.chips', { style: 'margin-bottom:.48rem' },
         starterPrompts().map(q => h('button.chip', { type: 'button', onclick: () => send(q) }, q)))
     );
 
@@ -199,7 +199,7 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
       renderedCount = 0;
       set(log, h('div.chat-0',
         h('h2', '问问 AI 暂未启用'),
-        h('p.sub.small', '当前环境未检测到可用的 AI 审稿引擎。请先在首页右上角「环境状态」中检查引擎配置后刷新页面。')));
+        h('p.sub.small', '没有检测到可用的 AI 引擎。可在页面右上角「审查引擎」中查看配置状态。')));
       set(chipWrap);
       ta.disabled = true;
       paintSessionBar();
@@ -212,8 +212,10 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
     if (!messages.length) {
       renderedCount = 0;
       set(log, h('div.chat-0',
-        h('h2', about ? '想进一步探讨这条发现？' : '对核查结果有疑问？'),
-        h('p.sub.small', '可以询问问题依据、修改建议或定位原文页码。回答中的 p.N / 第N页 可直接点击跳转左侧原文。')));
+        h('h2', about ? '针对这条问题提问' : '对核查结果有疑问？'),
+        h('p.sub.small', 'AI 能看到论文原文和本次核查报告。回答里的页码可点击跳转。'),
+        h('div.chat-starters', starterPrompts().map(q =>
+          h('button.chat-starter', { type: 'button', onclick: () => send(q) }, q)))));
     } else {
       const existingNodes = log.querySelectorAll(':scope > .me, :scope > .ai');
       if (renderedCount > 0 && existingNodes.length === renderedCount && messages.length >= renderedCount) {

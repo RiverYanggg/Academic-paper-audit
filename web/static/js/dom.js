@@ -256,6 +256,8 @@ export const CHECK_ZH = {
   'text.crossref': '图表编号与正文引用核对',
   'text.ai_disclosure': 'AI 辅助写作声明检查',
   'logic.agent': 'AI 独立通读与论证复核',
+  'figure.gallery': '历史图库比对',
+  'text.overlap': '跨论文文本查重',
   // Citation gap & verdict labels
   sources_down: '外部书目接口暂不可用',
   unverified_refs: '未匹配文献',

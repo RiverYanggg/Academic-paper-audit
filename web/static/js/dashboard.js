@@ -1,5 +1,4 @@
-// Unified Frictionless Home (#/):
-// Direct Drag-Drop Hero + Smart Defaults + Collapsible Advanced Settings + 3-Card Demo Strip + Clean Audit History.
+// Home (#/): upload card (file → mode → start) with optional settings, sample papers, and audit history.
 import { Env, api, busy, loadEnv, modal, toast } from './api.js';
 import { openBenchmarkModal, topbar } from './chrome.js';
 import {
@@ -129,6 +128,12 @@ export async function dashboardView(opts = {}) {
     });
   };
 
+  const MODES = [
+    ['full', '深度审稿', '程序取证 + AI 通读全文，覆盖数值、图像、引用与论证逻辑，约 3–10 分钟'],
+    ['program_only', '快速体检', '21 项程序化取证，不调用 AI，约 1 分钟'],
+    ['citation_only', '只查参考文献', '核验每条参考文献是否真实存在、信息是否一致、是否已撤稿'],
+  ];
+
   function paintHero() {
     const list = aiHarnesses();
     const readyList = list.filter(x => x.available);
@@ -144,72 +149,50 @@ export async function dashboardView(opts = {}) {
     const drop = h('label.dropzone' + (file ? '.has' : ''), fileInput,
       file
         ? h('div.row',
-            h('div.grow', { style: 'min-width:0' },
-              h('div.row', { style: 'gap:.4rem' },
-                h('b.trunc', file.name),
-                h('span.badge.ok', '已就绪')),
-              h('div.sub.xs.num', { style: 'margin-top:.16rem' }, `${fmtBytes(file.size)} · 支持 LaTeX / Word / 扫描件`)),
-            h('span.linkbtn', '更换文件'),
+            h('span.file-ic', 'PDF'),
+            h('div.grow',
+              h('b.trunc', { style: 'display:block' }, file.name),
+              h('div.sub.xs.num', fmtBytes(file.size))),
+            h('span.linkbtn.xs', '更换'),
             h('button.btn.quiet.xs', {
               type: 'button',
               onclick: e => { e.preventDefault(); e.stopPropagation(); file = null; paintHero(); },
             }, '移除'))
         : h('div',
             h('div.drop-icon', '↑'),
-            h('div', { style: 'font-weight:620;font-size:1.02rem' }, '拖拽待投稿论文 PDF 到此处，或点击选择文件'),
-            h('p.sub.xs', { style: 'margin-top:.28rem' }, '支持 LaTeX / Word 导出及扫描版 PDF（最大 80 MB）· 可直接拖入页面任意位置'))
-    );
+            h('div', { style: 'font-weight:620;font-size:1rem' }, '拖入论文 PDF，或点击选择'),
+            h('p.sub.xs', { style: 'margin-top:.25rem' }, '支持 LaTeX / Word 导出及扫描件，最大 80 MB')));
     drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
     drop.ondragleave = () => drop.classList.remove('over');
     drop.ondrop = e => { e.preventDefault(); e.stopPropagation(); drop.classList.remove('over'); acceptPdf(e.dataTransfer?.files?.[0]); };
 
-    const engineSummary = mode === 'full'
-      ? `引擎：${humanHarness(harness, model)} · 联网查重：${effOnline ? '开' : '关'}`
-      : mode === 'citation_only'
-        ? '联网核验参考文献真实性'
-        : `纯规则体检 · 联网查重：${effOnline ? '开' : '关'}`;
+    const modeDesc = MODES.find(([k]) => k === mode)?.[2] || '';
+    const settingSummary = [
+      mode === 'full' && `AI 引擎：${humanHarness(harness, model)}`,
+      mode !== 'citation_only' && (effOnline ? '联网核验文献' : '离线模式'),
+    ].filter(Boolean).join(' · ');
 
     const advDrawer = advOpen && h('div.adv-drawer',
-      mode === 'full' && h('div.col', { style: 'gap:.48rem' },
-        h('span.xs', { style: 'font-weight:620;color:var(--sub)' },
-          readyList.length > 0 ? `选择 AI 审稿引擎（已检测到 ${readyList.length} 个可用）` : 'AI 审稿引擎'),
+      mode === 'full' && h('div.col', { style: 'gap:.45rem' },
+        h('span.adv-label', 'AI 引擎'),
         readyList.length > 0
-          ? h('div.engine-grid',
-              readyList.map(x => {
-                const sel = harness === x.id;
-                const effM = sel ? (model || x.default_model) : x.default_model;
-                const tip = `${x.name || x.id}${x.version ? ' · ' + x.version : ''}${x.note ? ' · ' + x.note : ''}`;
-                return h('button.eng-card' + (sel ? '.sel' : ''), {
-                  type: 'button',
-                  title: tip,
-                  onclick: () => { harness = x.id; model = x.default_model || ''; paintHero(); },
-                },
-                  h('div.row', { style: 'justify-content:space-between;width:100%' },
-                    h('b', humanHarness(x.id, effM)),
-                    h('span.dot.ok')));
-              }))
-          : h('div.note.warn.small', '未检测到已配置的 AI 引擎，当前仅支持「快速体检（仅规则）」或「仅查参考文献」。'),
-        unavailList.length > 0 && h('details.unavail-engines',
-          h('summary',
-            `未就绪引擎 (${unavailList.length})：${unavailList.map(x => humanHarness(x.id, x.default_model)).join(' · ')} — 点击查看启用方式 ▾`),
-          h('div.col', { style: 'gap:.32rem;margin-top:.42rem' },
-            unavailList.map(x =>
-              h('div.unavail-row',
-                h('span.dot.err'),
-                h('b.small', humanHarness(x.id, x.default_model)),
-                h('span.sub.xs', x.note || '当前环境未启用')))))),
+          ? h('div.engine-grid', readyList.map(x =>
+              h('button.eng-card' + (harness === x.id ? '.sel' : ''), {
+                type: 'button',
+                title: [x.name || x.id, x.version, x.note].filter(Boolean).join(' · '),
+                onclick: () => { harness = x.id; model = x.default_model || ''; paintHero(); },
+              }, h('b', humanHarness(x.id, harness === x.id ? (model || x.default_model) : x.default_model)),
+                 x.default_model && h('small', x.default_model))))
+          : h('div.note.warn.small', '没有可用的 AI 引擎，目前只能使用「快速体检」或「只查参考文献」。'),
+        unavailList.length > 0 && h('div.faint.xs', `未就绪：${unavailList.map(x => humanHarness(x.id, x.default_model)).join('、')}（右上角「审查引擎」可查看原因）`)),
       h('div.adv-two',
         mode === 'full' && h('label.f',
-          h('span', '指定模型（可选）'),
+          h('span', '模型'),
           h('input', {
             type: 'text',
             value: model,
-            placeholder: curH?.default_model ? `默认：${curH.default_model}` : '留空使用默认模型',
-            oninput: e => {
-              model = e.target.value;
-              const sm = heroBox.querySelector('.smart-meta');
-              if (sm && mode === 'full') sm.textContent = `引擎：${humanHarness(harness, model)} · 联网查重：${effOnline ? '开' : '关'}`;
-            },
+            placeholder: curH?.default_model ? `默认 ${curH.default_model}` : '使用默认模型',
+            oninput: e => { model = e.target.value; },
           }),
           curH?.models?.length > 1 && h('div.chips', { style: 'margin-top:.38rem' },
             curH.models.map(m => h('button.chip' + (model === m ? '.on' : ''), {
@@ -217,62 +200,58 @@ export async function dashboardView(opts = {}) {
               onclick: () => { model = m; paintHero(); },
             }, m)))),
         h('label.f',
-          h('span', '自定义标题（可选）'),
+          h('span', '报告标题'),
           h('input', {
             type: 'text',
             value: customTitle,
-            placeholder: '留空将自动从 PDF 首页提取标题',
+            placeholder: '默认取 PDF 首页标题',
             oninput: e => { customTitle = e.target.value; },
           }))),
-      h('label.check.small',
+      mode !== 'citation_only' && h('label.check.small',
         h('input', {
           type: 'checkbox',
           checked: !effOnline,
-          disabled: mode === 'citation_only',
           onchange: e => { online = !e.target.checked; paintHero(); },
         }),
         h('span',
-          h('b', { style: 'font-size:.88rem' }, '离线隐私模式（不向外部书目库发送参考文献标题）'),
+          h('b', '离线模式'),
           h('span.faint.xs', { style: 'display:block' },
-            '默认开启联网参考文献核验（仅发送文献题名与作者元数据，绝不上传论文正文）；处理高度机密未公开稿件时可勾选离线模式。')))
-    );
+            '默认会把参考文献的题名、作者发到学术数据库核对（不上传正文）。稿件高度保密时可勾选，但将无法核验文献真伪。'))));
 
     set(heroBox,
       h('div.hero-head',
-        h('h1', '投稿前论文可信度核查'),
-        h('p', '自动核验表格复算、曲线噪声、图像复用、虚假引用与前后论证一致性，并在原文 PDF 上精准标出证据。')),
+        h('h1', '投稿前，先查一遍论文的可信度'),
+        h('p', '自动复算表格数字、检测伪造曲线与图像复用、核验参考文献真伪，并在 PDF 原文上标出每处证据。')),
       drop,
-      h('div.smart-bar',
-        h('div.seg', { role: 'radiogroup', 'aria-label': '核查深度' },
-          [
-            ['full', '深度审稿（程序 + AI）', !anyAiReady],
-            ['program_only', '快速体检（仅规则）', false],
-            ['citation_only', '仅查参考文献', false],
-          ].map(([k, label, dis]) =>
-            h('button' + (mode === k ? '.on' : ''), {
+      h('div.mode-row',
+        h('div.seg', { role: 'radiogroup', 'aria-label': '核查方式' },
+          MODES.map(([k, label]) => {
+            const dis = k === 'full' && !anyAiReady;
+            return h('button' + (mode === k ? '.on' : ''), {
               type: 'button',
+              role: 'radio',
+              'aria-checked': String(mode === k),
               disabled: dis,
-              title: dis ? '当前未检测到可用 AI 引擎，可使用快速体检' : '',
-              onclick: () => {
-                mode = k;
-                if (k === 'citation_only') online = true;
-                paintHero();
-              },
-            }, label))),
-        h('span.smart-meta', engineSummary),
-        h('button.btn.quiet.sm', {
-          type: 'button',
-          'aria-expanded': String(advOpen),
-          onclick: () => { advOpen = !advOpen; paintHero(); },
-        }, advOpen ? '收起设置 ▴' : '高级设置 ▾'),
+              title: dis ? '没有可用的 AI 引擎' : '',
+              onclick: () => { mode = k; paintHero(); },
+            }, label);
+          })),
         h('span.grow'),
         h('button.btn.pri.lg', {
           type: 'button',
           disabled: !readyToSubmit,
-          onclick: e => doStartAudit(e.target),
+          title: file ? '' : '请先选择 PDF',
+          onclick: e => doStartAudit(e.currentTarget),
         }, '开始核查')),
-      advDrawer
-    );
+      h('div.mode-desc',
+        h('span', modeDesc),
+        settingSummary && h('span.faint', ' · ' + settingSummary),
+        h('button.linkbtn.xs', {
+          type: 'button',
+          'aria-expanded': String(advOpen),
+          onclick: () => { advOpen = !advOpen; paintHero(); },
+        }, advOpen ? '收起设置' : '设置')),
+      advDrawer);
   }
 
   // ------------------------------------------------------------------ Built-in Demo Strip (2x2 grid)
@@ -296,33 +275,24 @@ export async function dashboardView(opts = {}) {
     }
     set(demoBox,
       h('div.sec-head',
-        h('h2', '一键体验典型样例', h('span.faint.xs', { style: 'font-weight:450' }, '无版权风险的合成演示论文')),
-        h('button.linkbtn.xs', { type: 'button', onclick: openBenchmarkModal }, '浏览全部评测集与样例库 →')),
+        h('h2', '没有论文？试试样例', h('span.faint.xs', { style: 'font-weight:450' }, '快速体检，约 1 分钟')),
+        h('button.linkbtn.xs', { type: 'button', onclick: openBenchmarkModal }, '更多评测论文 →')),
       h('div.demo-grid', examples.map(item => {
         const meta = EXAMPLE_META[item.id] || {};
         const title = item.title || meta.title || item.filename;
-        const desc = item.description || meta.description || '内置可信度核查演示论文。';
-        const tags = (Array.isArray(item.tags) && item.tags.length) ? item.tags : (meta.tags || []);
+        const desc = item.description || meta.description || '';
         const existing = jobs.find(j => j.benchmark_id === item.id && j.state === 'done');
-        const badgeLabel = meta.badge || (item.id.includes('04_') ? '书目专项样例' : item.id.includes('03_') ? '规范对照样本' : '演示样例');
-
         return h('article.demo-card',
-          h('div.row', { style: 'justify-content:space-between' },
-            h('span.badge.' + (item.id.includes('03_') ? 'ok' : 'warn'), badgeLabel),
-            item.pages && h('span.faint.xs.num', `${item.pages} 页`)),
           h('h3', title),
           h('p', desc),
-          tags.length > 0 && h('div.demo-tags', tags.slice(0, 4).map(t => h('span.badge.muted', t))),
           h('div.demo-foot',
             existing
               ? [
-                  h('a.btn.soft.sm', { href: '#/jobs/' + encodeURIComponent(existing.id) }, '查看已有报告'),
-                  h('button.btn.quiet.sm', { type: 'button', onclick: e => runExample(item, e.target) }, '重新试跑'),
+                  h('a.btn.soft.xs', { href: '#/jobs/' + encodeURIComponent(existing.id) }, '查看报告'),
+                  h('button.linkbtn.xs', { type: 'button', onclick: e => runExample(item, e.currentTarget) }, '重新运行'),
                 ]
-              : h('button.btn.soft.sm', { style: 'width:100%', type: 'button', onclick: e => runExample(item, e.target) }, '一键快速体验'))
-        );
-      }))
-    );
+              : h('button.btn.xs', { type: 'button', onclick: e => runExample(item, e.currentTarget) }, '运行样例')));
+      })));
   }
 
   // ------------------------------------------------------------------ Clean Audit History
@@ -397,7 +367,7 @@ export async function dashboardView(opts = {}) {
     if (!jobs.length) {
       set(histListWrap, h('div.card.empty',
         h('h3', '还没有核查记录'),
-        h('p', '在上方拖入一篇论文 PDF，或点击任意「典型样例」卡片即可快速体验完整核查流程。')));
+        h('p', '在上方拖入一篇论文 PDF，或运行一个样例看看效果。')));
       return;
     }
 
@@ -431,7 +401,7 @@ export async function dashboardView(opts = {}) {
       if ((c.BLOCKER || 0) > 0) sevParts.push(h('span.s-bl', `底线 ${c.BLOCKER}`));
       if ((c.HIGH || 0) > 0) sevParts.push(h('span.s-hi', `高危 ${c.HIGH}`));
       if ((c.MEDIUM || 0) > 0) sevParts.push(h('span.s-md', `需核对 ${c.MEDIUM}`));
-      if ((c.LOW || 0) > 0) sevParts.push(h('span', `轻微 ${c.LOW}`));
+      if (!sevParts.length && (c.LOW || 0) > 0) sevParts.push(h('span', `轻微 ${c.LOW}`));
 
       const moreBtn = h('button.btn.quiet.sm.icon', { type: 'button', title: '更多操作', 'aria-label': '更多操作' }, '⋯');
       const moreMenu = popMenu(moreBtn, close => [
@@ -457,11 +427,10 @@ export async function dashboardView(opts = {}) {
       ]);
       rowMenuCleanups.push(moreMenu.destroy);
 
-      return h('article.job-row',
+      return h('article.job-row', { onclick: e => { if (!e.target.closest('.job-actions')) location.hash = openHref; } },
         h('div.job-main', {
           tabIndex: 0,
           role: 'link',
-          onclick: () => { location.hash = openHref; },
           onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); location.hash = openHref; } },
         },
           h('div.row', { style: 'gap:.4rem' },
@@ -485,9 +454,7 @@ export async function dashboardView(opts = {}) {
                 h('span.dot.' + (running ? 'spin' : j.state === 'failed' ? 'err' : '')),
                 running ? (j.queue_ahead > 0 ? `排队中 (前有 ${j.queue_ahead} 篇)` : st.label) : st.label)),
 
-        h('div.job-actions',
-          h('a.btn.sm' + (running ? '' : '.soft'), { href: openHref }, running ? '查看进度' : '打开审阅'),
-          moreMenu.wrap)
+        h('div.job-actions', moreMenu.wrap)
       );
     })));
   }

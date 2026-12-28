@@ -63,6 +63,12 @@
   --font-sans: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 
+  /* Type scale (right pane): 区块标题 > 条目标题 > 正文 > 辅助信息 */
+  --fs-section: 1.06rem;   /* 15px: 结论、分区标题 */
+  --fs-title: 0.95rem;     /* 13.3px: 问题标题、检查项名称 */
+  --fs-body: 0.89rem;      /* 12.5px: 证据、说明正文 */
+  --fs-meta: 0.79rem;      /* 11px: 类别、页码、状态、注释 */
+
   /* Rhythm & Layout */
   --top-h: 48px;
   --ws-h: 52px;
