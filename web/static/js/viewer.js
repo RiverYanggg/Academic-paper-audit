@@ -76,6 +76,8 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
     modal('快捷键说明',
       h('div.sc-grid',
         [
+          [`${modKey}F`, '在论文 PDF 中查找（再按一次使用浏览器查找）'],
+          ['Enter / Shift+Enter', '查找时跳到下一个 / 上一个结果'],
           ['j / k', '切换下一条 / 上一条问题'],
           ['← / →', 'PDF 上一页 / 下一页'],
           ['/', '聚焦右侧问题搜索框'],
@@ -84,6 +86,124 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
         ].map(([k, desc]) => [h('kbd', k), h('span.sub.small', desc)])),
       close => h('button.btn.pri', { type: 'button', onclick: close }, '知道了'));
   };
+
+  // ---------------------------------------------------------------- Find in PDF (⌘F / Ctrl+F)
+  // Pages are images, so the browser cannot search them; the server searches the original PDF text and
+  // returns normalized rects that are drawn like issue highlights.
+  const modKey = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl+';
+  const find = { q: '', hits: [], cur: -1, seq: 0, timer: 0, truncated: false };
+  const findIn = h('input.find-in', {
+    type: 'search',
+    placeholder: '在论文中查找',
+    'aria-label': '在论文中查找',
+    autocomplete: 'off',
+    spellcheck: false,
+    oninput: () => { clearTimeout(find.timer); find.timer = setTimeout(runFind, 220); },
+    onkeydown: e => {
+      if (e.key === 'Enter') { e.preventDefault(); if (find.q !== findIn.value.trim()) runFind(); else stepFind(e.shiftKey ? -1 : 1); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeFind(); }
+    },
+  });
+  const findCount = h('span.find-count.num', '');
+  const findSnip = h('div.find-snip', { hidden: true });
+  const findPrev = h('button.btn.quiet.xs', { type: 'button', title: '上一个 (Shift+Enter)', 'aria-label': '上一个', onclick: () => stepFind(-1) }, '↑');
+  const findNext = h('button.btn.quiet.xs', { type: 'button', title: '下一个 (Enter)', 'aria-label': '下一个', onclick: () => stepFind(1) }, '↓');
+  const findBar = h('div.find-bar', { hidden: true, role: 'search' },
+    h('div.find-row',
+      findIn, findCount, findPrev, findNext,
+      h('button.btn.quiet.xs', { type: 'button', title: '关闭 (Esc)', 'aria-label': '关闭查找', onclick: () => closeFind() }, '×')),
+    findSnip);
+
+  function paintFindMarks() {
+    scrollBox.querySelectorAll('.shl').forEach(el => el.remove());
+    find.hits.forEach((hit, i) => {
+      const pgEl = scrollBox.querySelector('#pg-' + hit.page);
+      if (!pgEl) return;
+      const [x0, y0, x1, y1] = hit.rect;
+      pgEl.append(h('div.shl' + (i === find.cur ? '.cur' : ''), {
+        dataset: { i },
+        style: `left:${x0 * 100}%;top:${y0 * 100}%;width:${Math.max(0.3, (x1 - x0) * 100)}%;height:${Math.max(0.4, (y1 - y0) * 100)}%`,
+      }));
+    });
+  }
+
+  function paintFindStatus() {
+    const n = find.hits.length;
+    findCount.textContent = !find.q ? '' : n ? `${find.cur + 1}/${n}${find.truncated ? '+' : ''}` : '无结果';
+    findCount.classList.toggle('none', Boolean(find.q) && !n);
+    findPrev.disabled = findNext.disabled = n < 2;
+    const hit = find.hits[find.cur];
+    findSnip.hidden = !hit;
+    if (hit) {
+      const s = hit.snippet || '';
+      const i = s.toLowerCase().indexOf(find.q.toLowerCase());
+      set(findSnip, h('b.num', `p.${hit.page}`), ' ',
+        i < 0 ? s : [s.slice(0, i), h('mark', s.slice(i, i + find.q.length)), s.slice(i + find.q.length)]);
+    }
+  }
+
+  function showFindHit(i) {
+    if (!find.hits.length) return;
+    find.cur = (i + find.hits.length) % find.hits.length;
+    scrollBox.querySelectorAll('.shl.cur').forEach(el => el.classList.remove('cur'));
+    const el = scrollBox.querySelector(`.shl[data-i="${find.cur}"]`);
+    el?.classList.add('cur');
+    const hit = find.hits[find.cur];
+    const pgEl = scrollBox.querySelector('#pg-' + hit.page);
+    if (pgEl) {
+      if (matchMedia('(max-width:960px)').matches) onModeChange?.('pdf');
+      const top = pgEl.offsetTop + hit.rect[1] * pgEl.offsetHeight - scrollBox.clientHeight * 0.3;
+      const left = pgEl.offsetLeft + hit.rect[0] * pgEl.offsetWidth - scrollBox.clientWidth * 0.3;
+      scrollBox.scrollTo({ top: Math.max(0, top), left: zoom > 1 ? Math.max(0, left) : 0, behavior: 'smooth' });
+      syncPagerUI(hit.page);
+    }
+    paintFindStatus();
+  }
+
+  const stepFind = d => showFindHit(find.cur + d);
+
+  async function runFind() {
+    clearTimeout(find.timer);
+    const q = findIn.value.trim();
+    const seq = ++find.seq;
+    find.q = q;
+    if (!q) { find.hits = []; find.cur = -1; paintFindMarks(); paintFindStatus(); return; }
+    findCount.textContent = '…';
+    try {
+      const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/search?q=${encodeURIComponent(q)}`, { credentials: 'same-origin' });
+      const data = await res.json();
+      if (seq !== find.seq) return;
+      find.hits = Array.isArray(data.hits) ? data.hits : [];
+      find.truncated = Boolean(data.truncated);
+      // start from the first hit at or after the page being read
+      const from = find.hits.findIndex(x => x.page >= activePage);
+      find.cur = find.hits.length ? (from < 0 ? 0 : from) : -1;
+      paintFindMarks();
+      if (find.hits.length) showFindHit(find.cur); else paintFindStatus();
+    } catch {
+      if (seq === find.seq) { findCount.textContent = '查找失败'; }
+    }
+  }
+
+  function openFind(prefill = '') {
+    findBar.hidden = false;
+    const sel = prefill || String(window.getSelection?.() || '').trim();
+    if (sel && sel.length <= 100 && !sel.includes('\n')) findIn.value = sel;
+    findIn.focus();
+    findIn.select();
+    if (findIn.value.trim() && findIn.value.trim() !== find.q) runFind();
+  }
+
+  function closeFind() {
+    findBar.hidden = true;
+    find.seq++;
+    find.q = '';
+    find.hits = [];
+    find.cur = -1;
+    paintFindMarks();
+    paintFindStatus();
+    scrollBox.focus({ preventScroll: true });
+  }
 
   const zoomBar = h('div.zoom-bar', { hidden: true },
     h('button.btn.quiet.xs', { type: 'button', title: '上一页 (←)', 'aria-label': '上一页', onclick: () => goToPage(activePage - 1) }, '‹'),
@@ -95,10 +215,11 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
     zoomPctBtn,
     h('button.btn.quiet.xs', { type: 'button', title: '放大', 'aria-label': '放大', onclick: () => setZoom(zoom * 1.18) }, '＋'),
     h('i.zsep'),
+    h('button.btn.quiet.xs', { type: 'button', title: `在论文中查找 (${modKey}F)`, 'aria-label': '在论文中查找', onclick: () => openFind() }, '查找'),
     h('button.btn.quiet.xs', { type: 'button', title: '快捷键', 'aria-label': '快捷键说明', onclick: showShortcuts }, '?')
   );
 
-  const shell = h('section.pdf-shell', rail, banner, scrollBox, zoomBar, tipEl);
+  const shell = h('section.pdf-shell', rail, banner, findBar, scrollBox, zoomBar, tipEl);
 
   const computeCurPageFromScroll = () => {
     if (!pages.length) return 1;
@@ -303,6 +424,7 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
     if (keepTop) scrollBox.scrollTop = keepTop;
     setupPageObserver();
     mountMarks();
+    paintFindMarks();
     paintRail();
     syncPagerUI(activePage);
   }
@@ -462,6 +584,9 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
     setSelected,
     setStepState,
     locateFinding,
+    openFind,
+    findOpen: () => !findBar.hidden,
+    findFocused: () => document.activeElement === findIn,
     destroy() {
       clearTimeout(bannerTimer);
       pageObserver?.disconnect();

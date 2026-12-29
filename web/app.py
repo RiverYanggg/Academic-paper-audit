@@ -1295,6 +1295,56 @@ def create_app(
             raise _bad("该页图像尚未生成或不存在", 404)
         return FileResponse(img, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
+    @app.get("/api/jobs/{job_id}/search")
+    def api_search(job_id: str, q: str = ""):
+        """Full-text search in the original PDF (the viewer shows page images, which the browser cannot search).
+        Rects are normalized to the displayed (rotated) page, the same convention as locate.json."""
+        jdir = job_dir(job_id)
+        if not db.get_job(job_id):
+            raise _bad("找不到该核查任务", 404)
+        q = re.sub(r"\s+", " ", q or "").strip()[:100]
+        pdf = jdir / "paper.pdf"
+        if not q or not pdf.is_file():
+            return {"q": q, "hits": [], "truncated": False}
+        import pymupdf
+
+        hits: list[dict[str, Any]] = []
+        truncated = False
+        with pymupdf.open(str(pdf)) as doc:
+            for pno, page in enumerate(doc):
+                if pno >= MAX_PDF_PAGES:
+                    break
+                found = page.search_for(q)
+                if not found:
+                    continue
+                W, H = page.rect.width or 1, page.rect.height or 1
+                rot = page.rotation_matrix
+                words = page.get_text("words")           # (x0, y0, x1, y1, text, block, line, word)
+                lines: dict[tuple[int, int], list] = {}
+                for w in words:
+                    lines.setdefault((w[5], w[6]), []).append(w)
+                for r in found:
+                    rr = r * rot
+                    # snippet from the PDF's own line structure (stays inside the column), plus its neighbours
+                    hit = [k for k, ws in lines.items() if any(pymupdf.Rect(w[:4]).intersects(r) for w in ws)]
+                    keys = sorted({(b, ln + d) for b, ln in hit for d in (-1, 0, 1)} & lines.keys())
+                    text = " ".join(w[4] for k in keys for w in sorted(lines[k], key=lambda w: w[7]))
+                    text = re.sub(r"\s+", " ", text).strip()
+                    i = text.lower().find(q.lower())
+                    snip = text[max(0, i - 50): i + len(q) + 50] if i >= 0 else text[:110]
+                    hits.append({
+                        "page": pno + 1,
+                        "rect": [round(max(0, rr.x0 / W), 5), round(max(0, rr.y0 / H), 5),
+                                 round(min(1, rr.x1 / W), 5), round(min(1, rr.y1 / H), 5)],
+                        "snippet": snip,
+                    })
+                    if len(hits) >= 500:
+                        truncated = True
+                        break
+                if truncated:
+                    break
+        return {"q": q, "hits": hits, "truncated": truncated}
+
     @app.get("/api/jobs/{job_id}/paper.pdf")
     def api_paper_pdf(job_id: str):
         jdir = job_dir(job_id)

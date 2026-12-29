@@ -580,6 +580,14 @@ export async function workspaceView(jobId, initialTab = 'issues') {
   // Global keyboard shortcuts
   const onKeyDown = e => {
     if (!D || document.querySelector('dialog[open]')) return;
+    // ⌘F / Ctrl+F searches the paper (pages are images the browser cannot search). Pressing it again while the
+    // PDF search box is focused falls through to the browser's own find, e.g. for the right-hand panel.
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f' && D.progress?.pages?.length) {
+      if (viewer.findOpen() && viewer.findFocused()) return;
+      e.preventDefault();
+      viewer.openFind();
+      return;
+    }
     if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
     if (e.key === 'Escape' && findingsPanel.getSelected()) {
       findingsPanel.select(null, false);
