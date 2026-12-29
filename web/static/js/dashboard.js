@@ -39,16 +39,18 @@ export async function dashboardView(opts = {}) {
   const histSection = h('section');
   const histBarWrap = h('div.hist-bar');
   const histListWrap = h('div');
+  // While a file is dragged over the page, the whole viewport is the drop target: frame it, don't show a box
+  // that looks like the only place to drop.
   const dropOverlay = h('div.drop-overlay', { hidden: true },
-    h('div.drop-overlay-box',
-      h('h2', { style: 'color:var(--brand)' }, '松开鼠标即可载入论文 PDF'),
-      h('p.sub.small', { style: 'margin-top:.3rem' }, '支持 LaTeX / Word 导出与扫描件，最大 80 MB')));
+    h('div.drop-overlay-msg',
+      h('b', '在页面任意位置松开，即可载入论文 PDF'),
+      h('span', '支持 LaTeX / Word 导出与扫描件，最大 80 MB')));
 
   const page = h('main.page', heroBox, demoBox, histSection);
   render(nav, page, dropOverlay);
 
-  // Page-wide drag-and-drop overlay
-  let dragDepth = 0;
+  // Page-wide drag-and-drop. Visibility follows dragover with a short timeout instead of counting
+  // dragenter/dragleave, which browsers report inconsistently (Safari in particular).
   const acceptPdf = f => {
     if (!f) return;
     if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') {
@@ -63,37 +65,33 @@ export async function dashboardView(opts = {}) {
     paintHero();
     toast(`已载入「${f.name}」，点击开始核查即可运行`);
   };
-  const onWinDragEnter = e => {
-    if (!e.dataTransfer?.types?.includes('Files')) return;
-    e.preventDefault();
-    dragDepth++;
-    dropOverlay.hidden = false;
-  };
+  let hideTimer = 0;
+  const isFileDrag = e => Array.from(e.dataTransfer?.types || []).some(t => t === 'Files' || t === 'public.file-url' || t === 'application/x-moz-file');
+  const hideOverlay = () => { clearTimeout(hideTimer); dropOverlay.hidden = true; };
   const onWinDragOver = e => {
-    if (!e.dataTransfer?.types?.includes('Files')) return;
+    if (!isFileDrag(e)) return;
     e.preventDefault();
-  };
-  const onWinDragLeave = e => {
-    if (!e.dataTransfer?.types?.includes('Files')) return;
-    dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) dropOverlay.hidden = true;
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    dropOverlay.hidden = false;
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(hideOverlay, 700);   // browsers repeat dragover only every ~350 ms while the mouse is still
   };
   const onWinDrop = e => {
-    if (!e.dataTransfer?.files?.length) return;
+    if (!isFileDrag(e) && !e.dataTransfer?.files?.length) return;
     e.preventDefault();
-    dragDepth = 0;
-    dropOverlay.hidden = true;
-    acceptPdf(e.dataTransfer.files[0]);
+    hideOverlay();
+    acceptPdf(e.dataTransfer?.files?.[0]);
   };
-  window.addEventListener('dragenter', onWinDragEnter);
+  window.addEventListener('dragenter', onWinDragOver);
   window.addEventListener('dragover', onWinDragOver);
-  window.addEventListener('dragleave', onWinDragLeave);
   window.addEventListener('drop', onWinDrop);
+  window.addEventListener('dragend', hideOverlay);
   cleanups.push(() => {
-    window.removeEventListener('dragenter', onWinDragEnter);
+    hideOverlay();
+    window.removeEventListener('dragenter', onWinDragOver);
     window.removeEventListener('dragover', onWinDragOver);
-    window.removeEventListener('dragleave', onWinDragLeave);
     window.removeEventListener('drop', onWinDrop);
+    window.removeEventListener('dragend', hideOverlay);
   });
 
   const aiHarnesses = () => (envInfo?.harnesses || []).filter(x => x.id !== 'program_only');
@@ -162,9 +160,10 @@ export async function dashboardView(opts = {}) {
             h('div.drop-icon', '↑'),
             h('div', { style: 'font-weight:620;font-size:1rem' }, '拖入论文 PDF，或点击选择'),
             h('p.sub.xs', { style: 'margin-top:.25rem' }, '支持 LaTeX / Word 导出及扫描件，最大 80 MB')));
-    drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+    // The window-level handler accepts the drop; the box only highlights.
+    drop.ondragover = () => drop.classList.add('over');
     drop.ondragleave = () => drop.classList.remove('over');
-    drop.ondrop = e => { e.preventDefault(); e.stopPropagation(); drop.classList.remove('over'); acceptPdf(e.dataTransfer?.files?.[0]); };
+    drop.ondrop = () => drop.classList.remove('over');
 
     const modeDesc = MODES.find(([k]) => k === mode)?.[2] || '';
     const settingSummary = [

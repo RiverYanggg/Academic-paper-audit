@@ -303,10 +303,16 @@ label.f > small { display: block; color: var(--sub); font-size: 0.82rem; margin-
   background: rgba(11, 107, 79, 0.14); backdrop-filter: blur(3px);
   display: grid; place-items: center; pointer-events: none;
 }
-.drop-overlay-box {
-  background: #fff; border: 2px dashed var(--brand); border-radius: 18px;
-  padding: 2.2rem 3.2rem; text-align: center; box-shadow: var(--shadow-lg);
+.drop-overlay { place-items: start center; }
+.drop-overlay::before {
+  content: ""; position: absolute; inset: 12px; border: 3px dashed var(--brand); border-radius: 16px;
 }
+.drop-overlay-msg {
+  position: relative; margin-top: 18px; display: flex; flex-direction: column; align-items: center; gap: 0.15rem;
+  background: var(--brand); color: #fff; border-radius: 999px; padding: 0.55rem 1.4rem; box-shadow: var(--shadow-lg);
+}
+.drop-overlay-msg b { font-size: 1rem; font-weight: 650; }
+.drop-overlay-msg span { font-size: 0.78rem; opacity: 0.85; }
 
 /* Built-in Demo Grid (balanced 2x2 on desktop, 1-col on narrow mobile) */
 .demo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; }

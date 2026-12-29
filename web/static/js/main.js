@@ -33,5 +33,11 @@ async function route() {
   }
 }
 
+// A file dropped outside an upload area must not make the browser open it and leave the app. The home page
+// registers its own handlers later (they run after these and accept the drop there).
+const isFileDrag = e => Array.from(e.dataTransfer?.types || []).some(t => t === 'Files' || t === 'public.file-url' || t === 'application/x-moz-file');
+addEventListener('dragover', e => { if (isFileDrag(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });
+addEventListener('drop', e => { if (isFileDrag(e) || e.dataTransfer?.files?.length) e.preventDefault(); });
+
 addEventListener('hashchange', route);
 route();
