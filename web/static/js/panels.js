@@ -869,12 +869,17 @@ export function createAuditDetailsPanel(actions) {
     const order = { anomaly: 0, uncertain: 1, pass: 2 };
     const calcItems = [...calc.items].sort((a, b) => order[a.status] - order[b.status]);
     const CALC_META = { anomaly: ['✕', '不符', 'error'], uncertain: ['?', '存疑', 'partial'], pass: ['✓', '一致', 'ok'] };
+    const linkedAll = items => items.length > 0 && items.every(it => (D.calc_links || [])[it.idx]);
     const sec3 = calc.total > 0 && foldSection('calcs', {
       title: 'AI 数值复算',
-      meta: [`${calc.total} 项`, calc.anomalies.length && `${calc.anomalies.length} 不符`, calc.uncertains.length && `${calc.uncertains.length} 存疑`].filter(Boolean).join(' · '),
+      meta: [
+        `${calc.total} 项`,
+        calc.anomalies.length && `${calc.anomalies.length} 不符${linkedAll(calc.anomalies) ? '（已计入上方问题，不另算）' : ''}`,
+        calc.uncertains.length && `${calc.uncertains.length} 存疑${linkedAll(calc.uncertains) ? '（见「需你核实」）' : ''}`,
+      ].filter(Boolean).join(' · '),
       metaTone: calc.anomalies.length ? 'warn' : '',
     },
-      h('p.fold-hint', 'AI 独立重算表格、比例与摘要数字的过程记录，点开查看计算过程。每条「不符」都在问题清单里，每条「存疑」都在「需你核实」里，点右侧按钮可直接跳过去。'),
+      h('p.fold-hint', 'AI 独立重算表格、比例与摘要数字的过程记录，点开查看计算过程。「不符」是问题清单里对应问题的计算依据，不是额外的问题；「存疑」列在「需你核实」。点右侧按钮可跳到对应卡片。'),
       h('div.calc-list', calcItems.map(it => {
         const [icon, label, cls] = CALC_META[it.status];
         const link = (D.calc_links || [])[it.idx];
@@ -888,7 +893,7 @@ export function createAuditDetailsPanel(actions) {
               ? h('button.chk-hit' + (link.kind === 'verify' ? '.muted' : ''), {
                   type: 'button',
                   onclick: e => { e.preventDefault(); actions.showFinding?.(link.fp); },
-                }, `${label} · ${link.kind === 'verify' ? '去核实' : '去处理'} ›`)
+                }, link.kind === 'verify' ? '存疑 · 去核实 ›' : '不符 · 见问题 ›')
               : h('span.chk-state.' + cls, label)),
           h('div.calc-detail', renderMarkdown(stripDevTokens(it.detail), { onPage, autoStructure: true, compact: true })));
       })));
