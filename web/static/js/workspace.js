@@ -140,6 +140,14 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     if (!findingsPanel.setCheckFilter(checkId)) toast('该检查项没有对应的问题');
   };
 
+  const showExcluded = () => { switchTab('issues'); findingsPanel.revealExcluded(); };
+  const restoreExcluded = async fp => {
+    await api(`/jobs/${encodeURIComponent(jobId)}/triage`, { fingerprint: fp, status: 'open', note: '' });
+    await loadFull(true);
+    if (attestLoaded) attestPanel.refresh();
+    toast('已恢复到问题清单');
+  };
+
   const attestPanel = createAttestPanel(jobId, {
     goIssues: () => switchTab('issues'),
     showFindings: checks => showCheckFindings(checks),
@@ -178,6 +186,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     onStepState: (curIdx, total) => viewer.setStepState(curIdx, total),
     openRetry: () => openRetry(),
     askWithPrompt: t => askWithPrompt(t),
+    restoreExcluded,
     openDetails: () => switchTab('details'),
     askAbout: f => {
       switchTab('chat', true);
@@ -196,6 +205,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
   const detailsPanel = createAuditDetailsPanel({
     goPage: p => viewer.goToPage(p, true),
     showCheckFindings,
+    showExcluded,
     openRetry,
     askWithPrompt,
   });

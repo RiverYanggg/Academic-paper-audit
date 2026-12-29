@@ -168,6 +168,109 @@ def _extract_page_num(finding: dict[str, Any], locs: list[dict[str, Any]]) -> in
     return int(m.group(1)) if m else None
 
 
+def _finding_row(f: dict[str, Any], cid: str, check_name: str, locs: list, tr: dict[str, Any] | None) -> dict[str, Any]:
+    data = f.get("data") or {}
+    tr = tr or {"status": "open", "note": "", "updated": None}
+    return {
+        "fingerprint": f["fingerprint"],
+        "check": f.get("check", cid),
+        "check_name": check_name,
+        "category": f.get("category") or cid.split(".")[0],
+        "severity": f.get("severity", "LOW"),
+        "severity_zh": f.get("severity_zh") or SEV_ZH.get(f.get("severity", "LOW"), ""),
+        "title": f.get("title", ""),
+        "evidence": f.get("evidence", ""),
+        "location": f.get("location", ""),
+        "page": _extract_page_num(f, locs),
+        "benign": f.get("benign", ""),
+        "action": f.get("action", ""),
+        "confidence": f.get("confidence", 0.8),
+        "repro": f.get("repro", ""),
+        "source": "agent" if (data.get("source") == "agent" or cid == "logic.agent") else "program",
+        "certainty": data.get("certainty"),
+        "impact": data.get("impact"),
+        "requires_correction": bool(data.get("requires_correction", False)),
+        "locate": locs,
+        "triage": {
+            "status": tr.get("status", "open"),
+            "note": tr.get("note", ""),
+            "updated": tr.get("updated"),
+            "ts": tr.get("updated"),
+        },
+    }
+
+
+def _split_points(text: str) -> list[str]:
+    parts = re.split(r"\n+|(?:^|(?<=[\s；;。：:]))(?=\d{1,2}(?:\s*[）)、]|\.(?!\d)))", text or "")
+    return [re.sub(r"^\s*\d{1,2}(?:\s*[）)、]|\.(?!\d))\s*", "", x).strip() for x in parts if x and x.strip()]
+
+
+def _ai_exclusion_reason(f: dict[str, Any], texts: list[str]) -> str:
+    """Find the sentence in the AI's own write-up that explains why it dropped this program alert."""
+    cid = str(f.get("check") or "")
+    keys = [cid]
+    m = re.search(r"\[\d+\]", str(f.get("location") or ""))
+    if m:
+        keys.append(m.group(0))
+    raw = str((f.get("data") or {}).get("raw") or "")
+    title = re.sub(r"^[^：:]*[：:]", "", str(f.get("title") or "")).strip(" …")
+    for t in (title, raw):
+        w = re.findall(r"[A-Za-z][A-Za-z0-9-]{4,}", t)
+        if w:
+            keys.append(w[0])
+    for text in texts:
+        for pt in _split_points(text):
+            if any(k and k in pt for k in keys):
+                return pt[:400]
+    return ""
+
+
+def _ai_excluded(
+    signals: dict[str, Any] | None,
+    findings: list[dict[str, Any]],
+    triage_map: dict[str, dict[str, Any]],
+    locate_map: dict[str, Any],
+    texts: list[str],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Program alerts (signals.json) that the AI review did not carry into the final report.
+
+    Returns (restored, excluded): alerts the author re-opened (they carry a triage record and are shown
+    as ordinary findings) and alerts that stay excluded, each with the AI's reason where one is written.
+    """
+    if not signals:
+        return [], []
+    fps = {f["fingerprint"] for f in findings}
+    restored: list[dict[str, Any]] = []
+    excluded: list[dict[str, Any]] = []
+    for chk in signals.get("checks") or []:
+        cid = chk.get("check", "")
+        if cid in RETIRED_CHECKS or cid == "logic.agent":
+            continue
+        for f in chk.get("findings") or []:
+            fp = f.get("fingerprint")
+            if not fp or fp in fps or f.get("severity") == "INFO":
+                continue
+            page = _extract_page_num(f, locate_map.get(fp) or [])
+            loc = str(f.get("location") or "")
+            adopted = False
+            for g in findings:
+                if g.get("check") != cid:
+                    continue
+                if cid.startswith("citation."):
+                    adopted = bool(loc) and g.get("location") == loc
+                else:
+                    adopted = g.get("page") == page or not (g.get("page") and page)
+                if adopted:
+                    break
+            if adopted:
+                continue
+            row = _finding_row(f, cid, chk.get("name", cid), locate_map.get(fp) or [], triage_map.get(fp))
+            row["ai_excluded"] = True
+            row["ai_reason"] = _ai_exclusion_reason(f, texts)
+            (restored if fp in triage_map else excluded).append(row)
+    return restored, excluded
+
+
 def _build_findings_and_checks(
     rep: dict[str, Any] | None,
     locate_map: dict[str, Any],
@@ -211,38 +314,7 @@ def _build_findings_and_checks(
 
         for f in c_findings:
             fp = f["fingerprint"]
-            data = f.get("data") or {}
-            locs = locate_map.get(fp) or []
-            tr = triage_map.get(fp) or {"status": "open", "note": "", "updated": None}
-            findings_out.append(
-                {
-                    "fingerprint": fp,
-                    "check": f.get("check", cid),
-                    "check_name": chk.get("name", cid),
-                    "category": f.get("category") or cid.split(".")[0],
-                    "severity": f.get("severity", "LOW"),
-                    "severity_zh": f.get("severity_zh") or SEV_ZH.get(f.get("severity", "LOW"), ""),
-                    "title": f.get("title", ""),
-                    "evidence": f.get("evidence", ""),
-                    "location": f.get("location", ""),
-                    "page": _extract_page_num(f, locs),
-                    "benign": f.get("benign", ""),
-                    "action": f.get("action", ""),
-                    "confidence": f.get("confidence", 0.8),
-                    "repro": f.get("repro", ""),
-                    "source": "agent" if (data.get("source") == "agent" or cid == "logic.agent") else "program",
-                    "certainty": data.get("certainty"),
-                    "impact": data.get("impact"),
-                    "requires_correction": bool(data.get("requires_correction", False)),
-                    "locate": locs,
-                    "triage": {
-                        "status": tr.get("status", "open"),
-                        "note": tr.get("note", ""),
-                        "updated": tr.get("updated"),
-                        "ts": tr.get("updated"),
-                    },
-                }
-            )
+            findings_out.append(_finding_row(f, cid, chk.get("name", cid), locate_map.get(fp) or [], triage_map.get(fp)))
 
     findings_out.sort(key=lambda x: (SEV_RANK.get(x["severity"], 9), x["page"] or 9999, x["title"]))
     return findings_out, checks_out, agent_meta
@@ -459,6 +531,23 @@ def create_app(
                         counts["resolved"] += 1
                     elif sev in ("BLOCKER", "HIGH"):
                         unresolved_high += 1
+            # Program alerts the AI dropped but the author re-opened count as ordinary findings.
+            rep_fps = {f["fingerprint"] for c in rep.get("checks", []) for f in c.get("findings", [])}
+            if any(fp not in rep_fps for fp in triage_map):
+                for chk in (_read_json(jdir / "signals.json") or {}).get("checks", []):
+                    for f in chk.get("findings") or []:
+                        fp = f.get("fingerprint")
+                        if fp in rep_fps or fp not in triage_map:
+                            continue
+                        rep_fps.add(fp)
+                        sev = f.get("severity", "LOW")
+                        if sev in counts:
+                            counts[sev] += 1
+                        counts["total"] += 1
+                        if triage_map[fp].get("status") in ("resolved", "dismissed"):
+                            counts["resolved"] += 1
+                        elif sev in ("BLOCKER", "HIGH"):
+                            unresolved_high += 1
 
         st = row["state"]
         stage = (pg.get("stage") if (st == "running" and pg and pg.get("stage")) else row["stage"]) or st
@@ -544,6 +633,11 @@ def create_app(
         triage_raw = db.get_triage(jid)
         triage = {k: {**v, "ts": v["updated"]} for k, v in triage_raw.items()}
         findings, checks, agent_meta = _build_findings_and_checks(rep, loc, triage_raw)
+        restored, excluded = _ai_excluded(
+            _read_json(jdir / "signals.json") if rep else None, findings, triage_raw, loc,
+            [agent_meta["fallback"], agent_meta["limitations"], agent_meta["summary"]])
+        if restored:
+            findings = sorted(findings + restored, key=lambda x: (SEV_RANK.get(x["severity"], 9), x["page"] or 9999, x["title"]))
 
         # Normalize live items so frontend can render them identically to final findings
         live_norm = []
@@ -581,6 +675,7 @@ def create_app(
             "calculations": agent_meta["calculations"],
             "checks": checks,
             "findings": findings,
+            "ai_excluded": excluded,
             "categories": CATEGORIES_ZH,
             "chat_available": bool(hinfo.get("chat_available")),
         }

@@ -1292,3 +1292,29 @@ dialog::backdrop { background: rgba(16, 26, 21, 0.42); backdrop-filter: blur(2px
 }
 .print-attest span { flex: 1; }
 .print-attest.ok { border-color: var(--brand-border); background: var(--brand-soft); }
+
+/* ---- AI 复核后排除 · 存疑复算 · 参考文献报警明细 */
+.confirm-wrap > .fold + .fold { margin-top: 0.75rem; }
+.exc-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.exc-row { border: 1px solid var(--line); border-radius: var(--r-md); background: #fafbf9; padding: 0.6rem 0.75rem; font-size: 0.88rem; }
+.exc-h { display: flex; align-items: flex-start; gap: 0.55rem; }
+.exc-h .sv { flex: none; margin-top: 0.1rem; }
+.exc-reason { margin-top: 0.45rem; color: var(--ink-2); line-height: 1.55; }
+.exc-reason > b { font-weight: 620; color: var(--ink); }
+.exc-reason .md, .exc-reason .md-p { display: inline; margin: 0; font-size: inherit; }
+.exc-foot { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.45rem; font-size: 0.8rem; }
+.exc-foot .det-refs { min-width: 0; flex: 1 1 auto; }
+.iss-ai-note { margin-bottom: 0.55rem; padding: 0.45rem 0.6rem; border-radius: var(--r-sm, 6px); background: #f3f5f2; color: var(--ink-2); font-size: 0.84rem; line-height: 1.5; }
+.iss-ai-note > b { font-weight: 620; color: var(--ink); }
+.todo-desc + .det-refs { margin-top: 0.3rem; font-size: 0.8rem; }
+.todo-points li > .row { gap: 0.5rem; align-items: baseline; }
+.todo-points li > .row b { font-weight: 600; }
+.todo-more { margin-top: 0.15rem; font-size: 0.82rem; }
+.todo-more > summary { cursor: pointer; color: var(--sub); }
+.todo-more .md { margin-top: 0.25rem; }
+.cit-hits { display: flex; flex-direction: column; gap: 0.25rem; margin: 0.15rem 0; }
+.cit-hit { display: flex; align-items: center; gap: 0.45rem; padding: 0.3rem 0.5rem; border: 1px solid var(--line-2); border-radius: 6px; background: #fff; color: var(--ink-2); }
+.cit-hit > .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cit-tag { flex: none; font-size: 0.72rem; font-weight: 600; padding: 0.05rem 0.4rem; border-radius: 999px; background: var(--sev-medium-soft); color: var(--sev-medium); }
+.cit-tag.ex { background: #eef0ec; color: var(--sub); }
+.chk-hit.muted { background: #eef0ec; color: var(--sub); }

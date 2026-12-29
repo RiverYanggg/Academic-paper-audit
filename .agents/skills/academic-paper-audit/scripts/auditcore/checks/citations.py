@@ -654,8 +654,11 @@ def verify(prj: Project, res: CheckResult):
         res.note += f"{cnt['unparsed']} 条未能解析出题名，请人工核对。"
     if nu:
         res.note += f"{nu}/{len(refs)} 条因数据源不可用未能核验（{'、'.join(sorted(down)) or '限流'}），请稍后重跑。"
+        # 哪怕只有一条没查到也不能算“已完成”：超过 10% 判为出错，否则为部分完成
         if nu > 0.1 * len(refs):
             res.status = "error"
+        elif res.status == "ok":
+            res.status = "partial"
     miss = sum(bool(o.get("id_unchecked")) for o in out)
     if miss:                                       # 文献本身能从别的库确认，但编号有没有张冠李戴没查，不能算查过
         res.note += f"arXiv 当时没有响应，{miss} 条文献的 arXiv 编号没有核对，请稍后重跑。"

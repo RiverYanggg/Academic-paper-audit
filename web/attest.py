@@ -387,6 +387,13 @@ def build_report(ws: dict[str, Any], st: dict[str, Any]) -> dict[str, Any]:
             for c in sorted(checks, key=lambda c: ({"error": 0, "partial": 1, "skipped": 2}.get(c.get("status"), 3)))
         ],
         "calculations": [_calc_row(c) for c in ws.get("calculations") or []],
+        "excluded": [
+            {"severity": SEV_ZH.get(f.get("severity", ""), f.get("severity", "")), "severity_code": f.get("severity", ""),
+             "title": f.get("title", ""), "location": f.get("location", "") or (f"第 {f['page']} 页" if f.get("page") else ""),
+             "check": check_name.get(f.get("check"), f.get("check", "")),
+             "reason": (f.get("ai_reason") or "").strip() or "AI 复核后判为误报，未列入问题清单。"}
+            for f in ws.get("ai_excluded") or []
+        ],
         "self_check": {
             "sections": [
                 {"name": s["name"], "items": [
@@ -452,6 +459,13 @@ def export_markdown(rep: dict[str, Any]) -> str:
         if f["action"]:
             L.append(f"- 修改建议：{f['action']}")
         L.append(f"- 作者备注：{f['note'] or '—'}")
+        L.append("")
+    if rep.get("excluded"):
+        L += [f"### AI 复核后排除的程序报警（{len(rep['excluded'])}）", "",
+              "程序规则报出、经 AI 复核判为误报，未计入上述问题。", "",
+              "| 等级 | 报警 | 位置 | AI 复核理由 |", "|---|---|---|---|"]
+        for x in rep["excluded"]:
+            L.append(f"| {x['severity']} | {_md_cell(x['title'])} | {_md_cell(x['location']) or '—'} | {_md_cell(x['reason'])} |")
         L.append("")
     L += [f"## 四、自动核查执行的检查项（{ov['checks']}）", "", "| 检查项 | 结果 | 发现问题 | 说明 |", "|---|---|---|---|"]
     for c in rep["checks"]:
@@ -576,6 +590,14 @@ def export_html(rep: dict[str, Any], interactive: bool = False) -> str:
             + (f"<p class='kvp note'><b>作者备注：</b>{_e(f['note'])}</p>" if f["note"] else "<p class='kvp note empty'>作者备注：—</p>")
             + "</div>")
     findings_html = "".join(cards) or "<p>自动核查未发现问题。</p>"
+    if rep.get("excluded"):
+        rows = "".join(
+            f"<tr><td><span class='sev {_e(x['severity_code'])}'>{_e(x['severity'])}</span></td><td>{_e(x['title'])}</td>"
+            f"<td>{_e(x['location']) or dash}</td><td>{_e(x['reason'])}</td></tr>" for x in rep["excluded"])
+        findings_html += (f"<h3>AI 复核后排除的程序报警（{len(rep['excluded'])}）</h3>"
+                          "<p class='line'>程序规则报出、经 AI 复核判为误报，未计入上述问题。</p>"
+                          f"<table class='fx'><thead><tr><th class='k'>等级</th><th>报警</th><th class='c'>位置</th>"
+                          f"<th class='n'>AI 复核理由</th></tr></thead><tbody>{rows}</tbody></table>")
 
     check_rows = "".join(
         f"<tr><td>{_e(c['name'])}</td><td><span class='cst {_e(c['status_code'])}'>{_e(c['status'])}</span></td>"
