@@ -90,3 +90,32 @@ def test_verify_items_from_uncertain_calcs_and_unverified_refs():
     md = attest.export_markdown(rep)
     assert "需作者核实的事项（3）" in md and "已核对原始日志" in md
     assert "需作者核实的事项（3）" in attest.export_html(rep)
+
+
+def test_every_calc_mismatch_reaches_the_issue_list():
+    from web.app import _calc_mismatch_findings, _verify_items
+    calcs = [
+        {"target": "§3.1 时限", "status": "mismatch", "page": 3, "printed": "2-hour per-question time limit (1,800 s during RL rollouts)",
+         "computed": "2 h = 7,200 s; 1,800 s = 30 min", "diff": "5,400 s (4 倍)", "detail": "不能等价换算"},
+        {"target": "§5.2 增益", "status": "mismatch", "page": 8, "printed": "(+13.54 points)",
+         "computed": "EASR-RL: 43.42−29.88=+13.54; SFT: 42.84−29.88=+12.96", "detail": "SFT 为 +12.96"},
+        {"target": "Table 4 降幅", "status": "mismatch", "page": 7, "printed": "66.80%", "computed": "66.81%", "action": "改为 66.81%"},
+        {"target": "Table 9", "status": "uncertain", "page": 18},
+        {"target": "Table 3", "status": "consistent"},
+        "legacy",
+    ]
+    findings = [
+        {"fingerprint": "f18", "title": "同一协议句将 2 小时时限与 1,800 秒并置", "page": 18,
+         "evidence": "原文「a 2-hour per-question time limit (1,800 s during RL rollouts); unanswered」，2 小时为 7,200 秒"},
+        {"fingerprint": "f8", "title": "+13.54 同时归于 SFT 与 EASR-RL", "page": 8, "evidence": "SFT=42.84（+12.96），EASR-RL=43.42（+13.54）"},
+        {"fingerprint": "f1", "title": "代码链接 404", "page": 1, "evidence": "2026-12-29 访问返回 HTTP 404"},
+    ]
+    extra, links = _calc_mismatch_findings(calcs, findings, {})
+    assert [x and x["fp"] for x in links[:2]] == ["f18", "f8"]          # covered even when the pages differ
+    assert len(extra) == 1 and extra[0]["title"] == "AI 复算不符：Table 4 降幅" and extra[0]["page"] == 7
+    assert extra[0]["action"] == "改为 66.81%" and links[2] == {"fp": extra[0]["fingerprint"], "kind": "issue"}
+    vfp = _verify_items([], calcs, {})[0]["fingerprint"]
+    assert links[3] == {"fp": vfp, "kind": "verify"} and links[4] is None and links[5] is None
+    # stable fingerprint, so triage on the generated card persists
+    again, _ = _calc_mismatch_findings(calcs, findings, {extra[0]["fingerprint"]: {"status": "resolved", "note": "", "updated": 1.0}})
+    assert again[0]["triage"]["status"] == "resolved"

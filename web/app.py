@@ -271,6 +271,90 @@ def _ai_excluded(
     return restored, excluded
 
 
+def _vfp(key: str, prefix: str = "v") -> str:
+    return prefix + hashlib.sha1(key.encode("utf-8")).hexdigest()[:15]
+
+
+def _calc_page(c: dict[str, Any]) -> int | None:
+    return int(c["page"]) if str(c.get("page") or "").isdigit() and int(c["page"]) > 0 else None
+
+
+def _calc_key(c: dict[str, Any]) -> str:
+    return f"calc|{str(c.get('target') or '').strip() or 'AI 复算项'}|{_calc_page(c)}"
+
+
+_NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def _distinct_nums(text: str) -> set[str]:
+    """Numbers specific enough to identify a claim: at least three digits or a decimal (drops 1, 2, 10 …)."""
+    out = set()
+    for m in _NUM.findall(text or ""):
+        n = m.replace(",", "").rstrip(".")
+        if "." in n or len(n) >= 3:
+            out.add(n.lstrip("0") or "0")
+    return out
+
+
+def _calc_covered_by(c: dict[str, Any], findings: list[dict[str, Any]]) -> str | None:
+    """The finding that reports this recalculation mismatch: it quotes the printed text, or shares ≥2 of its numbers."""
+    printed = re.sub(r"\s+", " ", str(c.get("printed") or "")).strip()
+    nums = _distinct_nums(" ".join(str(c.get(k) or "") for k in ("printed", "computed", "diff")))
+    best, score = None, 0
+    for f in findings:
+        text = re.sub(r"\s+", " ", f"{f.get('title', '')} {f.get('evidence', '')}")
+        if len(printed) >= 12 and printed in text:
+            return f["fingerprint"]
+        shared = len(nums & _distinct_nums(text))
+        if shared >= min(2, len(nums)) and shared > score:
+            best, score = f["fingerprint"], shared
+    return best
+
+
+def _calc_mismatch_findings(
+    calculations: list[Any],
+    findings: list[dict[str, Any]],
+    triage_map: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any] | None]]:
+    """Every AI recalculation marked 不符 must appear in 问题清单. Mismatches the AI did not also write up as an
+    issue become findings of their own. Also returns, per calculation, the card it links to (or None)."""
+    extra: list[dict[str, Any]] = []
+    links: list[dict[str, Any] | None] = []
+    for c in calculations or []:
+        if not isinstance(c, dict):
+            links.append(None)
+            continue
+        st = str(c.get("status") or "").strip().lower()
+        if st == "uncertain":
+            links.append({"fp": _vfp(_calc_key(c)), "kind": "verify"})
+            continue
+        if st != "mismatch":
+            links.append(None)
+            continue
+        fp = _calc_covered_by(c, findings)
+        if not fp:
+            page = _calc_page(c)
+            target = str(c.get("target") or "").strip() or "AI 复算项"
+            fp = _vfp(_calc_key(c), "c")
+            ev = "\n".join(x for x in (
+                f"原文：{c['printed']}" if c.get("printed") else "",
+                f"复算：{c['computed']}" if c.get("computed") else "",
+                f"差异：{c['diff']}" if c.get("diff") else "",
+                str(c.get("detail") or "").strip(),
+            ) if x)
+            row = _finding_row(
+                {"fingerprint": fp, "check": "logic.agent", "severity": "MEDIUM", "title": f"AI 复算不符：{target}",
+                 "evidence": ev, "location": f"p.{page}" if page else "", "action": str(c.get("action") or "").strip()
+                 or "核对该处数字与计算过程，修正数值或表述。", "benign": "AI 的复算可能误读了表格或口径；请对照原始数据确认。",
+                 "confidence": 0.7, "data": {"source": "agent", "certainty": "likely"}},
+                "logic.agent", "AI 数值复算", [], triage_map.get(fp))
+            row["page"] = page
+            row["calc_only"] = True
+            extra.append(row)
+        links.append({"fp": fp, "kind": "issue"})
+    return extra, links
+
+
 def _verify_items(
     checks: list[dict[str, Any]],
     calculations: list[Any],
@@ -282,7 +366,7 @@ def _verify_items(
     out: list[dict[str, Any]] = []
 
     def add(key: str, row: dict[str, Any]) -> None:
-        fp = "v" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:15]
+        fp = _vfp(key)
         tr = triage_map.get(fp) or {"status": "open", "note": "", "updated": None}
         out.append({
             "fingerprint": fp, "kind": "verify", "severity": "INFO", "severity_zh": "待核实",
@@ -296,13 +380,13 @@ def _verify_items(
         if not isinstance(c, dict) or str(c.get("status") or "").strip().lower() != "uncertain":
             continue
         target = str(c.get("target") or "").strip() or "AI 复算项"
-        page = int(c["page"]) if str(c.get("page") or "").isdigit() and int(c["page"]) > 0 else None
+        page = _calc_page(c)
         ev = "\n".join(x for x in (
             f"原文：{c['printed']}" if c.get("printed") else "",
             f"复算：{c['computed']}" if c.get("computed") else "",
             str(c.get("detail") or "").strip(),
         ) if x)
-        add(f"calc|{target}|{page}", {
+        add(_calc_key(c), {
             "verify_type": "calc", "check": "logic.agent", "check_name": "AI 数值复算", "category": "numeric",
             "title": target, "evidence": ev, "location": f"p.{page}" if page else "", "page": page,
             "benign": "", "action": "AI 没能确认这里的数字是否正确（通常是缺原始数据或证据不足），不等于有错。请对照原始实验结果核对；必要时在正文补充依据或调整表述。",
@@ -614,6 +698,18 @@ def create_app(
                         elif sev in ("BLOCKER", "HIGH"):
                             unresolved_high += 1
 
+        if rep:
+            agent = next((c for c in rep.get("checks", []) if c.get("check") == "logic.agent"), None)
+            calcs = ((agent or {}).get("stats") or {}).get("calculations") or []
+            if any(isinstance(c, dict) and str(c.get("status") or "").lower() == "mismatch" for c in calcs):
+                raw = [f for c in rep.get("checks", []) for f in c.get("findings", [])]
+                extra, _ = _calc_mismatch_findings(calcs, raw, triage_map)
+                for f in extra:
+                    counts["MEDIUM"] += 1
+                    counts["total"] += 1
+                    if f["triage"]["status"] in ("resolved", "dismissed"):
+                        counts["resolved"] += 1
+
         st = row["state"]
         stage = (pg.get("stage") if (st == "running" and pg and pg.get("stage")) else row["stage"]) or st
         if st in ("queued", "running"):
@@ -703,6 +799,9 @@ def create_app(
             [agent_meta["fallback"], agent_meta["limitations"], agent_meta["summary"]])
         if restored:
             findings = sorted(findings + restored, key=lambda x: (SEV_RANK.get(x["severity"], 9), x["page"] or 9999, x["title"]))
+        calc_extra, calc_links = _calc_mismatch_findings(agent_meta["calculations"], findings, triage_raw) if rep else ([], [])
+        if calc_extra:
+            findings = sorted(findings + calc_extra, key=lambda x: (SEV_RANK.get(x["severity"], 9), x["page"] or 9999, x["title"]))
         verify = _verify_items(checks, agent_meta["calculations"], triage_raw) if rep else []
 
         # Normalize live items so frontend can render them identically to final findings
@@ -743,6 +842,7 @@ def create_app(
             "findings": findings,
             "ai_excluded": excluded,
             "verify_items": verify,
+            "calc_links": calc_links,
             "categories": CATEGORIES_ZH,
             "chat_available": bool(hinfo.get("chat_available")),
         }

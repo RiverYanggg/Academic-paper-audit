@@ -140,6 +140,12 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     if (!findingsPanel.setCheckFilter(checkId)) toast('该检查项没有对应的问题');
   };
 
+  const showFinding = fp => {
+    switchTab('issues');
+    findingsPanel.revealForFinding(fp);
+    const f = findingsPanel.find(fp);
+    if (f) { viewer.setSelected(fp, true); viewer.locateFinding(f, 0); }
+  };
   const showExcluded = fp => { switchTab('issues'); findingsPanel.revealExcluded(fp); };
   const restoreExcluded = async fp => {
     await api(`/jobs/${encodeURIComponent(jobId)}/triage`, { fingerprint: fp, status: 'open', note: '' });
@@ -206,6 +212,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     goPage: p => viewer.goToPage(p, true),
     showCheckFindings,
     showExcluded,
+    showFinding,
     openRetry,
     askWithPrompt,
   });

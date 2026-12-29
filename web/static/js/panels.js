@@ -399,7 +399,7 @@ export function createFindingsPanel(actions) {
     const meta = kind === 'verify'
       ? [f.verify_type === 'calc' ? 'AI 复算存疑' : '参考文献未核验']
       : [f.category && (CATEGORY_ZH[f.category] || f.category), f.certainty === 'uncertain' && kind === 'issue' && '待核实',
-         kind === 'excluded' && 'AI 判为误报', kind === 'issue' && f.ai_excluded && '你恢复的程序报警'].filter(Boolean);
+         kind === 'excluded' && 'AI 判为误报', kind === 'issue' && f.ai_excluded && '你恢复的程序报警', f.calc_only && 'AI 复算不符'].filter(Boolean);
 
     const triTag = h('span.tri-tag', { hidden: st === 'open', dataset: { st } }, triLabel(f, st));
     const headBtn = h('button.iss-h', {
@@ -586,6 +586,7 @@ function classifyCalculation(entry, idx) {
     const raw = String(entry.status || 'consistent').trim().toLowerCase();
     const detail = String(entry.detail || entry.formula || entry.text || '').trim();
     return {
+      idx,
       target: String(entry.target || '').trim() || `复算 #${idx + 1}`,
       status: raw === 'mismatch' ? 'anomaly' : raw === 'uncertain' ? 'uncertain' : 'pass',
       page: Number(entry.page) > 0 ? Number(entry.page) : extractPageFromLocation(detail),
@@ -602,7 +603,7 @@ function classifyCalculation(entry, idx) {
   const curveForgery = /np\.random\.seed|伪随机|共享噪声|克隆曲线|(?:Pearson\s*)?r\s*=\s*[+-]?0\.999/i.test(detail);
   if (curveForgery || /(?:不符|不一致|错误加粗|错加粗|误算|矛盾|少计|多计|偏差\s*[+-]?\d|delta\s*=\s*-?\d|全文无定义|而非有效|mismatch|discrepanc)/i.test(scrubbed)) status = 'anomaly';
   else if (/(?:存疑|无法(?:复算|核验|确证)|缺少原始|精度不足)/.test(scrubbed)) status = 'uncertain';
-  return { target, status, page: extractPageFromLocation(detail), detail };
+  return { idx, target, status, page: extractPageFromLocation(detail), detail };
 }
 
 export function summarizeCalculations(calcs) {
@@ -873,16 +874,22 @@ export function createAuditDetailsPanel(actions) {
       meta: [`${calc.total} 项`, calc.anomalies.length && `${calc.anomalies.length} 不符`, calc.uncertains.length && `${calc.uncertains.length} 存疑`].filter(Boolean).join(' · '),
       metaTone: calc.anomalies.length ? 'warn' : '',
     },
-      h('p.fold-hint', 'AI 独立重算表格、比例与摘要数字的过程记录，点开查看计算过程。「不符」已列入问题清单，「存疑」列在问题清单的「需你核实」。'),
+      h('p.fold-hint', 'AI 独立重算表格、比例与摘要数字的过程记录，点开查看计算过程。每条「不符」都在问题清单里，每条「存疑」都在「需你核实」里，点右侧按钮可直接跳过去。'),
       h('div.calc-list', calcItems.map(it => {
         const [icon, label, cls] = CALC_META[it.status];
+        const link = (D.calc_links || [])[it.idx];
         return h('details.calc-row',
           h('summary',
             h('i.st-icon.' + cls, icon),
             h('span.calc-target', it.target),
             h('span.grow'),
             it.page && h('button.linkbtn.xs', { type: 'button', onclick: e => { e.preventDefault(); onPage(it.page); } }, `p.${it.page}`),
-            h('span.chk-state.' + cls, label)),
+            link
+              ? h('button.chk-hit' + (link.kind === 'verify' ? '.muted' : ''), {
+                  type: 'button',
+                  onclick: e => { e.preventDefault(); actions.showFinding?.(link.fp); },
+                }, `${label} · ${link.kind === 'verify' ? '去核实' : '去处理'} ›`)
+              : h('span.chk-state.' + cls, label)),
           h('div.calc-detail', renderMarkdown(stripDevTokens(it.detail), { onPage, autoStructure: true, compact: true })));
       })));
 
