@@ -119,3 +119,14 @@ def test_every_calc_mismatch_reaches_the_issue_list():
     # stable fingerprint, so triage on the generated card persists
     again, _ = _calc_mismatch_findings(calcs, findings, {extra[0]["fingerprint"]: {"status": "resolved", "note": "", "updated": 1.0}})
     assert again[0]["triage"]["status"] == "resolved"
+
+
+def test_open_verify_items_block_signing():
+    v = {"fingerprint": "v1", "kind": "verify", "title": "Table 9", "triage": {"status": "open", "note": ""}}
+    ws = {"job": {"title": "T"}, "report": {"checks": []}, "checks": [], "findings": [], "verify_items": [v]}
+    st = attest.apply_update(attest.normalize_state(None), {"answers": {"F1": {"value": "yes"}}})
+    ev = attest.evaluate(st, ws)
+    f1 = next(p for p in ev["problems"] if p["id"] == "F1")
+    assert "1 项需你核实" in f1["text"] and ev["findings"]["verify_open"] == 1
+    ws["verify_items"] = [{**v, "triage": {"status": "dismissed", "note": "已核对"}}]
+    assert not any(p["id"] == "F1" for p in attest.evaluate(st, ws)["problems"])

@@ -63,7 +63,7 @@ SECTIONS: list[dict[str, Any]] = [
          "auto": ["text.ai_disclosure"]},
     ]},
     {"id": "F", "name": "投稿确认", "items": [
-        {"id": "F1", "level": "L1", "text": "本报告「问题清单」中的问题已逐条处理（已修改，或确认为误报）。",
+        {"id": "F1", "level": "L1", "text": "本报告「问题清单」中的问题和需你核实的事项已逐条处理（已修改、确认为误报或核实无误）。",
          "kind": "triage"},
         {"id": "F2", "level": "L1", "text": "所有作者都有实质贡献，已阅读这一版并同意投稿；涉及人类受试者、动物或受限数据的，已获伦理审批或使用许可。"},
     ]},
@@ -182,14 +182,16 @@ def evaluate(st: dict[str, Any], ws: dict[str, Any]) -> dict[str, Any]:
     """Per-item status, blocking problems, non-blocking conflicts, and signature validity."""
     st = normalize_state(st)
     findings = ws.get("findings") or []
+    verify = ws.get("verify_items") or []
     open_all = [f for f in findings if _status(f) == "open"]
+    open_verify = [f for f in verify if _status(f) == "open"]
     items, problems, conflicts = [], [], []
 
     for i in all_items():
         req = is_required(i)
         a = st["answers"].get(i["id"]) or {}
         v, note = a.get("value"), (a.get("note") or "").strip()
-        rel = _related(i, findings)
+        rel = _related(i, findings + verify if i.get("kind") == "triage" else findings)
         rel_open = [f for f in rel if _status(f) == "open"]
         issue = ""
         if not v:
@@ -200,8 +202,9 @@ def evaluate(st: dict[str, Any], ws: dict[str, Any]) -> dict[str, Any]:
             issue = "请写明不适用的理由"
         elif v == "yes" and i.get("evidence") and not note:
             issue = f"请填写凭证：{i['evidence']}"
-        elif v == "yes" and i.get("kind") == "triage" and open_all:
-            issue = f"问题清单中还有 {len(open_all)} 个问题未处理"
+        elif v == "yes" and i.get("kind") == "triage" and (open_all or open_verify):
+            issue = "问题清单中还有" + "、".join(x for x in (
+                f" {len(open_all)} 个问题" if open_all else "", f" {len(open_verify)} 项需你核实" if open_verify else "") if x) + "未处理"
         conflict = ""
         if v == "yes" and rel_open and i.get("kind") != "triage":
             conflict = f"确认时，相关自动检查仍有 {len(rel_open)} 个问题未处理"
@@ -255,7 +258,8 @@ def evaluate(st: dict[str, Any], ws: dict[str, Any]) -> dict[str, Any]:
             "done": sum(1 for x in req_items if x["done"]), "total": len(req_items),
             "optional_done": sum(1 for x in opt_items if x["done"]), "optional_total": len(opt_items),
         },
-        "findings": {"total": len(findings), "open": len(open_all)},
+        "findings": {"total": len(findings), "open": len(open_all),
+                     "verify_total": len(verify), "verify_open": len(open_verify)},
         "problems": problems,
         "conflicts": conflicts,
         "can_sign": not problems,

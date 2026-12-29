@@ -1332,3 +1332,24 @@ dialog::backdrop { background: rgba(16, 26, 21, 0.42); backdrop-filter: blur(2px
 .iss.k-excluded { opacity: 0.92; background: #fafbf9; }
 .iss.k-excluded .iss-title { color: var(--ink-2); }
 .iss-ai-note .md, .iss-ai-note .md-p { display: inline; margin: 0; font-size: inherit; }
+.sv.EXCLUDED { background: #eef0ec; color: var(--sub); border: 1px solid var(--line); }
+.iss.k-excluded { border-left-color: var(--line-strong); }
+
+/* ---- 问题清单: section index + uniform section headers */
+.sec-nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 0.4rem; margin-top: 0.7rem; }
+.sec-nav-item { display: flex; flex-direction: column; align-items: flex-start; gap: 0.1rem; padding: 0.4rem 0.6rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; cursor: pointer; text-align: left; font: inherit; }
+.sec-nav-item:hover { border-color: #9ba7a0; }
+.sec-nav-label { font-size: var(--fs-meta); color: var(--sub); }
+.sec-nav-val { font-size: 1.02rem; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
+.sec-nav-item.todo { border-color: var(--sev-high-border); background: #fffaf2; }
+.sec-nav-item.todo .sec-nav-val { color: var(--sev-high); }
+.sec-nav-item.done .sec-nav-val { color: var(--brand); }
+.sec-nav-item.muted .sec-nav-val { color: var(--sub); font-weight: 600; }
+.verdict-cov { margin-top: 0.55rem; }
+.findings-list > .list-sec-head { margin-top: 0.3rem; }
+.list-sec-head { padding-top: 0.2rem; }
+/* 还需你确认 / AI 复核后排除 use the same header style as the sections above, not boxed panels */
+.confirm-wrap:not(:empty) { margin-top: 1.25rem; }
+.confirm-wrap .fold { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; padding: 0; }
+.confirm-wrap > .fold + .fold { margin-top: 0.4rem; }
+.verify-wrap > .list-sec { margin-top: 1.25rem; padding-top: 0.6rem; border-top: 1px solid var(--line); }

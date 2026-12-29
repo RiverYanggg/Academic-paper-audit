@@ -49,7 +49,8 @@ export function createAttestPanel(jobId, { showFindings, goIssues, onChange } = 
     const yes = v === 'yes';
     const na = v === 'na';
     const r = it.related;
-    const triageOpen = it.kind === 'triage' ? A.findings.open : 0;
+    const triageOpen = it.kind === 'triage' ? A.findings.open + (A.findings.verify_open || 0) : 0;
+    const openText = [A.findings.open && `${A.findings.open} 个问题`, A.findings.verify_open && `${A.findings.verify_open} 项需你核实`].filter(Boolean).join('、');
     const note = drafts.has(id) ? drafts.get(id) : (it.answer.note || '');
 
     const box = h('button.att-box' + (yes ? '.on' : ''), {
@@ -57,7 +58,7 @@ export function createAttestPanel(jobId, { showFindings, goIssues, onChange } = 
       role: 'checkbox',
       'aria-checked': String(yes),
       disabled: !yes && triageOpen > 0,
-      title: triageOpen > 0 && !yes ? '请先处理问题清单中的全部问题' : '',
+      title: triageOpen > 0 && !yes ? '请先处理问题清单中的全部问题和需你核实的事项' : '',
       onclick: () => save({ answers: { [id]: { value: yes ? null : 'yes' } } }),
     });
 
@@ -84,7 +85,7 @@ export function createAttestPanel(jobId, { showFindings, goIssues, onChange } = 
 
     let warn = null;
     if (triageOpen > 0) {
-      warn = h('div.att-warn', `问题清单还有 ${triageOpen} 个问题未处理`,
+      warn = h('div.att-warn', `问题清单还有 ${openText} 未处理`,
         h('button.linkbtn.xs', { type: 'button', onclick: () => goIssues?.() }, '去处理 ›'));
     } else if (r && r.open > 0 && it.kind !== 'triage') {
       warn = h('div.att-warn', `自动核查有 ${r.open} 个相关问题未处理`,

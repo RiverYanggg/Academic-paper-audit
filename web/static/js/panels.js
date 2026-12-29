@@ -202,7 +202,7 @@ export function createFindingsPanel(actions) {
     set(verifyEl, vs.length > 0 && h('section.list-sec',
       h('div.list-sec-head',
         h('span.list-sec-title', '需你核实'),
-        h('span.list-sec-meta' + (open ? '.warn' : ''), open ? `${open}/${vs.length} 项待核实` : `${vs.length} 项已全部核实`)),
+        h('span.list-sec-meta' + (open ? '.warn' : ''), open ? `${open} 项待核实` : `${vs.length} 项已全部核实`)),
       h('p.fold-hint', '程序和 AI 没能确证的具体内容，不算问题，但请你逐条核对后标记结果。'),
       vs.map(buildCard)));
     const ex = excludedItems();
@@ -239,38 +239,40 @@ export function createFindingsPanel(actions) {
     const sevs = ['BLOCKER', 'HIGH', 'MEDIUM', 'LOW', 'INFO'].filter(s => all.some(f => f.severity === s));
     const cov = summarizeCoverage(D);
     confirmCount = buildConfirmSection(D, actions).count;
+    // Section index: every place that needs the author, with how much is left. Click to jump.
+    const vs = verifyItems();
+    const vOpen = vs.filter(f => triageOf(f) === 'open').length;
+    const ex = excludedItems();
+    const jump = el => { if (filtersActive()) { resetFilters(); refreshAll(); } el?.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
+    const navItem = (label, value, tone, onclick, title) => h('button.sec-nav-item' + (tone ? '.' + tone : ''), { type: 'button', onclick, title },
+      h('span.sec-nav-label', label), h('span.sec-nav-val', value));
+    const nav = (vs.length || ex.length || confirmCount) > 0 && h('div.sec-nav',
+      all.length > 0 && navItem('问题', `${handled}/${all.length}`, handled < all.length ? 'todo' : 'done', () => jump(listEl), '已处理 / 总数'),
+      vs.length > 0 && navItem('需你核实', `${vs.length - vOpen}/${vs.length}`, vOpen ? 'todo' : 'done', () => jump(verifyEl), '已核实 / 总数'),
+      confirmCount > 0 && navItem('还需你确认', `${confirmCount} 条`, '', () => {
+        const el = confirmEl.querySelector('details[data-fold="confirm"]');
+        if (el) el.open = true;
+        jump(el);
+      }, '没跑完整的检查和材料局限，需自行核对'),
+      ex.length > 0 && navItem('AI 已排除', `${ex.length} 条`, 'muted', () => revealExcluded(), '程序报出、AI 复核后判为误报，未计入问题'));
     const covLine = cov.checks.length > 0 && h('div.verdict-cov',
       h('span', cov.gapCount ? `${cov.checks.length} 项检查，${cov.gapCount} 项未完整覆盖` : `${cov.checks.length} 项检查全部完成`),
-      verifyItems().length > 0 && h('button.linkbtn.xs', {
-        type: 'button',
-        onclick: () => {
-          if (filtersActive()) { resetFilters(); refreshAll(); }
-          verifyEl.scrollIntoView({ block: 'start', behavior: 'smooth' });
-        },
-      }, `需你核实 ${verifyItems().filter(f => triageOf(f) === 'open').length}/${verifyItems().length} 项 ↓`),
-      confirmCount > 0 && h('button.linkbtn.xs', {
-        type: 'button',
-        onclick: () => {
-          if (filtersActive()) { resetFilters(); refreshAll(); }
-          const el = confirmEl.querySelector('details.fold');
-          if (el) { el.open = true; el.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
-        },
-      }, `还需你确认 ${confirmCount} 项 ↓`),
       h('button.linkbtn.xs', { type: 'button', onclick: () => actions.openDetails?.() }, '查看核查明细 ›'));
     set(verdictEl,
       h('div.verdict-head',
         h('span.badge.' + rd.cls, rd.label),
         h('b', all.length ? `${all.length} 个问题` : '未发现问题'),
-        all.length > 0 && h('span.verdict-progress', { title: '已解决或标为误报的问题' },
+        all.length > 0 && !nav && h('span.verdict-progress', { title: '已解决或标为误报的问题' },
           h('span.mini-bar', h('i', { style: `width:${Math.round((handled / all.length) * 100)}%` })),
           `已处理 ${handled}/${all.length}`)),
       summaryText && h('div.verdict-body', textHost, toggle),
-      all.length > 1 && h('div.sum-pills',
+      sevs.length > 1 && h('div.sum-pills',
         h('button.sev-pill' + (!state.sev ? '.on' : ''), { type: 'button', onclick: () => setSev('') }, `全部 ${all.length}`),
         sevs.map(s => h(`button.sev-pill.${s}` + (state.sev === s ? '.on' : ''), {
           type: 'button',
           onclick: () => setSev(state.sev === s ? '' : s),
         }, `${sevLabel(s)} ${all.filter(f => f.severity === s).length}`))),
+      nav,
       covLine);
   }
 
@@ -399,7 +401,7 @@ export function createFindingsPanel(actions) {
     const meta = kind === 'verify'
       ? [f.verify_type === 'calc' ? 'AI 复算存疑' : '参考文献未核验']
       : [f.category && (CATEGORY_ZH[f.category] || f.category), f.certainty === 'uncertain' && kind === 'issue' && '待核实',
-         kind === 'excluded' && 'AI 判为误报', kind === 'issue' && f.ai_excluded && '你恢复的程序报警', f.calc_only && 'AI 复算不符'].filter(Boolean);
+         kind === 'excluded' && `程序原判「${sevLabel(f.severity)}」，AI 复核为误报`, kind === 'issue' && f.ai_excluded && '你恢复的程序报警', f.calc_only && 'AI 复算不符'].filter(Boolean);
 
     const triTag = h('span.tri-tag', { hidden: st === 'open', dataset: { st } }, triLabel(f, st));
     const headBtn = h('button.iss-h', {
@@ -407,7 +409,9 @@ export function createFindingsPanel(actions) {
       'aria-expanded': 'false',
       onclick: () => (state.sel === fp ? actions.onUnselect() : actions.onSelect(fp, true)),
     },
-      kind === 'verify' ? h('span.sv.VERIFY', '待核实') : h('span.sv.' + sm.cls, sevLabel(f.severity)),
+      kind === 'verify' ? h('span.sv.VERIFY', '待核实')
+        : kind === 'excluded' ? h('span.sv.EXCLUDED', { title: `程序原判：${sevLabel(f.severity)}` }, '已排除')
+        : h('span.sv.' + sm.cls, sevLabel(f.severity)),
       h('div',
         h('div.iss-title', f.title),
         meta.length > 0 && h('div.iss-sub', meta.join(' · '))),
@@ -449,7 +453,13 @@ export function createFindingsPanel(actions) {
       return;
     }
 
-    set(listEl, sorted.map(buildCard));
+    const others = !filtersActive() && (verifyItems().length || excludedItems().length || buildConfirmSection(D, actions).count);
+    const handled = all.filter(f => triageOf(f) !== 'open').length;
+    set(listEl,
+      others && h('div.list-sec-head',
+        h('span.list-sec-title', '问题'),
+        h('span.list-sec-meta' + (handled < all.length ? '.warn' : ''), handled < all.length ? `${all.length - handled} 个待处理` : `${all.length} 个已全部处理`)),
+      sorted.map(buildCard));
     visibleFps = [...visibleFps, ...paintConfirm()];
     if (state.sel && cardMap.has(state.sel)) {
       const e = cardMap.get(state.sel);
@@ -499,11 +509,14 @@ export function createFindingsPanel(actions) {
     }
     paintVerdict();
     if (state.triageF && state.triageF !== status) rebuildList();
-    else if (e && cardKind(e.finding) === 'verify') {
-      const vs = verifyItems();
-      const open = vs.filter(f => triageOf(f) === 'open').length;
-      const meta = verifyEl.querySelector('.list-sec-meta');
-      if (meta) { meta.textContent = open ? `${open}/${vs.length} 项待核实` : `${vs.length} 项已全部核实`; meta.classList.toggle('warn', open > 0); }
+    else {
+      const setMeta = (host, items, todo, done) => {
+        const m = host.querySelector(':scope > .list-sec-head .list-sec-meta, :scope > section > .list-sec-head .list-sec-meta');
+        const open = items.filter(f => triageOf(f) === 'open').length;
+        if (m) { m.textContent = open ? `${open} ${todo}` : `${items.length} ${done}`; m.classList.toggle('warn', open > 0); }
+      };
+      setMeta(listEl, D.findings || [], '个待处理', '个已全部处理');
+      setMeta(verifyEl, verifyItems(), '项待核实', '项已全部核实');
     }
   }
 
@@ -732,7 +745,7 @@ export function buildConfirmSection(D, actions) {
       }, '生成自查清单')),
     h('ul.todo-points', cov.limitPoints.map(p => h('li', renderMarkdown(p, { onPage, compact: true })))));
 
-  const count = gaps.length + (limitBlock ? 1 : 0);
+  const count = gaps.length + cov.limitPoints.length;
   if (!count) return { count: 0, el: null };
   return {
     count,
