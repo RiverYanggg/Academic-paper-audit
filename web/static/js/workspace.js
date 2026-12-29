@@ -140,7 +140,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     if (!findingsPanel.setCheckFilter(checkId)) toast('该检查项没有对应的问题');
   };
 
-  const showExcluded = () => { switchTab('issues'); findingsPanel.revealExcluded(); };
+  const showExcluded = fp => { switchTab('issues'); findingsPanel.revealExcluded(fp); };
   const restoreExcluded = async fp => {
     await api(`/jobs/${encodeURIComponent(jobId)}/triage`, { fingerprint: fp, status: 'open', note: '' });
     await loadFull(true);
@@ -175,7 +175,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
       findingsPanel.select(fp, false);
       viewer.setSelected(fp, true);
       if (scrollPdf) {
-        const f = (D?.findings || []).find(x => x.fingerprint === fp);
+        const f = findingsPanel.find(fp);
         if (f) viewer.locateFinding(f, 0);
       }
     },
@@ -215,10 +215,10 @@ export async function workspaceView(jobId, initialTab = 'issues') {
     getPage: () => viewer.curPage(),
     goPage: p => viewer.goToPage(p, true),
     goFinding: fp => {
-      if ((D?.findings || []).some(f => f.fingerprint === fp)) {
+      if (findingsPanel.find(fp)) {
         switchTab('issues');
         findingsPanel.revealForFinding(fp);
-        const f = (D.findings || []).find(x => x.fingerprint === fp);
+        const f = findingsPanel.find(fp);
         if (f) viewer.locateFinding(f, 0);
       } else {
         toast('未在当前报告中找到该条目');

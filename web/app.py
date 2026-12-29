@@ -271,6 +271,71 @@ def _ai_excluded(
     return restored, excluded
 
 
+def _verify_items(
+    checks: list[dict[str, Any]],
+    calculations: list[Any],
+    triage_map: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Things the program/AI could not settle, one card each (需你核实): AI recalculations marked uncertain and
+    references whose existence or identifier could not be checked online. Shaped like findings so the same card,
+    locate and triage machinery applies; fingerprints are derived from content so triage survives a reload."""
+    out: list[dict[str, Any]] = []
+
+    def add(key: str, row: dict[str, Any]) -> None:
+        fp = "v" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:15]
+        tr = triage_map.get(fp) or {"status": "open", "note": "", "updated": None}
+        out.append({
+            "fingerprint": fp, "kind": "verify", "severity": "INFO", "severity_zh": "待核实",
+            "confidence": 0.5, "repro": "", "source": "program", "certainty": "uncertain", "impact": None,
+            "requires_correction": False, "locate": [],
+            "triage": {"status": tr.get("status", "open"), "note": tr.get("note", ""), "updated": tr.get("updated"), "ts": tr.get("updated")},
+            **row,
+        })
+
+    for c in calculations or []:
+        if not isinstance(c, dict) or str(c.get("status") or "").strip().lower() != "uncertain":
+            continue
+        target = str(c.get("target") or "").strip() or "AI 复算项"
+        page = int(c["page"]) if str(c.get("page") or "").isdigit() and int(c["page"]) > 0 else None
+        ev = "\n".join(x for x in (
+            f"原文：{c['printed']}" if c.get("printed") else "",
+            f"复算：{c['computed']}" if c.get("computed") else "",
+            str(c.get("detail") or "").strip(),
+        ) if x)
+        add(f"calc|{target}|{page}", {
+            "verify_type": "calc", "check": "logic.agent", "check_name": "AI 数值复算", "category": "numeric",
+            "title": target, "evidence": ev, "location": f"p.{page}" if page else "", "page": page,
+            "benign": "", "action": "AI 没能确认这里的数字是否正确（通常是缺原始数据或证据不足），不等于有错。请对照原始实验结果核对；必要时在正文补充依据或调整表述。",
+        })
+
+    cit = next((c for c in checks if c.get("check") == "citation.verify"), None)
+    st = (cit or {}).get("stats") or {}
+    down = "、".join(x for x in st.get("sources_down") or [] if "未安装" not in x)
+    for kind, refs in (("unverified", st.get("unverified_refs") or []), ("id", st.get("id_unchecked_refs") or [])):
+        for r in refs:
+            if not isinstance(r, dict):
+                continue
+            raw = str(r.get("raw") or "").strip()
+            label = str(r.get("label") or (f"[{r['idx']}]" if r.get("idx") is not None else "")).strip()
+            loc = str(r.get("location") or (f"参考文献 {label}" if label else "参考文献"))
+            m = re.search(r"p\.(\d+)", loc)
+            short = raw if len(raw) <= 60 else raw[:60] + "…"
+            if kind == "unverified":
+                title = f"未能联网核验：{short}"
+                ev = f"{raw}\n\n核验时数据源{('（' + down + '）') if down else ''}不可用，程序没能确认这条文献是否存在、信息是否准确。"
+                act = "稍后点「重新核查」通常即可补上；也可以打开出版方页面核对，并在备注里附上 DOI 或链接。"
+            else:
+                title = f"arXiv 编号未核对：{short}"
+                ev = f"{raw}\n\n文献本身已在其他数据库找到，但 arXiv 当时没有响应，编号 {r.get('arxiv') or ''} 是否指向这篇论文没有核对。"
+                act = "打开 arxiv.org 上该编号的页面，确认题名与作者一致。"
+            add(f"ref|{kind}|{label}|{raw[:120]}", {
+                "verify_type": "ref", "check": "citation.verify", "check_name": (cit or {}).get("name", "citation.verify"),
+                "category": "citation", "title": title, "evidence": ev, "location": loc,
+                "page": int(m.group(1)) if m else None, "benign": "", "action": act,
+            })
+    return out
+
+
 def _build_findings_and_checks(
     rep: dict[str, Any] | None,
     locate_map: dict[str, Any],
@@ -638,6 +703,7 @@ def create_app(
             [agent_meta["fallback"], agent_meta["limitations"], agent_meta["summary"]])
         if restored:
             findings = sorted(findings + restored, key=lambda x: (SEV_RANK.get(x["severity"], 9), x["page"] or 9999, x["title"]))
+        verify = _verify_items(checks, agent_meta["calculations"], triage_raw) if rep else []
 
         # Normalize live items so frontend can render them identically to final findings
         live_norm = []
@@ -676,6 +742,7 @@ def create_app(
             "checks": checks,
             "findings": findings,
             "ai_excluded": excluded,
+            "verify_items": verify,
             "categories": CATEGORIES_ZH,
             "chat_available": bool(hinfo.get("chat_available")),
         }
@@ -1282,7 +1349,8 @@ def create_app(
                 raise _bad("当前并发提问数已满，请稍后再试", 429)
 
             fp = str(body.get("fingerprint") or "").strip() or None
-            finding = next((f for f in ws["findings"] if f["fingerprint"] == fp), None) if fp else None
+            finding = next((f for f in ws["findings"] + ws.get("verify_items", []) + ws.get("ai_excluded", [])
+                            if f["fingerprint"] == fp), None) if fp else None
             page_hint = body.get("page")
 
             ctx_parts = [f"【论文】{ws['job']['title']}（{ws['job']['filename']}，共 {ws['job']['pages']} 页）"]

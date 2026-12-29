@@ -163,7 +163,7 @@ def answers_digest(st: dict[str, Any]) -> str:
 def report_digest(ws: dict[str, Any]) -> str:
     """The audit report plus how the author handled each finding (status + note): all of it is in the signed report."""
     triage = {f.get("fingerprint", ""): [_status(f), ((f.get("triage") or {}).get("note") or "").strip()]
-              for f in ws.get("findings") or []}
+              for f in (ws.get("findings") or []) + (ws.get("verify_items") or [])}
     return _sha([ws.get("report") or {}, triage])
 
 
@@ -294,6 +294,7 @@ def make_signature(st: dict[str, Any], ws: dict[str, Any], image: str, role: str
 # the author's handling and note, every check, every recomputation), then the author's self-check
 # exactly as answered, then the handwritten signature.
 TRIAGE_FULL_ZH = {"open": "待处理", "resolved": "已解决", "dismissed": "误报"}
+VERIFY_ZH = {"open": "待核实", "resolved": "已修改", "dismissed": "核实无误"}
 CHECK_STATUS_ZH = {"ok": "已完成", "partial": "部分完成", "skipped": "未执行", "error": "执行出错"}
 CALC_STATUS_ZH = {"consistent": "一致", "mismatch": "不一致", "uncertain": "存疑"}
 MODE_ZH = {"full": "深度审稿", "program_only": "快速体检", "citation_only": "只查参考文献"}
@@ -387,6 +388,14 @@ def build_report(ws: dict[str, Any], st: dict[str, Any]) -> dict[str, Any]:
             for c in sorted(checks, key=lambda c: ({"error": 0, "partial": 1, "skipped": 2}.get(c.get("status"), 3)))
         ],
         "calculations": [_calc_row(c) for c in ws.get("calculations") or []],
+        "verify": [
+            {"title": f.get("title", ""), "type": "AI 复算存疑" if f.get("verify_type") == "calc" else "参考文献未核验",
+             "location": f.get("location", "") or (f"第 {f['page']} 页" if f.get("page") else ""),
+             "evidence": (f.get("evidence") or "").strip(),
+             "status": VERIFY_ZH.get(_status(f), _status(f)), "status_code": _status(f),
+             "note": ((f.get("triage") or {}).get("note") or "").strip()}
+            for f in ws.get("verify_items") or []
+        ],
         "excluded": [
             {"severity": SEV_ZH.get(f.get("severity", ""), f.get("severity", "")), "severity_code": f.get("severity", ""),
              "title": f.get("title", ""), "location": f.get("location", "") or (f"第 {f['page']} 页" if f.get("page") else ""),
@@ -459,6 +468,13 @@ def export_markdown(rep: dict[str, Any]) -> str:
         if f["action"]:
             L.append(f"- 修改建议：{f['action']}")
         L.append(f"- 作者备注：{f['note'] or '—'}")
+        L.append("")
+    if rep.get("verify"):
+        L += [f"### 需作者核实的事项（{len(rep['verify'])}）", "",
+              "程序或 AI 未能确证、需作者自行核对的内容（不计入问题数）。", "",
+              "| 类型 | 事项 | 位置 | 核实结果 | 作者备注 |", "|---|---|---|---|---|"]
+        for x in rep["verify"]:
+            L.append(f"| {x['type']} | {_md_cell(x['title'])} | {_md_cell(x['location']) or '—'} | **{x['status']}** | {_md_cell(x['note']) or '—'} |")
         L.append("")
     if rep.get("excluded"):
         L += [f"### AI 复核后排除的程序报警（{len(rep['excluded'])}）", "",
@@ -590,6 +606,16 @@ def export_html(rep: dict[str, Any], interactive: bool = False) -> str:
             + (f"<p class='kvp note'><b>作者备注：</b>{_e(f['note'])}</p>" if f["note"] else "<p class='kvp note empty'>作者备注：—</p>")
             + "</div>")
     findings_html = "".join(cards) or "<p>自动核查未发现问题。</p>"
+    if rep.get("verify"):
+        vst = {"open": "open", "resolved": "resolved", "dismissed": "dismissed"}
+        rows = "".join(
+            f"<tr><td>{_e(x['type'])}</td><td>{_e(x['title'])}</td><td>{_e(x['location']) or dash}</td>"
+            f"<td><span class='st {vst.get(x['status_code'], '')}'>{_e(x['status'])}</span></td><td>{_e(x['note']) or dash}</td></tr>"
+            for x in rep["verify"])
+        findings_html += (f"<h3>需作者核实的事项（{len(rep['verify'])}）</h3>"
+                          "<p class='line'>程序或 AI 未能确证、需作者自行核对的内容（不计入问题数）。</p>"
+                          f"<table class='fx'><thead><tr><th class='k'>类型</th><th>事项</th><th class='c'>位置</th>"
+                          f"<th class='k'>核实结果</th><th class='n'>作者备注</th></tr></thead><tbody>{rows}</tbody></table>")
     if rep.get("excluded"):
         rows = "".join(
             f"<tr><td><span class='sev {_e(x['severity_code'])}'>{_e(x['severity'])}</span></td><td>{_e(x['title'])}</td>"

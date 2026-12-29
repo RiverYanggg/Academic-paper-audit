@@ -1318,3 +1318,17 @@ dialog::backdrop { background: rgba(16, 26, 21, 0.42); backdrop-filter: blur(2px
 .cit-tag { flex: none; font-size: 0.72rem; font-weight: 600; padding: 0.05rem 0.4rem; border-radius: 999px; background: var(--sev-medium-soft); color: var(--sev-medium); }
 .cit-tag.ex { background: #eef0ec; color: var(--sub); }
 .chk-hit.muted { background: #eef0ec; color: var(--sub); }
+
+/* ---- 需你核实 / AI 复核后排除 cards */
+.sv.VERIFY { background: #eef4fc; color: #255ca8; border: 1px solid #c9dbf3; }
+.iss.sev-VERIFY { border-left-color: #8fb3e6; }
+.list-sec { margin-top: 1.1rem; }
+.list-sec-head { display: flex; align-items: baseline; gap: 0.6rem; margin-bottom: 0.15rem; }
+.list-sec-title { font-size: var(--fs-section); font-weight: 700; color: var(--ink); }
+.list-sec-meta { font-size: var(--fs-meta); color: var(--sub); }
+.list-sec-meta.warn { color: var(--sev-high); font-weight: 600; }
+.list-sec > .fold-hint { margin: 0 0 0.55rem; }
+.list-sec > .iss + .iss, .fold-body > .iss + .iss { margin-top: 0.5rem; }
+.iss.k-excluded { opacity: 0.92; background: #fafbf9; }
+.iss.k-excluded .iss-title { color: var(--ink-2); }
+.iss-ai-note .md, .iss-ai-note .md-p { display: inline; margin: 0; font-size: inherit; }

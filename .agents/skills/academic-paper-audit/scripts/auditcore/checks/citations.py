@@ -645,9 +645,9 @@ def verify(prj: Project, res: CheckResult):
             res.findings.append(f)
     res.stats.update(
         references=len(refs), source=src, verdicts=cnt, sources_down=sorted(down),
-        unverified_refs=[{"idx": o["ref"].idx, "label": o["ref"].label, "raw": o["ref"].raw[:200]} for o in out if o["verdict"] == "unverified"][:40],
+        unverified_refs=[{"idx": o["ref"].idx, "label": o["ref"].label, "location": _loc(o["ref"]), "raw": o["ref"].raw[:200]} for o in out if o["verdict"] == "unverified"][:40],
         unparsed_refs=[{"idx": o["ref"].idx, "label": o["ref"].label, "raw": o["ref"].raw[:200]} for o in out if o["verdict"] == "unparsed"][:40],
-        id_unchecked_refs=[{"idx": o["ref"].idx, "label": o["ref"].label, "arxiv": o["ref"].arxiv, "raw": o["ref"].raw[:200]} for o in out if o.get("id_unchecked")][:40],
+        id_unchecked_refs=[{"idx": o["ref"].idx, "label": o["ref"].label, "location": _loc(o["ref"]), "arxiv": o["ref"].arxiv, "raw": o["ref"].raw[:200]} for o in out if o.get("id_unchecked")][:40],
     )
     nu = cnt.get("unverified", 0)
     if cnt.get("unparsed"):

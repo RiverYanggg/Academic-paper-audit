@@ -61,3 +61,32 @@ def test_final_report_lists_excluded():
     assert "AI 复核后排除的程序报警（1）" in md and "ACL Anthology" in md
     html = attest.export_html(rep)
     assert "AI 复核后排除的程序报警（1）" in html
+
+
+def test_verify_items_from_uncertain_calcs_and_unverified_refs():
+    from web.app import _verify_items
+    checks = [{"check": "citation.verify", "name": "参考文献联网核验", "stats": {
+        "sources_down": ["api.crossref.org", "本地 DBLP 索引未安装"],
+        "unverified_refs": [{"idx": 3, "label": "[3]", "location": "参考文献 [3] (p.11)", "raw": "A. Author. 2023. Some title."}],
+        "id_unchecked_refs": [{"idx": 5, "label": "[5]", "arxiv": "2401.00001", "raw": "B. Author. 2024. Other."}]}}]
+    calcs = [{"target": "Table 9 分箱", "status": "uncertain", "detail": "无法确证", "page": 18},
+             {"target": "Table 3", "status": "consistent", "page": 6}, "legacy string"]
+    items = _verify_items(checks, calcs, {})
+    assert [x["verify_type"] for x in items] == ["calc", "ref", "ref"]
+    calc, ref, idref = items
+    assert calc["page"] == 18 and calc["title"] == "Table 9 分箱" and calc["triage"]["status"] == "open"
+    assert ref["page"] == 11 and "api.crossref.org" in ref["evidence"] and "DBLP" not in ref["evidence"]
+    assert idref["title"].startswith("arXiv 编号未核对") and idref["location"] == "参考文献 [5]"
+    # fingerprints are stable, so triage survives a reload
+    again = _verify_items(checks, calcs, {calc["fingerprint"]: {"status": "dismissed", "note": "已核对原始日志", "updated": 1.0}})
+    assert again[0]["fingerprint"] == calc["fingerprint"] and again[0]["triage"]["status"] == "dismissed"
+
+    ws = {"job": {"title": "T"}, "checks": checks, "findings": [], "calculations": calcs,
+          "verify_items": again, "ai_excluded": [], "report": {"checks": []}}
+    before = attest.report_digest({**ws, "verify_items": items})
+    assert attest.report_digest(ws) != before                     # handling a verify item changes what is signed
+    rep = attest.build_report(ws, attest.normalize_state(None))
+    assert [x["status"] for x in rep["verify"]] == ["核实无误", "待核实", "待核实"]
+    md = attest.export_markdown(rep)
+    assert "需作者核实的事项（3）" in md and "已核对原始日志" in md
+    assert "需作者核实的事项（3）" in attest.export_html(rep)

@@ -129,6 +129,11 @@ export function openRetryModal(job, onSubmitted) {
 // 证据 → 修改建议 → 可能的合理解释(折叠) → one footer row (处置 · 备注 · 问 AI · 复制).
 const SORT_LABELS = { severity: '按严重度', page: '按页码' };
 const TRIAGE_OPTS = [['open', '待处理'], ['resolved', '已解决'], ['dismissed', '误报']];
+// 需你核实 cards: same three states, worded for "please check this" rather than "this is wrong".
+const VERIFY_OPTS = [['open', '待核实'], ['resolved', '已修改'], ['dismissed', '核实无误']];
+const cardKind = f => (f.kind === 'verify' ? 'verify' : f.ai_excluded && !f.triage?.updated ? 'excluded' : 'issue');
+const triOpts = f => (cardKind(f) === 'verify' ? VERIFY_OPTS : TRIAGE_OPTS);
+const triLabel = (f, st) => (st === 'open' ? '' : (triOpts(f).find(([k]) => k === st) || [])[1] || '');
 
 const findingPage = f => f.locate?.[0]?.page || extractPageFromLocation(f.location, f.page) || null;
 
@@ -181,14 +186,36 @@ export function createFindingsPanel(actions) {
   const fltBar = h('div.flt-bar', searchIn, filterPop.wrap);
   const activeFltsEl = h('div.active-flts', { hidden: true });
   const listEl = h('div.findings-list');
+  const verifyEl = h('div.verify-wrap');
   const confirmEl = h('div.confirm-wrap');
-  const root = h('div.pane', { role: 'tabpanel' }, verdictEl, fltBar, activeFltsEl, listEl, confirmEl);
+  const root = h('div.pane', { role: 'tabpanel' }, verdictEl, fltBar, activeFltsEl, listEl, verifyEl, confirmEl);
+  const verifyItems = () => D?.verify_items || [];
+  const excludedItems = () => D?.ai_excluded || [];
+  const byFp = fp => [...(D?.findings || []), ...verifyItems(), ...excludedItems()].find(f => f.fingerprint === fp);
   let confirmCount = 0;
 
   const filtersActive = () => Boolean(state.sev || state.cat || state.check || state.triageF || state.q.trim());
   function paintConfirm() {
-    if (!D || filtersActive()) { set(confirmEl); return; }
-    set(confirmEl, buildConfirmSection(D, actions).el, buildExcludedSection(D, actions));
+    if (!D || filtersActive()) { set(verifyEl); set(confirmEl); return []; }
+    const vs = verifyItems();
+    const open = vs.filter(f => triageOf(f) === 'open').length;
+    set(verifyEl, vs.length > 0 && h('section.list-sec',
+      h('div.list-sec-head',
+        h('span.list-sec-title', '需你核实'),
+        h('span.list-sec-meta' + (open ? '.warn' : ''), open ? `${open}/${vs.length} 项待核实` : `${vs.length} 项已全部核实`)),
+      h('p.fold-hint', '程序和 AI 没能确证的具体内容，不算问题，但请你逐条核对后标记结果。'),
+      vs.map(buildCard)));
+    const ex = excludedItems();
+    set(confirmEl,
+      buildConfirmSection(D, actions).el,
+      ex.length > 0 && foldSection('excluded', {
+        title: 'AI 复核后排除',
+        meta: `${ex.length} 条程序报警 · 未计入问题`,
+        defaultOpen: false,
+      },
+        h('p.fold-hint', '程序规则报出、AI 逐条复核后判为误报的条目。点开查看 AI 的理由；你不同意的话，可以恢复到问题清单。'),
+        ex.map(buildCard)));
+    return vs.map(f => f.fingerprint);
   }
 
   function paintVerdict() {
@@ -214,6 +241,13 @@ export function createFindingsPanel(actions) {
     confirmCount = buildConfirmSection(D, actions).count;
     const covLine = cov.checks.length > 0 && h('div.verdict-cov',
       h('span', cov.gapCount ? `${cov.checks.length} 项检查，${cov.gapCount} 项未完整覆盖` : `${cov.checks.length} 项检查全部完成`),
+      verifyItems().length > 0 && h('button.linkbtn.xs', {
+        type: 'button',
+        onclick: () => {
+          if (filtersActive()) { resetFilters(); refreshAll(); }
+          verifyEl.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        },
+      }, `需你核实 ${verifyItems().filter(f => triageOf(f) === 'open').length}/${verifyItems().length} 项 ↓`),
       confirmCount > 0 && h('button.linkbtn.xs', {
         type: 'button',
         onclick: () => {
@@ -297,7 +331,8 @@ export function createFindingsPanel(actions) {
         f.repro && h('pre.repro-box', f.repro)));
 
     // Footer: triage segmented + note + ask + copy
-    const triSeg = h('div.tri-seg', TRIAGE_OPTS.map(([k, zh]) =>
+    const kind = cardKind(f);
+    const triSeg = kind !== 'excluded' && h('div.tri-seg', triOpts(f).map(([k, zh]) =>
       h('button' + (triageOf(f) === k ? '.on' : '') + `.t-${k}`, {
         type: 'button',
         dataset: { tri: k },
@@ -331,18 +366,26 @@ export function createFindingsPanel(actions) {
       `[${sevLabel(f.severity)}] ${f.title}\n位置：${f.location || '—'}\n证据：${f.evidence || '—'}${f.action ? '\n建议：' + f.action : ''}`,
       toast, '已复制');
 
+    const aiNote = f.ai_excluded && h('div.iss-ai-note',
+      h('b', kind === 'excluded' ? 'AI 复核：' : 'AI 复核曾判为误报：'),
+      f.ai_reason ? renderMarkdown(stripDevTokens(f.ai_reason), { onPage, compact: true }) : '理由见核查明细 › 留档 › AI 主动补查说明。');
     return h('div.iss-b',
-      f.ai_excluded && h('div.iss-ai-note', h('b', 'AI 复核曾判为误报：'), f.ai_reason || '理由见核查明细 › 留档 › AI 主动补查说明。'),
+      aiNote,
       locRow,
       evEl,
-      f.action && h('div.ev-action', h('b', '修改建议'), renderMarkdown(f.action, { onPage, compact: true })),
+      f.action && h('div.ev-action', h('b', kind === 'verify' ? '怎么核实' : '修改建议'), renderMarkdown(f.action, { onPage, compact: true })),
       benign,
       notePreview,
       noteEditor,
       h('div.iss-foot',
         triSeg,
+        kind === 'excluded' && h('button.btn.soft.xs', {
+          type: 'button',
+          onclick: e => busy(e.currentTarget, () => actions.restoreExcluded?.(fp)),
+        }, '仍是问题，恢复到清单'),
         h('span.grow'),
-        noteBtn,
+        f.verify_type === 'ref' && h('button.btn.quiet.xs', { type: 'button', onclick: () => actions.openRetry?.() }, '重新核查'),
+        kind !== 'excluded' && noteBtn,
         h('button.btn.quiet.xs', { type: 'button', onclick: copyAll }, '复制'),
         h('button.btn.soft.xs', { type: 'button', onclick: () => actions.askAbout(f) }, '问 AI')));
   }
@@ -352,21 +395,25 @@ export function createFindingsPanel(actions) {
     const st = triageOf(f);
     const sm = SEV_META[f.severity] || { cls: f.severity || 'INFO' };
     const page = findingPage(f);
-    const meta = [f.category && (CATEGORY_ZH[f.category] || f.category), f.certainty === 'uncertain' && '待核实', f.ai_excluded && '你恢复的程序报警'].filter(Boolean);
+    const kind = cardKind(f);
+    const meta = kind === 'verify'
+      ? [f.verify_type === 'calc' ? 'AI 复算存疑' : '参考文献未核验']
+      : [f.category && (CATEGORY_ZH[f.category] || f.category), f.certainty === 'uncertain' && kind === 'issue' && '待核实',
+         kind === 'excluded' && 'AI 判为误报', kind === 'issue' && f.ai_excluded && '你恢复的程序报警'].filter(Boolean);
 
-    const triTag = h('span.tri-tag', { hidden: st === 'open', dataset: { st } }, st === 'resolved' ? '已解决' : st === 'dismissed' ? '误报' : '');
+    const triTag = h('span.tri-tag', { hidden: st === 'open', dataset: { st } }, triLabel(f, st));
     const headBtn = h('button.iss-h', {
       type: 'button',
       'aria-expanded': 'false',
       onclick: () => (state.sel === fp ? actions.onUnselect() : actions.onSelect(fp, true)),
     },
-      h('span.sv.' + sm.cls, sevLabel(f.severity)),
+      kind === 'verify' ? h('span.sv.VERIFY', '待核实') : h('span.sv.' + sm.cls, sevLabel(f.severity)),
       h('div',
         h('div.iss-title', f.title),
         meta.length > 0 && h('div.iss-sub', meta.join(' · '))),
       h('div.iss-right', triTag, h('span.iss-page', page ? `p.${page}` : '全文')));
 
-    const card = h(`article.iss.sev-${sm.cls}` + (st !== 'open' ? '.' + st : ''), { dataset: { fp } }, headBtn);
+    const card = h(`article.iss.sev-${kind === 'verify' ? 'VERIFY' : sm.cls}.k-${kind}` + (st !== 'open' && kind !== 'excluded' ? '.' + st : ''), { dataset: { fp } }, headBtn);
     cardMap.set(fp, { card, headBtn, triTag, finding: f });
     return card;
   }
@@ -387,7 +434,7 @@ export function createFindingsPanel(actions) {
         h('b', '本次核查未发现需要关注的问题'),
         h('p', '没有发现不等于零风险，请看下方「还需你确认」的内容。')));
       actions.onStepState?.(-1, 0);
-      paintConfirm();
+      visibleFps = [...visibleFps, ...paintConfirm()];
       return;
     }
     if (!sorted.length) {
@@ -398,11 +445,12 @@ export function createFindingsPanel(actions) {
           onclick: () => { Object.assign(state, { q: '', sev: '', cat: '', check: '', triageF: '' }); searchIn.value = ''; refreshAll(); },
         }, '清空筛选')));
       actions.onStepState?.(-1, 0);
-      paintConfirm();
+      visibleFps = [...visibleFps, ...paintConfirm()];
       return;
     }
 
     set(listEl, sorted.map(buildCard));
+    visibleFps = [...visibleFps, ...paintConfirm()];
     if (state.sel && cardMap.has(state.sel)) {
       const e = cardMap.get(state.sel);
       e.card.classList.add('sel');
@@ -410,7 +458,6 @@ export function createFindingsPanel(actions) {
       e.card.append(buildExpandedBody(e.finding));
     }
     actions.onStepState?.(visibleFps.indexOf(state.sel), visibleFps.length);
-    paintConfirm();
   }
 
   function select(fp, scrollIntoView = false) {
@@ -442,7 +489,7 @@ export function createFindingsPanel(actions) {
       e.card.classList.toggle('dismissed', status === 'dismissed');
       e.triTag.hidden = status === 'open';
       e.triTag.dataset.st = status;
-      e.triTag.textContent = status === 'resolved' ? '已解决' : status === 'dismissed' ? '误报' : '';
+      e.triTag.textContent = triLabel(e.finding, status);
       e.card.querySelectorAll('.tri-seg button').forEach(b => b.classList.toggle('on', b.dataset.tri === status));
       const pv = e.card.querySelector('.tri-note-preview');
       const ed = e.card.querySelector('.tri-note-editor');
@@ -452,6 +499,12 @@ export function createFindingsPanel(actions) {
     }
     paintVerdict();
     if (state.triageF && state.triageF !== status) rebuildList();
+    else if (e && cardKind(e.finding) === 'verify') {
+      const vs = verifyItems();
+      const open = vs.filter(f => triageOf(f) === 'open').length;
+      const meta = verifyEl.querySelector('.list-sec-meta');
+      if (meta) { meta.textContent = open ? `${open}/${vs.length} 项待核实` : `${vs.length} 项已全部核实`; meta.classList.toggle('warn', open > 0); }
+    }
   }
 
   function resetFilters() {
@@ -459,11 +512,14 @@ export function createFindingsPanel(actions) {
     searchIn.value = '';
   }
 
-  function revealExcluded() {
+  function revealExcluded(fp) {
     resetFilters();
     refreshAll();
     const el = confirmEl.querySelector('details[data-fold="excluded"]');
-    if (el) { el.open = true; el.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+    if (!el) return;
+    el.open = true;
+    if (fp && cardMap.has(fp)) actions.onSelect(fp, true);
+    else el.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
   function setCheckFilter(checkIds) {
@@ -477,14 +533,16 @@ export function createFindingsPanel(actions) {
 
   function revealForFinding(fp) {
     if (!cardMap.has(fp)) {
-      const target = (D?.findings || []).find(f => f.fingerprint === fp);
+      const target = byFp(fp);
       if (!target) return;
-      if (!matchesFilter(target)) {
+      if (target.kind === 'verify' || target.ai_excluded || !matchesFilter(target)) {
         resetFilters();
         refreshAll();
         toast('已清空筛选以显示所选问题');
       }
     }
+    const fold = cardMap.get(fp)?.card.closest('details.fold');
+    if (fold) fold.open = true;
     select(fp, true);
   }
 
@@ -511,6 +569,7 @@ export function createFindingsPanel(actions) {
     setCheckFilter,
     revealForFinding,
     revealExcluded,
+    find: byFp,
     step,
     focusSearch() { searchIn.focus(); },
     getVisibleFps: () => visibleFps,
@@ -614,7 +673,7 @@ function gapAdvice(c, online) {
       unv.length && `${unv.length} 条文献因数据源${down.length ? `（${down.join('、')}）` : ''}不可用没能核验，真伪待定`,
       idu.length && `${idu.length} 条文献的 arXiv 编号没能核对`,
     ].filter(Boolean);
-    return { text: parts.join('；') + '。稍后重新核查通常即可补上，也可以自己逐条核对。', cta: 'retry', refs: [...unv, ...idu] };
+    return { text: parts.join('；') + '。这些文献已逐条列在上方「需你核实」；稍后重新核查通常即可补上。', cta: 'retry' };
   }
   if (c.check?.startsWith('citation.') && (c.status === 'skipped' || /离线/.test(note)) && online === false) {
     return { text: '本次为离线模式，未联网核对参考文献真实性。', cta: 'retry' };
@@ -655,8 +714,7 @@ export function buildConfirmSection(D, actions) {
       h('i.st-icon.' + (STATUS_META[c.status]?.cls || 'partial'), STATUS_META[c.status]?.icon || '!'),
       h('div.grow',
         h('div.todo-name', name),
-        h('div.todo-desc', adv.text),
-        refDetails('查看是哪几条', adv.refs)),
+        h('div.todo-desc', adv.text)),
       adv.cta === 'retry'
         ? h('button.btn.soft.xs', { type: 'button', onclick: () => actions.openRetry?.() }, '重新核查')
         : h('button.btn.quiet.xs', {
@@ -673,81 +731,20 @@ export function buildConfirmSection(D, actions) {
       }, '生成自查清单')),
     h('ul.todo-points', cov.limitPoints.map(p => h('li', renderMarkdown(p, { onPage, compact: true })))));
 
-  const unsure = summarizeCalculations(D.calculations || []).uncertains;
-  const calcBlock = unsure.length > 0 && h('div.todo-limit',
-    h('div.row',
-      h('div.todo-name.grow', `AI 复算存疑 ${unsure.length} 项`),
-      h('button.btn.quiet.xs', {
-        type: 'button',
-        onclick: () => actions.askWithPrompt?.(`AI 数值复算中以下几项无法确证，我投稿前应该如何补充证据或修改表述？\n\n${unsure.map(u => `- ${u.target}${u.page ? `（p.${u.page}）` : ''}：${stripDevTokens(u.detail).slice(0, 160)}`).join('\n')}`),
-      }, '问 AI 怎么补')),
-    h('p.todo-desc', 'AI 没能确认这些数字是否正确（缺原始数据或证据不足），不算错误，但请你对照原始结果核对。'),
-    h('ul.todo-points', unsure.map(u => h('li',
-      h('div.row',
-        h('b.grow', u.target),
-        u.page && h('button.linkbtn.xs', { type: 'button', onclick: () => onPage(u.page) }, `p.${u.page}`)),
-      h('details.todo-more',
-        h('summary', 'AI 的复算说明'),
-        renderMarkdown(stripDevTokens(u.detail), { onPage, compact: true }))))));
-
-  const count = gaps.length + (limitBlock ? 1 : 0) + (calcBlock ? 1 : 0);
+  const count = gaps.length + (limitBlock ? 1 : 0);
   if (!count) return { count: 0, el: null };
   return {
     count,
     el: foldSection('confirm', {
       title: '还需你确认',
-      meta: [gaps.length && `${gaps.length} 项检查未完整覆盖`, calcBlock && `${unsure.length} 项复算存疑`, limitBlock && `${cov.limitPoints.length} 条材料局限`].filter(Boolean).join(' · '),
-      metaTone: gaps.length || calcBlock ? 'warn' : '',
+      meta: [gaps.length && `${gaps.length} 项检查未完整覆盖`, limitBlock && `${cov.limitPoints.length} 条材料局限`].filter(Boolean).join(' · '),
+      metaTone: gaps.length ? 'warn' : '',
       defaultOpen: true,
     },
     h('p.fold-hint', '程序和 AI 没能替你查到的部分，投稿前请自行核对。'),
     gapRows.length > 0 && h('div.todo-list', gapRows),
-    calcBlock,
     limitBlock),
   };
-}
-
-function refDetails(label, items) {
-  if (!Array.isArray(items) || !items.length) return null;
-  return h('details.det-refs',
-    h('summary', `${label}（${items.length} 条）`),
-    items.map(r => h('div.ref-item', typeof r === 'string'
-      ? r
-      : `${r.label || (r.idx != null ? `[${r.idx}]` : '')} ${r.raw || r.title || ''}`.trim())));
-}
-
-// 「AI 复核后排除」: program alerts the AI checked and judged false. Kept visible (folded) so nothing the
-// program raised silently disappears; the author can put any of them back into the list.
-export function buildExcludedSection(D, actions) {
-  const items = D?.ai_excluded || [];
-  if (!items.length) return null;
-  const onPage = p => actions.goPage(p);
-  return foldSection('excluded', {
-    title: 'AI 复核后排除',
-    meta: `${items.length} 条程序报警 · 未计入问题`,
-    defaultOpen: false,
-  },
-    h('p.fold-hint', '程序规则报出、AI 逐条复核后判为误报的条目。你不同意的话，可以恢复到问题清单。'),
-    h('div.exc-list', items.map(f => {
-      const sm = SEV_META[f.severity] || { cls: f.severity || 'INFO' };
-      return h('div.exc-row',
-        h('div.exc-h',
-          h('span.sv.' + sm.cls, sevLabel(f.severity)),
-          h('div.grow',
-            h('div.todo-name', f.title),
-            h('div.iss-sub', [CHECK_ZH[f.check] || f.check_name || f.check, f.location].filter(Boolean).join(' · '))),
-          f.page && h('button.linkbtn.xs', { type: 'button', onclick: () => onPage(f.page) }, `p.${f.page}`)),
-        h('div.exc-reason', h('b', 'AI 复核：'), f.ai_reason
-          ? renderMarkdown(stripDevTokens(f.ai_reason), { onPage, compact: true })
-          : '判为误报，未列入问题清单（详细说明见核查明细 › 留档 › AI 主动补查说明）。'),
-        h('div.exc-foot',
-          h('details.det-refs', h('summary', '程序的原始报警'), h('div.ref-item', f.evidence || f.title)),
-          h('span.grow'),
-          h('button.btn.quiet.xs', {
-            type: 'button',
-            onclick: e => busy(e.currentTarget, () => actions.restoreExcluded?.(f.fingerprint)),
-          }, '仍是问题，恢复到清单')));
-    })));
 }
 
 // ------------------------------------------------------------------ 核查明细 Panel
@@ -782,7 +779,7 @@ export function createAuditDetailsPanel(actions) {
       h('span.cit-tag' + (ex ? '.ex' : ''), ex ? 'AI 复核为误报' : sevLabel(f.severity)),
       h('span.grow', [f.location, f.title].filter(Boolean).join(' · ')),
       ex
-        ? h('button.linkbtn.xs', { type: 'button', onclick: () => actions.showExcluded?.() }, '看理由 ›')
+        ? h('button.linkbtn.xs', { type: 'button', onclick: () => actions.showExcluded?.(f.fingerprint) }, '看理由 ›')
         : h('button.linkbtn.xs', { type: 'button', onclick: () => actions.showCheckFindings?.(c.check) }, '去处理 ›'));
     return h('div.det-cit',
       h('div', [
@@ -876,7 +873,7 @@ export function createAuditDetailsPanel(actions) {
       meta: [`${calc.total} 项`, calc.anomalies.length && `${calc.anomalies.length} 不符`, calc.uncertains.length && `${calc.uncertains.length} 存疑`].filter(Boolean).join(' · '),
       metaTone: calc.anomalies.length ? 'warn' : '',
     },
-      h('p.fold-hint', 'AI 独立重算表格、比例与摘要数字的过程记录，点开查看计算过程。「不符」已列入问题清单，「存疑」列在问题清单底部的「还需你确认」。'),
+      h('p.fold-hint', 'AI 独立重算表格、比例与摘要数字的过程记录，点开查看计算过程。「不符」已列入问题清单，「存疑」列在问题清单的「需你核实」。'),
       h('div.calc-list', calcItems.map(it => {
         const [icon, label, cls] = CALC_META[it.status];
         return h('details.calc-row',

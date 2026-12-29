@@ -160,7 +160,7 @@ export function createChat(jobId, { getData, getPage, goPage, goFinding }) {
           type: 'button',
           onclick: () => {
             const prev = messages[idx - 1];
-            about = (getData()?.findings || []).find(f => f.fingerprint === prev.fp) || null;
+            about = [...(getData()?.findings || []), ...(getData()?.verify_items || []), ...(getData()?.ai_excluded || [])].find(f => f.fingerprint === prev.fp) || null;
             ta.value = prev.text || '';
             paintComposer();
             autoGrow();
