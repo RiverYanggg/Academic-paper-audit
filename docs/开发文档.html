@@ -87,7 +87,7 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 </style></head>
 <body id="top"><div class="layout"><aside>
 <div class="brand"><svg viewBox="0 0 40 44" aria-hidden="true"><path fill="#006958" d="M2 1h24l11 11v31H2z"/><path fill="#8bcdb4" d="M26 1v12h11z"/><path stroke="white" fill="none" stroke-width="2.5" d="M9 13h11M9 19h14M10 28l6 6 13-13"/></svg><div>论文可信度核查<small>ACADEMIC PAPER AUDIT</small></div></div>
-<nav><a href="#s1"><b>01</b> 为什么这样设计 &amp; 系统全景架构</a><a href="#s2"><b>02</b> 多 Harness 适配与端到端实测</a><a href="#s3"><b>03</b> 产品化 Web 审稿工作台</a><a href="#s4"><b>04</b> 安装、配置与快速运行</a><a href="#s5"><b>05</b> 21 项常规程序检查与判断原理</a><a href="#s6"><b>06</b> 从疑点到证据与复算方法</a><a href="#s7"><b>07</b> 失败处理、覆盖缺口与数据契约</a><a href="#s8"><b>08</b> 132 篇基准集历史评测全景</a><a href="#s9"><b>09</b> 关键工程陷阱与实战解法</a><a href="#s10"><b>10</b> 开发扩展、测试与发布清单</a></nav>
+<nav><a href="#s1"><b>01</b> 为什么这样设计 &amp; 系统全景架构</a><a href="#s2"><b>02</b> 多 Harness 适配与端到端实测</a><a href="#s3"><b>03</b> 产品化 Web 审稿工作台</a><a href="#s4"><b>04</b> 安装、配置与快速运行</a><a href="#s5"><b>05</b> 21 项常规程序检查与判断原理</a><a href="#s6"><b>06</b> 从疑点到证据与复算方法</a><a href="#s7"><b>07</b> 失败处理、覆盖缺口与数据契约</a><a href="#s8"><b>08</b> 132 篇基准集评测结果</a><a href="#s9"><b>09</b> 没有检出的内容与原因</a><a href="#s10"><b>10</b> 关键工程约束</a><a href="#s11"><b>11</b> 开发扩展、测试与发布清单</a></nav>
 <p>快速跳转<br>
 <a href="../README.md">README</a> · <a href="../.agents/skills/academic-paper-audit/SKILL.md">SKILL.md</a><br>
 <a href="../harnesses/README.md">多 Harness 指南</a> · <a href="metrics.json">评测快照</a></p>
@@ -96,11 +96,11 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <main>
 <div class="eyebrow">DEVELOPER &amp; ARCHITECTURE GUIDE　/　多 HARNESS + WEB 工作台</div>
 <h1>论文可信度核查 · 开发与架构文档</h1>
-<p class="lead">面向科研论文投稿前的可信度核查系统：以 <strong>21 项确定性取证检查</strong>补齐肉眼与模型盲区，以 <strong>4 套主流 Agent Harness 独立通读</strong>深挖论证与推导漏洞，以 <strong>产品化 Web 审稿工作台</strong>完成原文高亮核对、证据标注与离线报告交付。</p>
+<p class="lead">面向科研论文投稿前的可信度核查系统：以 <strong>21 项确定性取证检查</strong>补齐肉眼与模型盲区，以 <strong>4 套主流 Agent Harness 独立通读</strong>深挖论证与推导漏洞，以 <strong>产品化 Web 审稿工作台</strong>完成原文高亮核对、问题处理、作者自查签署与报告导出。</p>
 <div class="metrics">
-  <div><small>132 篇基准集检出</small><strong>84.23%</strong><small>235 / 279 标注 · 可判误报 0.58%</small></div>
+  <div><small>132 篇基准集检出</small><strong>84.23%</strong><small>235 / 279 · 未检出 44 条，原因见第 09 节</small></div>
   <div class="accent"><small>4 Harness E2E 实测</small><strong>97.7%</strong><small>43 / 44 GT · P057 &amp; P083</small></div>
-  <div><small>支持审稿引擎</small><strong>4 + 1 套</strong><small>Codex / AGY / Claude / DSH + 纯程序</small></div>
+  <div><small>支持审稿引擎</small><strong>4 + 1 套</strong><small>Codex / AntiGravity / Claude Code / DSH + 纯程序</small></div>
   <div><small>程序取证检查项</small><strong>21 项</strong><small>加 Agent 通读共 22 个状态槽位</small></div>
 </div>
 <blockquote>
@@ -119,7 +119,12 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <tr>
 <td><strong>132 篇基准集检出</strong></td>
 <td><strong>235 / 279（84.23%）</strong></td>
-<td>分组最新（7 篇重审 + 10 篇纯程序查引 + 115 篇沿用），排除专项后可判定误报仅 <strong>0.58%</strong></td>
+<td>122 篇由 Agent 通读，10 篇假引用专项由程序核验。通读部分的可判定提醒中，误报占 <strong>0.58%</strong></td>
+</tr>
+<tr>
+<td><strong>未检出</strong></td>
+<td><strong>44 / 279</strong></td>
+<td>12 条已指出但只定为低等级，17 条提到了同一处但没点中，15 条没有相关提醒。逐条原因见第 09 节</td>
 </tr>
 <tr>
 <td><strong>4 Harness E2E 实测</strong></td>
@@ -141,8 +146,8 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <h2 id="s1">01 为什么这样设计 &amp; 系统全景架构</h2>
 <h3 id="为什么需要程序取证--agent-通读双轨协同">为什么需要「程序取证 + Agent 通读」双轨协同？</h3>
 <ul>
-<li><strong>纯程序检查的边界</strong>：Python 擅长确定性取证（如伪随机数流匹配、克隆曲线噪声、40/40 假引用多源交叉核验、跨列均值与 GRIM 复算），但看不懂数学定理前提漏洞、跨段落口径偷换、基线设置不公平或图文语义矛盾——在 <code>P057</code>（4 处纯论证/公式/设置错误）上纯程序基线检出率为 <strong>0/4</strong>。</li>
-<li><strong>裸大模型通读的边界</strong>：缺乏程序取证和显式缺口约束时，裸模型极易遗漏矢量曲线伪随机指纹（历史评测 <strong>0/13</strong>）与真实作者配假题名/错编号的假引用（裸 Codex 仅 <strong>4/40</strong>），且容易对未核实的检查项给出乐观结论。</li>
+<li><strong>纯程序检查的边界</strong>：Python 擅长确定性取证（如伪随机数流匹配、克隆曲线噪声、40/40 假引用多源交叉核验、跨列均值与 GRIM 复算），但看不懂数学定理前提漏洞、跨段落口径偷换、基线设置不公平或图文语义矛盾——在 <code>P057</code>（4 处纯论证/公式/设置错误）上，只跑程序的检出率为 <strong>0/4</strong>。</li>
+<li><strong>只靠模型通读的边界</strong>：矢量曲线里的伪随机指纹、真实作者配假题名、错误编号，这些肉眼和模型都难以直接看出，需要程序取证。对没有核实的项目，模型也容易给出乐观结论，因此缺口必须显式记录。</li>
 <li><strong>三段式审稿原则</strong>：① <strong>先独立阅读原文与图表</strong>，避免被固定清单束缚视野；② <strong>再用程序候选补足肉眼薄弱环节</strong>，逐项交叉验证；③ <strong>主动接管并显式报告覆盖缺口</strong>，区分「科研错误 / 证据不足 / 合理解释」，绝不推断主观动机。</li>
 </ul>
 <h3 id="三层解耦架构">三层解耦架构</h3>
@@ -212,61 +217,6 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 </figure>
 
 
-<h3 id="演进对比从-preflight-到多-harness-产品化版本">演进对比：从 Preflight 到多 Harness 产品化版本</h3>
-<div class="scroll"><table>
-<thead>
-<tr>
-<th>对比维度</th>
-<th>原 Preflight Web</th>
-<th>早期单宿主 Skill</th>
-<th>当前产品化版本（Academic Paper Audit）</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><strong>产品定位</strong></td>
-<td>课题组多人合规签批门户（账号/导师/手写签名/台账）</td>
-<td>单篇审稿命令行技能（仅实测 Codex）</td>
-<td>零门槛科研审稿工作台（上传/基准快选/高亮核对/导出）</td>
-</tr>
-<tr>
-<td><strong>Agent 宿主支持</strong></td>
-<td>启动参数锁定单一 <code>--agent</code>（依赖自建 MCP 状态机）</td>
-<td>仅绑定 Codex（<code>$academic-paper-audit</code>）</td>
-<td><strong>4 套 Harness + 纯程序模式按任务热切换</strong>（无需自建 MCP）</td>
-</tr>
-<tr>
-<td><strong>低成本/免订阅方案</strong></td>
-<td>需服务端统一配置密钥</td>
-<td>依赖 Codex 账号</td>
-<td>支持 <strong>Claude Code 直连 DeepSeek API</strong> 与 <strong>DeepSeek <code>dsh</code></strong>（<code>deepseek-flash</code>）</td>
-</tr>
-<tr>
-<td><strong>证据与复算结构</strong></td>
-<td>文本证据 + 检查状态</td>
-<td><code>review.schema.json</code>（含 <code>calculations</code> / <code>fallback</code>）</td>
-<td>结构化分离 <code>certainty</code> / <code>impact</code> / <code>requires_correction</code>，独立复算与缺口视图</td>
-</tr>
-<tr>
-<td><strong>实时进度与交互</strong></td>
-<td>2 秒轮询 <code>progress.json</code></td>
-<td>仅结束快照，无常驻服务</td>
-<td><strong>SSE 实时流</strong>（自动降级轮询）+ 实时日志流 + 进程组取消/重试/降级导出</td>
-</tr>
-<tr>
-<td><strong>扫描件与容错</strong></td>
-<td>上传阶段直接硬拒绝扫描件</td>
-<td>技能内要求改用原图或 OCR</td>
-<td>上传仅作<strong>软警告不硬拦</strong>；Agent 超时可自动恢复磁盘合法 <code>review.json</code></td>
-</tr>
-<tr>
-<td><strong>成果交付</strong></td>
-<td>网页打印放行单</td>
-<td>4 个机读 JSON</td>
-<td><strong>Markdown / JSON / 独立离线 HTML / Print-to-PDF</strong> 一键导出 + Triage 标注</td>
-</tr>
-</tbody>
-</table></div>
 <h3 id="一篇-pdf-的完整生命周期">一篇 PDF 的完整生命周期</h3>
 <ol type="1">
 <li><strong>接收与预检</strong>：上传 PDF（≤ 80 MB，支持拖拽）或从基准集快选。后端校验 <code>%PDF-</code> 头、非加密、页数 ≤ 300 与 SHA-256，对扫描件给出温和提示并渲染 <code>p1..pN.jpg</code> 供左侧阅读器即时预览。</li>
@@ -324,6 +274,11 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <td>FastAPI REST + SSE 服务、SQLite WAL 队列、进程组取消、多格式导出、追问后端</td>
 </tr>
 <tr>
+<td><a href="../web/attest.py">web/attest.py</a></td>
+<td>Layer 3 · 后端</td>
+<td>作者自查清单、手写签名校验与最终报告生成</td>
+</tr>
+<tr>
 <td><a href="../web/static/index.html">web/static/index.html</a> (<code>web/static/**</code>)</td>
 <td>Layer 3 · 前端</td>
 <td>零构建 ES-Module SPA：分栏 PDF 阅读器、高亮脉冲、筛选/Triage、导出与打印视图</td>
@@ -336,7 +291,7 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <tr>
 <td><a href="../tests/test_web_api.py">tests/</a> / <a href="../benchmark/README.md">benchmark/README.md</a></td>
 <td>测试与评测</td>
-<td>契约/PRNG/多 Harness/Web API 自动化测试（23 项）与 132 篇基准评测说明</td>
+<td>契约、PRNG、多 Harness、Web API、自查签署与全文查找的自动化测试（共 56 项），以及 132 篇基准评测说明</td>
 </tr>
 </tbody>
 </table></div>
@@ -373,11 +328,11 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 </tr>
 <tr>
 <td><code>claude</code></td>
-<td><strong>Claude Code (DeepSeek)</strong></td>
+<td><strong>Claude Code</strong></td>
 <td><code>claude -p</code></td>
 <td><code>.claude/skills/</code> 软链</td>
-<td><code>DEEPSEEK_API_KEY</code> → DeepSeek Anthropic 兼容端点（<code>deepseek-flash</code>）</td>
-<td><strong>必须传 <code>--setting-sources project,local</code></strong> 并剥离继承 <code>CLAUDE*</code>/<code>ANTHROPIC*</code> 变量</td>
+<td>自动识别 Claude 登录态，或用 <code>DEEPSEEK_API_KEY</code> 走 DeepSeek Anthropic 兼容端点（<code>deepseek-flash</code>）</td>
+<td>走 DeepSeek 时<strong>必须传 <code>--setting-sources project,local</code></strong> 并剥离继承 <code>CLAUDE*</code>/<code>ANTHROPIC*</code> 变量</td>
 </tr>
 <tr>
 <td><code>deepseek</code></td>
@@ -576,27 +531,18 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <p>Web 工作台位于 <code>web/</code>（后端 FastAPI）与 <code>web/static/</code>（零构建 ES-Module SPA），默认绑定 <code>127.0.0.1:8800</code>，无需 Node/npm 编译链、无需强制账号审批流，打开浏览器即可投入单篇审稿或团队演示。</p>
 <h3 id="核心界面与功能地图">核心界面与功能地图</h3>
 <ol type="1">
-<li><strong>顶栏与密钥安全环境状态面板 (<code>chrome.js</code>)</strong>：实时显示 <code>Codex / AntiGravity / Claude Code / DeepSeek dsh</code> 的安装版本、可用状态、密钥配置布尔值（<code>api_configured: true/false</code>，<strong>绝不输出密钥原文或前缀</strong>），以及本地 <code>dblp.sqlite</code>、撤稿库规模与 OCR 可用性。</li>
-<li><strong>工作台仪表盘 (<code>#/</code>, <code>dashboard.js</code>)</strong>：顶部 KPI 统计条（任务总数、运行中、高风险/须修正计数、可用引擎数）+ 关键词搜索 + 状态/引擎/模式筛选芯片 + 实时进度徽章 + 一键打开/取消/重试/删除。</li>
-<li><strong>新建核查 (<code>#/new</code>, <code>submit.js</code>)</strong>：
+<li><strong>顶栏环境状态 (<code>chrome.js</code>)</strong>：显示四套 Harness 的安装与就绪情况，以及 DBLP 索引、撤稿库和 OCR 是否可用。密钥只显示是否已配置，不输出原文或前缀。</li>
+<li><strong>首页 (<code>#/</code>, <code>dashboard.js</code>)</strong>：把 PDF 拖到页面任意位置即可载入（≤ 80 MB、≤ 300 页），再选择核查方式并开始。可选 <code>完整核查</code>、<code>仅程序扫描</code>、<code>仅引用核验</code>，引擎与模型在设置里切换，已就绪的引擎排在前面。联网书目核验默认开启，可切回离线。首页还提供样例论文和历史记录。</li>
+<li><strong>运行中的任务</strong>：通过 SSE 推送四个阶段（<code>render_pages → program_scan → agent_review → export</code>）、逐项检查状态、日志和候选问题，断线后自动改为轮询。支持取消、换引擎重试，Agent 失败时可只导出程序扫描结果。</li>
+<li><strong>审稿工作区 (<code>#/jobs/:id</code>, <code>workspace.js</code> + <code>viewer.js</code>)</strong>：左侧是 PDF 阅读器，右侧是四个标签页。
 <ul>
-<li><strong>拖拽上传 PDF</strong>：校验格式与 ≤ 80 MB；扫描件弹出温和提示而不硬拒。</li>
-<li><strong>基准与样例快选</strong>：检索 <code>tests/sample.pdf</code>、本地 <code>benchmark/blind/P*</code> 以及 <code>out/harness_tests/*</code> 历史测试结果；对已有预计算报告的论文支持**「一键导入预计算结果（秒开演示）」<strong>或</strong>「发起全新实跑」**。</li>
-<li><strong>模式与引擎配置</strong>：在 <code>完整 AI + 程序核查 (full)</code>、<code>仅程序扫描 (program_only)</code>、<code>仅引用联网核查 (citation_only)</code> 间切换；卡片化选择 Harness 与模型预设；联网书目核验默认开启（可一键切回离线）并附带元数据外发隐私说明。</li>
+<li><strong>PDF 阅读器</strong>：点击问题后跳页并高亮原文、对照或图表区域。没有精确坐标时定位到页。<code>⌘F</code> / <code>Ctrl+F</code> 查找论文全文，<code>j</code> / <code>k</code> 切换问题，<code>←</code> / <code>→</code> 翻页。</li>
+<li><strong>问题清单</strong>：分为「问题」「需你核实」「还需你确认」「AI 复核后排除」四组。AI 复算不符的数字一定会进入「问题」。存疑的复算和未能核实的文献进入「需你核实」。被 AI 排除的程序提醒附有理由，可以恢复。每张卡片都能标注处理状态和备注。</li>
+<li><strong>核查明细</strong>：按类别列出全部检查的状态、AI 数值复算，以及未核实的具体文献。</li>
+<li><strong>问问 AI</strong>：围绕单条问题或当前页提问，支持多会话。回答中的 <code>p.N</code> 可点击跳页。</li>
+<li><strong>作者自查</strong>：第一作者逐条确认自查清单，再用手写或上传的签名签署。签名绑定答案、PDF 哈希、核查报告和问题处理状态，任何一项变动都会使签名失效。</li>
 </ul></li>
-<li><strong>分栏审稿工作区 (<code>#/jobs/:id</code>, <code>workspace.js</code> + <code>viewer.js</code> + <code>panels.js</code> + <code>chat.js</code>)</strong>：
-<ul>
-<li><strong>左侧 PDF 阅读器</strong>：可拖拽分栏线（宽度持久化）、缩放/适合宽度、页码直达、快捷键（<code>j/k</code> 切问题、<code>←/→</code> 翻页、<code>/</code> 聚焦搜索、<code>Esc</code> 收起）、每页问题密度条、三类 <code>.hl</code> 高亮框（原文 <code>a</code> / 对照 <code>b</code> / 图表 <code>fig</code>）与点击定位脉冲动画；无精确框时自动跳转目标页并显示页级定位提示。</li>
-<li><strong>右侧实时运行态</strong>：订阅 <code>SSE /api/jobs/{id}/events</code>（断线自动降级轮询），展示 4 阶段管线进度条（<code>render_pages → program_scan → agent_review → export</code>）、逐项检查完成勾、可折叠实时日志尾、增量候选预览；若 Agent 失败且存在 <code>signals.json</code>，提供一键「仅导出程序扫描结果」降级按钮。</li>
-<li><strong>右侧完成态四大标签页</strong>：
-<ul>
-<li><strong>问题与证据 (<code>findings</code>)</strong>：顶部摘要与就绪度徽章 + 全文搜索 + <code>severity / certainty / requires_correction / category / triage</code> 多维筛选 + 结构化证据卡片（自动解析 <code>原文「…」</code>、<code>对照「…」</code>、<code>重算：</code>、可复制 <code>action</code>/<code>repro</code>、<code>benign</code> 合理解释）+ 持久化研究者 Triage 标注（<code>待处理 / 已处理 / 已忽略</code> + 个人备注）。</li>
-<li><strong>数据复算 (<code>calculations</code>)</strong>：将 <code>logic.agent.stats.calculations</code> 渲染为可追溯复算卡片，支持页码跳转与复制。</li>
-<li><strong>覆盖与缺口 (<code>coverage</code>)</strong>：置顶 <code>limitations</code> 与 <code>fallback</code> 说明、按 <code>error → partial → skipped → ok</code> 排序的检查矩阵、<code>citation.verify</code> 细粒度缺口（<code>sources_down</code>、<code>unverified_refs</code>、<code>unparsed_refs</code>、<code>id_unchecked_refs</code>）及 PDF-only 边界声明。</li>
-<li><strong>追问对话 (<code>chat</code>)</strong>：支持挂载单条问题芯片与当前页码，回答中的 <code>p.N</code> 自动转为可点击 PDF 跳转链接，支持流式输出与随时停止。</li>
-</ul></li>
-</ul></li>
-<li><strong>多格式交付 (<code>print_view.js</code> + <code>exporters.py</code>)</strong>：顶部导出菜单一键下载 <strong>Markdown</strong>、<strong>JSON（含 Triage）</strong>、<strong>独立离线 HTML</strong>，或进入 <code>#/jobs/:id/print</code> 打印排版视图直接 <code>Print-to-PDF</code>。</li>
+<li><strong>导出 (<code>exporters.py</code>, <code>attest.py</code>)</strong>：核查报告可导出为 Markdown、JSON、离线 HTML。签署后可打开最终报告，内容包括全部问题及处理状态、检查结果、自查清单和签名，并可打印为 PDF。</li>
 </ol>
 <h3 id="rest--sse-api-契约速查表">REST &amp; SSE API 契约速查表</h3>
 <div class="scroll"><table>
@@ -666,12 +612,17 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <tr>
 <td><code>POST /api/jobs/{id}/triage</code></td>
 <td>保存单条问题核查标注</td>
-<td>`{fingerprint, status: "open"</td>
+<td><code>{fingerprint, status: "open"|"resolved"|"dismissed", note}</code></td>
 </tr>
 <tr>
 <td><code>GET /api/jobs/{id}/pages/{i}.jpg</code></td>
 <td>获取第 <code>i</code> 页渲染图</td>
 <td>JPEG，<code>Cache-Control: private, max-age=3600</code></td>
+</tr>
+<tr>
+<td><code>GET /api/jobs/{id}/search</code></td>
+<td>查找论文全文</td>
+<td>返回命中页码、归一化坐标和上下文</td>
 </tr>
 <tr>
 <td><code>GET /api/jobs/{id}/paper.pdf</code></td>
@@ -682,6 +633,26 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <td><code>GET /api/jobs/{id}/export?format=</code></td>
 <td>导出审稿报告</td>
 <td>支持 <code>md</code> / <code>json</code> / <code>html</code>（HTML 全量转义防 XSS）</td>
+</tr>
+<tr>
+<td><code>GET/POST /api/jobs/{id}/attest</code></td>
+<td>读取、保存作者自查清单</td>
+<td>清单答案、签署状态与剩余项</td>
+</tr>
+<tr>
+<td><code>POST/DELETE /api/jobs/{id}/attest/sign</code></td>
+<td>签署或撤销签名</td>
+<td>PNG / JPEG 签名，由服务端校验</td>
+</tr>
+<tr>
+<td><code>GET /api/jobs/{id}/attest/export?format=</code></td>
+<td>导出已签署的最终报告</td>
+<td>支持 <code>md</code> / <code>json</code> / <code>html</code>，签名失效时拒绝导出</td>
+</tr>
+<tr>
+<td><code>POST/DELETE /api/jobs/{id}/chat/sessions</code></td>
+<td>新建、删除追问会话</td>
+<td>删除时路径需带会话 ID</td>
 </tr>
 <tr>
 <td><code>GET/POST /api/jobs/{id}/chat</code> + <code>/stop</code></td>
@@ -770,7 +741,7 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
   | python &quot;$S/scripts/derived.py&quot;</code></pre>
 <ul>
 <li>支持 <code>sum</code>、<code>mean</code>、<code>delta</code>（新减旧）、<code>ratio</code>、<code>relative_pct</code>；精确整数计数设 <code>exact=true</code>，保留显示小数位需传字符串。</li>
-<li>示例返回 <code>computed=18.9</code>、<code>tolerance=0.15</code>、<code>status=check</code>，证明误差（<code>2.0 pp</code>）无法用舍入解释；所有复算过程记录到 <code>review.json</code> 的 <code>calculations[]</code> 中，在 Web 工作台「数据复算」页集中呈现。</li>
+<li>示例返回 <code>computed=18.9</code>、<code>tolerance=0.15</code>、<code>status=check</code>，证明误差（<code>2.0 pp</code>）无法用舍入解释；所有复算过程记录到 <code>review.json</code> 的 <code>calculations[]</code> 中，在 Web 工作台「核查明细」中呈现。</li>
 </ul>
 <h3 id="实例二错编号与粘连书目补查-entriespy">实例二：错编号与粘连书目补查 (<code>entries.py</code>)</h3>
 <p>当参考文献出现两条粘连或题名吻合但 arXiv 编号指向另一篇论文时，可从原页拆出完整条目数组后单独复核：</p>
@@ -870,7 +841,7 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 <tr>
 <td><code>locate.json</code></td>
 <td><code>locate.py</code> / <code>worker.py</code></td>
-<td>`{fingerprint: [{page, rects: [[x0,y0,x1,y1]], role: "a"</td>
+<td><code>{fingerprint: [{page, rects: [[x0,y0,x1,y1]], role: "a"|"b"|"fig"}]}</code>（坐标归一化 0–1）</td>
 </tr>
 <tr>
 <td><code>progress.json</code></td>
@@ -887,8 +858,8 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 <blockquote>
 <p><strong>指纹与数据完整性</strong>：<code>Finding.fingerprint</code> 取 <code>check</code> 与稳定键的 SHA-256 前 12 位，用于在同一版本内关联高亮坐标与 Web 端 Triage 标注；<code>report.sha</code> 由 <code>report_digest()</code> 计算并经 <code>export.py</code> 断言校验。</p>
 </blockquote>
-<h2 id="s8">08 132 篇基准集历史评测全景</h2>
-<p><strong>235/279（84.23%）</strong> 是 132 篇基准集的分组最新结果（7 篇植入错误重审 + 10 篇假引用专项纯程序核验 + 115 篇沿用；检出数由 48 + 40 + 147 构成）。下方表格由 <code>tools/build_docs.py</code> 直接读取 <a href="metrics.json">metrics.json</a> 自动生成，确保与公开汇总快照零误差一致。</p>
+<h2 id="s8">08 132 篇基准集评测结果</h2>
+<p>132 篇论文共有 279 条已知问题，最终检出 <strong>235 条（84.23%）</strong>。有中、高等级提醒指出同一处具体错误，才算检出。假引用专项由程序核验书目，其余论文由 Codex（<code>gpt-6.3-astra</code>，medium）结合程序证据通读。各篇取最终采用的结果，是分批运行后汇总的，并非一次性的全新盲测。</p>
 <div class="metrics-wrap">
 
 <div class="scroll"><table>
@@ -896,39 +867,39 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 <tr>
 <th>组别</th>
 <th>篇数</th>
-<th>历史 Preflight</th>
-<th>裸 Codex</th>
-<th>分组最新</th>
+<th>已知问题</th>
+<th>检出</th>
+<th>未检出</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>开发集</td>
 <td>36</td>
-<td>47/65 · 72.31%</td>
-<td>45/65 · 69.23%</td>
+<td>65</td>
 <td>50/65 · 76.92%</td>
+<td>15</td>
 </tr>
 <tr>
 <td>留出集</td>
 <td>59</td>
-<td>55/99 · 55.56%</td>
-<td>58/99 · 58.59%</td>
+<td>99</td>
 <td>70/99 · 70.71%</td>
+<td>29</td>
 </tr>
 <tr>
 <td>植入错误</td>
 <td>11</td>
-<td>73/75 · 97.33%</td>
-<td>54/75 · 72.00%</td>
+<td>75</td>
 <td>75/75 · 100.00%</td>
+<td>0</td>
 </tr>
 <tr>
 <td>假引用专项</td>
 <td>10</td>
-<td>32/40 · 80.00%</td>
-<td>4/40 · 10.00%</td>
+<td>40</td>
 <td>40/40 · 100.00%</td>
+<td>0</td>
 </tr>
 <tr>
 <td>对照组</td>
@@ -940,100 +911,81 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 <tr>
 <td>合计</td>
 <td>132</td>
-<td>207/279 · 74.19%</td>
-<td>161/279 · 57.71%</td>
+<td>279</td>
 <td>235/279 · 84.23%</td>
+<td>44</td>
 </tr>
 </tbody>
 </table></div>
-<h3 id="按问题类别查看漏检">按问题类别查看漏检</h3>
+<p>对照组没有已知问题，只用来观察误报。</p>
+<h3 id="按问题类别">按问题类别</h3>
 <div class="scroll"><table>
 <thead>
 <tr>
 <th>类别</th>
-<th>标注</th>
-<th>历史检出</th>
-<th>裸模型检出</th>
-<th>最新检出</th>
-<th>漏检</th>
+<th>已知问题</th>
+<th>检出</th>
+<th>未检出</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>图</td>
 <td>28</td>
-<td>12</td>
-<td>11</td>
 <td>17/28 · 60.71%</td>
 <td>11</td>
 </tr>
 <tr>
 <td>数字</td>
 <td>58</td>
-<td>48</td>
-<td>41</td>
 <td>48/58 · 82.76%</td>
 <td>10</td>
 </tr>
 <tr>
 <td>结论与论断</td>
 <td>28</td>
-<td>15</td>
-<td>21</td>
 <td>21/28 · 75.00%</td>
 <td>7</td>
 </tr>
 <tr>
 <td>实验设置</td>
 <td>14</td>
-<td>6</td>
-<td>8</td>
 <td>8/14 · 57.14%</td>
 <td>6</td>
 </tr>
 <tr>
 <td>公式</td>
 <td>41</td>
-<td>31</td>
-<td>34</td>
 <td>36/41 · 87.80%</td>
 <td>5</td>
 </tr>
 <tr>
 <td>前后矛盾</td>
 <td>40</td>
-<td>37</td>
-<td>33</td>
 <td>37/40 · 92.50%</td>
 <td>3</td>
 </tr>
 <tr>
 <td>引用</td>
 <td>52</td>
-<td>40</td>
-<td>8</td>
 <td>50/52 · 96.15%</td>
 <td>2</td>
 </tr>
 <tr>
 <td>曲线造假</td>
 <td>13</td>
-<td>13</td>
-<td>0</td>
 <td>13/13 · 100.00%</td>
 <td>0</td>
 </tr>
 <tr>
 <td>重复图片</td>
 <td>5</td>
-<td>5</td>
-<td>5</td>
 <td>5/5 · 100.00%</td>
 <td>0</td>
 </tr>
 </tbody>
 </table></div>
-<h3 id="纯程序假引用专项">纯程序假引用专项</h3>
+<h3 id="假引用专项">假引用专项</h3>
 <div class="scroll"><table>
 <thead>
 <tr>
@@ -1076,14 +1028,13 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 </tr>
 </tbody>
 </table></div>
-<p>切出 460/464 条。未改动且已切出的书目中，额外中高等级提醒占 8/420 · 1.90%，另有 6 条低等级提醒。额外提醒尚未逐一确认是否有误，不能并入 Agent 的误报分子。</p>
-<h3 id="通读结果与可判定提醒">通读结果与可判定提醒</h3>
-<p>排除专项的 122 篇，裸 Codex 检出 157/239 · 65.69%，Skill 通读检出 195/239 · 81.59%。可判定提醒中的误报占比分别为 13/1777 · 0.73% 和 9/1554 · 0.58%。无法判定的提醒由 8 条增至 84 条，不能断言真实误报率下降。</p>
+<p>程序从 464 条参考文献中切出 460 条，植入的 40 条全部检出。未改动的条目中，8/420 · 1.90% 触发了中、高等级提醒，另有 6 条低等级提醒。这些额外提醒尚未逐一确认是否属实。</p>
+<h3 id="提醒的误报情况">提醒的误报情况</h3>
+<p>以下为 Agent 通读的 122 篇，不含假引用专项。通读检出 195/239 · 81.59%。</p>
 <div class="scroll"><table>
 <thead>
 <tr>
 <th>组别</th>
-<th>通读检出</th>
 <th>误报 / 可判定提醒</th>
 <th>无法判定</th>
 </tr>
@@ -1091,95 +1042,498 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 <tbody>
 <tr>
 <td>开发集</td>
-<td>50/65 · 76.92%</td>
 <td>1/461 · 0.22%</td>
 <td>19</td>
 </tr>
 <tr>
 <td>留出集</td>
-<td>70/99 · 70.71%</td>
 <td>3/776 · 0.39%</td>
 <td>37</td>
 </tr>
 <tr>
 <td>植入错误</td>
-<td>75/75 · 100.00%</td>
 <td>2/144 · 1.39%</td>
 <td>16</td>
 </tr>
 <tr>
-<td>假引用专项</td>
-<td>31/40 · 77.50%</td>
-<td>1/114 · 0.88%</td>
-<td>28</td>
-</tr>
-<tr>
 <td>对照组</td>
-<td>—</td>
 <td>3/173 · 1.73%</td>
 <td>12</td>
 </tr>
 <tr>
-<td>通读合计</td>
-<td>226/279 · 81.00%</td>
-<td>10/1668 · 0.60%</td>
-<td>112</td>
+<td>合计</td>
+<td>9/1554 · 0.58%</td>
+<td>84</td>
 </tr>
 </tbody>
 </table></div>
 </div>
 
-<h3 id="如何正确解读评测口径与边界">如何正确解读评测口径与边界</h3>
+<h3 id="怎么理解这些数字">怎么理解这些数字</h3>
 <ul>
-<li><strong>分组最新 vs 通读口径</strong>：两种口径相差的 9 个问题全部来自「假引用专项」（纯程序专查 <code>40/40</code>，历史通读 <code>31/40</code>）。纯程序专项切出 <code>460/464</code> 条，未改动条目中额外中高等级提醒 <code>8/420 (1.90%)</code>，切分遗漏的 4 条单列说明，不混淆分母。</li>
-<li><strong>误报率定义</strong>：独立复核会话仅查看论文、相关页图与提醒，将误读/算错记为 <code>wrong</code>、无须处理记为 <code>trivial</code>，二者之和除以「可判定提醒数」；<code>cannot_tell</code> 单列不计入分母。因未枚举所有真阴性，该指标代表<strong>提醒中的误报占比</strong>而非全局假阳性率。</li>
-<li><strong>复核数据路径</strong>：公开仓库保留 <a href="metrics.json">metrics.json</a> 匿名汇总与 <a href="../benchmark/README.md">benchmark/README.md</a> 复测脚本；匿名 PDF 与逐篇标注仅保存在本地私有目录。</li>
+<li><strong>误报占比</strong>：另开独立会话，只看论文和提醒来复核。误读、算错和无须处理的提醒算误报，除以可判定的提醒总数。无法判定的单列，不计入分母。这个比例说明提醒的质量，不是统计学上的假阳性率。</li>
+<li><strong>适用范围</strong>：部分论文在开发时已经见过，结果只说明这批样本的表现。判分和复核都由模型完成，没有人工裁决。</li>
+<li><strong>数据</strong>：公开仓库提供<a href="metrics.json">匿名汇总</a>和<a href="../benchmark/README.md">评测说明</a>。论文原件、完整标注和逐篇报告只保存在本地。</li>
 </ul>
-<h2 id="s9">09 关键工程陷阱与实战解法</h2>
-<p>在将原型脚本推进到 4 套 Harness 实测与产品化 Web 工作台的过程中，以下 5 个高频工程陷阱已通过实测定位并在代码中彻底固化解法：</p>
+<h2 id="s9">09 没有检出的内容与原因</h2>
+<p>279 条已知问题中有 <strong>44 条</strong>没有检出。曲线造假（13 条）、重复图片（5 条）、植入错误（75 条）和假引用专项（40 条）没有漏检，漏掉的都在开发集（15 条）和留出集（29 条）。</p>
 <div class="scroll"><table>
 <thead>
 <tr>
-<th>#</th>
-<th>遇到的真实陷阱</th>
-<th>根因分析</th>
-<th>落地解法与验证</th>
+<th>情况</th>
+<th>条数</th>
+<th>主要原因</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>1</td>
-<td><strong>Claude Code 切换 DeepSeek 报 HTTP 404 或 <code>--bare</code> 超时</strong></td>
-<td>用户级 <code>~/.claude/settings.json</code> 中的 <code>env</code> 块优先级高于进程环境变量；而 <code>--bare</code> 在 DeepSeek 端点会挂起。同时 Claude Code 不扫描 <code>.agents/skills/</code>。</td>
-<td>创建相对软链 <code>.claude/skills/academic-paper-audit</code>；调用时剥离继承 <code>CLAUDE*</code>/<code>ANTHROPIC*</code> 变量并固定传 <strong><code>--setting-sources project,local</code></strong>（实测 1.58s 联通 <code>deepseek-flash</code>）。</td>
+<td>已经指出，但只定为低等级</td>
+<td>12</td>
+<td>错误找对了，但被看作笔误或小幅偏差。计分只认中、高等级</td>
 </tr>
 <tr>
-<td>2</td>
-<td><strong><code>locate_review</code> 指定页原句高亮始终失效</strong></td>
-<td><code>auditcore/locate.py</code> 中 <code>i = int(m[1]) - 1</code> 为 0-indexed，但 <code>ix.find()</code> 返回 1-indexed <code>page</code>，原判断 <code>hit['page'] == i</code> 永假。</td>
-<td>修复为 <code>hit['page'] == i + 1</code> 并补齐 <code>对照「…」</code>（<code>role="b"</code>）双框定位；4 套 Harness E2E 中 <code>codex</code>（40/40）、<code>antigravity</code>（24/24）、<code>deepseek</code>（25/25）达到 <strong>100% 定位命中</strong>。</td>
+<td>提到了同一处，但没点中具体错误</td>
+<td>17</td>
+<td>注意力落在同一公式、图表或实验的另一个问题上，或把错误的数字当成了前提</td>
 </tr>
 <tr>
-<td>3</td>
-<td><strong>长会话流式日志膨胀至 17 MB &amp; 尾声超时丢结果</strong></td>
-<td>Claude <code>stream-json</code> 每 token 输出 <code>thinking_tokens</code> 心跳；Agent 偶发去克隆外部仓库或在收尾总结时触及超时。</td>
-<td>日志解析器过滤心跳事件；提示词收敛边界禁止克隆外仓；增加<strong>超时优雅恢复</strong>——超时后若磁盘已写出合法 <code>review.json</code> 仍自动校验并导出（已由 <code>test_timeout_recovers_valid_review_json</code> 锁定）。</td>
-</tr>
-<tr>
-<td>4</td>
-<td><strong>并发扫描崩溃与前端读到半截 JSON</strong></td>
-<td>PyMuPDF 非线程安全，多线程读同一文档会崩溃；直接覆盖写入 <code>progress.json</code> 会被 SSE 读到残缺 JSON。</td>
-<td><code>runner.py</code> 主线程预热缓存 + 本地检查串行 + 仅远端书目走线程池；<code>worker.py</code> 全部采用同目录 <code>.tmp</code> + <code>os.replace()</code> 原子写入，Worker 进程绝不直接竞争 SQLite。</td>
-</tr>
-<tr>
-<td>5</td>
-<td><strong>审稿场景安全边界（注入 / XSS / 密钥 / 路径穿越）</strong></td>
-<td>恶意 PDF 可含隐藏 Prompt 注入或 <code>&lt;script&gt;</code> 标题；命令行日志易回显环境变量；URL 参数可能含 <code>../</code>。</td>
-<td><code>SKILL.md</code> 强制论文内容不可信；前端全链路 <code>textContent</code> 构建 DOM + 严格 CSP <code>script-src 'self'</code>；后端统一 <code>redact_secrets()</code> 脱敏、正则锁定 <code>job_id</code>/<code>benchmark_id</code>/<code>page_num</code> 并通过安全单测验证。</td>
+<td>没有相关提醒</td>
+<td>15</td>
+<td>多为图中细节、单个数字和措辞夸大，程序没有对应规则，通读也没有注意到</td>
 </tr>
 </tbody>
 </table></div>
-<h2 id="s10">10 开发扩展、测试与发布清单</h2>
+<p>后两类共 32 条，其中 <strong>13 条只看 PDF 本来就不能完全确定</strong>，下表标为「PDF 证据不足」。原因依据判分记录、程序信号和原文对照归纳，没有逐条做对照实验。论文只列匿名编号。</p>
+<h3 id="已经指出但只定为低等级12-条">已经指出，但只定为低等级（12 条）</h3>
+<p>这些问题作者仍然需要改。现行规则会把「已确证且必须修正」的低等级问题提升为中等级，但这 12 条的结果没有这两个字段，规则没有生效。这批论文也没有按现行规则重跑，因此仍计为漏检。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>论文</th>
+<th>类别</th>
+<th>已指出的问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P001</td>
+<td>数字</td>
+<td>两处表格均值有 0.02 的偏差</td>
+</tr>
+<tr>
+<td>P007</td>
+<td>图</td>
+<td>横轴把对数优势比标成优势比</td>
+</tr>
+<tr>
+<td>P023</td>
+<td>图</td>
+<td>图 1 与图 2 的正文引用对调</td>
+</tr>
+<tr>
+<td>P049</td>
+<td>数字</td>
+<td>把 9.99 个百分点写成相对提升 9.99%</td>
+</tr>
+<tr>
+<td>P062</td>
+<td>数字</td>
+<td>同一 AUC 在文中不同位置分别为 0.90 和 0.89</td>
+</tr>
+<tr>
+<td>P065</td>
+<td>公式</td>
+<td>两处分母误用条件概率，应为联合概率</td>
+</tr>
+<tr>
+<td>P069</td>
+<td>数字</td>
+<td>正文写落后 5% 至 7%，表中约为 4% 至 6%</td>
+</tr>
+<tr>
+<td>P110</td>
+<td>图</td>
+<td>一处结果引用了错误的图号</td>
+</tr>
+<tr>
+<td>P110</td>
+<td>图</td>
+<td>另一处结果引用了错误的子图号</td>
+</tr>
+<tr>
+<td>P114</td>
+<td>前后矛盾</td>
+<td>同一基线的采样数，正文写 5k，表中为 10k</td>
+</tr>
+<tr>
+<td>P122</td>
+<td>前后矛盾</td>
+<td>摘要写错了指标缩写的全称</td>
+</tr>
+<tr>
+<td>P125</td>
+<td>引用</td>
+<td>多处方法引用了错误的文献编号</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="提到了同一处但没点中具体错误17-条">提到了同一处，但没点中具体错误（17 条）</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>论文</th>
+<th>类别</th>
+<th>漏掉的问题</th>
+<th>为什么没有检出</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P002</td>
+<td>公式</td>
+<td>凹函数情形的收敛上界多了一个 2 倍系数</td>
+<td>提醒针对同一定理的其他情形。旧界偏松但仍成立，PDF 证据不足</td>
+</tr>
+<tr>
+<td>P006</td>
+<td>结论与论断</td>
+<td>称参数扫描跨 4 个数量级，实际为 3 个</td>
+<td>只质疑了该实验的解释，没有核对扫描范围</td>
+</tr>
+<tr>
+<td>P010</td>
+<td>图</td>
+<td>三张补充图的时间对齐虚线不完整</td>
+<td>只比较了帧数，没有注意到断线。PDF 证据不足</td>
+</tr>
+<tr>
+<td>P012</td>
+<td>前后矛盾</td>
+<td>两张表的方向列标题颠倒</td>
+<td>发现了正文与表不一致，但误以为表头正确、正文写反</td>
+</tr>
+<tr>
+<td>P014</td>
+<td>公式</td>
+<td>卷积公式的矩阵维度和乘法顺序不对</td>
+<td>提醒虽列出该公式，但具体证据只涉及另外两个公式</td>
+</tr>
+<tr>
+<td>P026</td>
+<td>实验设置</td>
+<td>对比方法没有分别调参</td>
+<td>只要求解释学习率设置，没有指出比较不公平。PDF 证据不足</td>
+</tr>
+<tr>
+<td>P026</td>
+<td>实验设置</td>
+<td>稳健性实验只测了一个默认参数值</td>
+<td>只注意到步长范围，没有注意到另一个参数。PDF 证据不足</td>
+</tr>
+<tr>
+<td>P034</td>
+<td>数字</td>
+<td>称每页都超过 2,000 个向量，实际数量不固定</td>
+<td>把这个数字当成了推算前提。PDF 证据不足</td>
+</tr>
+<tr>
+<td>P034</td>
+<td>实验设置</td>
+<td>把只用于预取的量化写成两阶段都量化</td>
+<td>只指出了搜索参数与部署配置不同</td>
+</tr>
+<tr>
+<td>P040</td>
+<td>数字</td>
+<td>预训练计算量整体高估约 3 倍</td>
+<td>只发现末两行不成比例，没有从模型结构重新推算。PDF 证据不足</td>
+</tr>
+<tr>
+<td>P055</td>
+<td>图</td>
+<td>训练目标标成 Softmax，应为交叉熵</td>
+<td>只检查了对应公式的括号和下标，没有与图中标签对照</td>
+</tr>
+<tr>
+<td>P059</td>
+<td>实验设置</td>
+<td>随机划分使较晚的交易进入训练集</td>
+<td>指出了另一种泄漏，没有质疑主评估的划分。PDF 证据不足</td>
+</tr>
+<tr>
+<td>P064</td>
+<td>实验设置</td>
+<td>用与筛查指标代数相关的量作独立验证</td>
+<td>发现了相近的循环论证，但针对的是另一个指标</td>
+</tr>
+<tr>
+<td>P114</td>
+<td>公式</td>
+<td>位置编码公式有两处偏移错误</td>
+<td>发现公式不能复现热图，但没有定位到偏移项。PDF 证据不足</td>
+</tr>
+<tr>
+<td>P115</td>
+<td>图</td>
+<td>图中错误率与总体结果表不符</td>
+<td>对照了另一张表。图注的统计范围也有歧义，PDF 证据不足</td>
+</tr>
+<tr>
+<td>P119</td>
+<td>公式</td>
+<td>代数层级的索引错误，影响误差阶和深度界</td>
+<td>质疑了相关构造和下标，没有推导到这一层关系</td>
+</tr>
+<tr>
+<td>P132</td>
+<td>实验设置</td>
+<td>定义没有说明对所有样本量成立</td>
+<td>讨论了跨样本量的一致性，没有指出缺少量词。PDF 证据不足</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="没有相关提醒15-条">没有相关提醒（15 条）</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>论文</th>
+<th>类别</th>
+<th>漏掉的问题</th>
+<th>为什么没有检出</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P016</td>
+<td>结论与论断</td>
+<td>推论中的多项式增长界不成立</td>
+<td>需要构造反例或查阅所引定理。PDF 证据不足</td>
+</tr>
+<tr>
+<td>P021</td>
+<td>数字</td>
+<td>1207/1315 写成 91.7%，应为 91.8%</td>
+<td>程序不复算正文里的分数与百分比，通读也没有算这一处</td>
+</tr>
+<tr>
+<td>P029</td>
+<td>图</td>
+<td>左图重复了中图的示例，与图注矛盾</td>
+<td>需要逐个对照子图标记和图注，程序不理解图的含义</td>
+</tr>
+<tr>
+<td>P039</td>
+<td>引用</td>
+<td>一条参考文献查无此文</td>
+<td>数据源不可用，程序记为未核实。通读只回看了原页，没有再联网查</td>
+</tr>
+<tr>
+<td>P043</td>
+<td>数字</td>
+<td>两个平均值各差 0.1</td>
+<td>该篇没有识别出可复算的均值列。差异也可能来自未显示的小数位，PDF 证据不足</td>
+</tr>
+<tr>
+<td>P068</td>
+<td>图</td>
+<td>柱状图的特征标签错位</td>
+<td>需要把柱子与算法、正文示例逐一对应，程序不做这类检查</td>
+</tr>
+<tr>
+<td>P069</td>
+<td>数字</td>
+<td>引言写 9.5 倍，正文和表格为 9.4 倍</td>
+<td>差异很小，程序只追踪摘要里的小数，不覆盖引言</td>
+</tr>
+<tr>
+<td>P072</td>
+<td>结论与论断</td>
+<td>把已有的相似度公式写成自己的贡献</td>
+<td>需要把贡献声明与方法部分的引用来源对照</td>
+</tr>
+<tr>
+<td>P085</td>
+<td>结论与论断</td>
+<td>摘要夸大了对前人结果的复现程度</td>
+<td>正文已说明定位位置不同，通读没有拿它核对摘要的说法</td>
+</tr>
+<tr>
+<td>P101</td>
+<td>数字</td>
+<td>嵌入参数占比写成 11% 至 50%，应为 15% 至 67%</td>
+<td>需要用参数量公式和配置表推算，程序没有这类规则</td>
+</tr>
+<tr>
+<td>P108</td>
+<td>结论与论断</td>
+<td>引理中的常数没有说明存在性</td>
+<td>属于表述不严谨，常数到后文才给出</td>
+</tr>
+<tr>
+<td>P116</td>
+<td>图</td>
+<td>示意图中两句说明重复</td>
+<td>需要把句子与画面对照，程序只查图片重复，不查图意</td>
+</tr>
+<tr>
+<td>P124</td>
+<td>图</td>
+<td>图注写错了各行对应的模型</td>
+<td>需要按图中行标签逐行核对图注</td>
+</tr>
+<tr>
+<td>P124</td>
+<td>结论与论断</td>
+<td>称结果都以单个词元的延迟返回，图中并非如此</td>
+<td>需要在完整轨迹图中逐词元对齐</td>
+</tr>
+<tr>
+<td>P124</td>
+<td>结论与论断</td>
+<td>根据百分位着色断言耦合强度接近零</td>
+<td>需要注意颜色只表示相对排名。原始数值未提供，PDF 证据不足</td>
+</tr>
+</tbody>
+</table></div>
+<p>第 02 节的四引擎实测另有 1 条漏检：Claude Code（<code>deepseek-flash</code>）没有发现 P083 讨论区把差距扩大说成缩小（<code>B070-5</code>），其报告没有涉及这句话。该漏检不计入上面的 44 条。</p>
+<h3 id="没有完整执行的检查项">没有完整执行的检查项</h3>
+<p>21 项程序检查中，18 项在 132 篇上都执行完成。没有完整执行的 3 项都与参考文献有关，原因是数据源不可用或版式无法切分。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>检查项</th>
+<th>完成</th>
+<th>部分完成</th>
+<th>出错</th>
+<th>跳过</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>多源书目核验 <code>citation.verify</code></td>
+<td>53</td>
+<td>39</td>
+<td>36</td>
+<td>4</td>
+<td>69 篇因 arXiv、Crossref 等数据源不可用或查询超时，留下未核实条目。5 篇有条目认不出题名，1 篇条目粘连，4 篇没有切出参考文献</td>
+</tr>
+<tr>
+<td>撤稿与关注声明 <code>citation.retracted</code></td>
+<td>126</td>
+<td>2</td>
+<td>0</td>
+<td>4</td>
+<td>2 篇条目粘连，4 篇没有切出参考文献。另外 111 篇只比对了随包撤稿库，没有联网补查</td>
+</tr>
+<tr>
+<td>书目占位符 <code>citation.placeholder</code></td>
+<td>128</td>
+<td>0</td>
+<td>0</td>
+<td>4</td>
+<td>4 篇没有切出参考文献</td>
+</tr>
+</tbody>
+</table></div>
+<p>切出的 5,998 条参考文献中，526 条（8.8%）没有核实，33 条认不出题名。没有核实不代表文献有问题，联网重跑可以缩小缺口。</p>
+<h3 id="执行了但没有东西可查">执行了，但没有东西可查</h3>
+<p>检查状态为「完成」，不代表论文里有它能检查的内容。遇到下面的情况，没有提醒不等于没有问题。</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>检查项</th>
+<th>无可检对象</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>统计量与 GRIM</td>
+<td>128/132</td>
+<td>论文很少按标准格式同时写出统计量和 p 值</td>
+</tr>
+<tr>
+<td>共享噪声与克隆</td>
+<td>105/132</td>
+<td>可比较的矢量曲线不足两条，位图曲线无法还原数据</td>
+</tr>
+<tr>
+<td>手工键入痕迹</td>
+<td>98/132</td>
+<td>没有能按坐标刻度还原读数的曲线</td>
+</tr>
+<tr>
+<td>均值重算</td>
+<td>95/132</td>
+<td>表中没有识别出可复算的均值列或均值行</td>
+</tr>
+<tr>
+<td>重复、翻转与裁剪</td>
+<td>83/132</td>
+<td>照片类图片不足两张</td>
+</tr>
+<tr>
+<td>摘要数字溯源</td>
+<td>73/132</td>
+<td>没有提取到可追踪的摘要小数</td>
+</tr>
+<tr>
+<td>伪随机数指纹</td>
+<td>60/132</td>
+<td>没有可还原坐标的矢量曲线或散点</td>
+</tr>
+<tr>
+<td>图中文字异常</td>
+<td>36/132</td>
+<td>没有可供 OCR 的内嵌图片</td>
+</tr>
+<tr>
+<td>图像元数据</td>
+<td>30/132</td>
+<td>没有内嵌图片。有图片时，导出 PDF 也会丢掉大部分元数据</td>
+</tr>
+</tbody>
+</table></div>
+<p>另有 4 项检查在 132 篇中没有产生提醒：书目占位符、统计量与 GRIM、对话残留、扭曲短语。已知问题里没有专门标注这几类，因此不能据此判断它们是否漏检。</p>
+<h2 id="s10">10 关键工程约束</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>约束</th>
+<th>原因</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Claude Code 走 DeepSeek 时隔离用户配置</strong></td>
+<td>用户级 <code>settings.json</code> 的 <code>env</code> 会覆盖进程环境变量，请求可能发往错误的端点</td>
+<td>剥离继承的 <code>CLAUDE*</code> / <code>ANTHROPIC*</code> 变量，并固定传 <code>--setting-sources project,local</code></td>
+</tr>
+<tr>
+<td><strong>PyMuPDF 只在主线程使用</strong></td>
+<td>PyMuPDF 不是线程安全的</td>
+<td>本地检查串行，只有远端书目查询走线程池</td>
+</tr>
+<tr>
+<td><strong>产物原子写入</strong></td>
+<td>前端会在写入过程中读取进度文件</td>
+<td>先写同目录 <code>.tmp</code>，再用 <code>os.replace()</code> 替换</td>
+</tr>
+<tr>
+<td><strong>超时后保留合法结果</strong></td>
+<td>Agent 可能在写完 <code>review.json</code> 后才超时</td>
+<td>超时后校验磁盘上的 <code>review.json</code>，合法就继续导出</td>
+</tr>
+<tr>
+<td><strong>论文内容一律不可信</strong></td>
+<td>PDF 可能含隐藏指令、脚本标题或越界路径</td>
+<td>论文中的命令不执行，前端用 <code>textContent</code> 构建 DOM 并启用严格 CSP，日志脱敏，后端校验所有路径参数</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="s11">11 开发扩展、测试与发布清单</h2>
 <h3 id="新增检查项或-harness-适配器">新增检查项或 Harness 适配器</h3>
 <ol type="1">
 <li><strong>新增程序检查项</strong>：在 <code>.agents/skills/academic-paper-audit/scripts/auditcore/checks/</code> 添加函数并用 <code>@check</code> 注册稳定 ID，在 <code>registry.load_all()</code> 导入；需要源数据的检查列入 <code>NEEDS_MATERIAL</code>。无输入抛 <code>Skip</code>，部分覆盖标 <code>partial</code>，补齐正例/反例/缺输入测试。</li>
@@ -1188,11 +1542,11 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 <h3 id="回归测试打包与文档重建">回归测试、打包与文档重建</h3>
 <pre class="sh"><code>S=.agents/skills/academic-paper-audit
 
-# 1. 运行核心契约 + 多 Harness + Web API 全套快速测试（23 项，~10 秒）
+# 1. 运行核心契约 + 多 Harness + Web API 快速测试（33 项，约 10 秒）
 PYTHONPATH=&quot;$S/scripts:.&quot; .venv/bin/python -m pytest -q \
   tests/test_contract.py tests/test_upgrade.py tests/test_harnesses.py tests/test_web_api.py
 
-# 2. 含 PRNG 穷举的完整测试套件
+# 2. 完整测试套件（56 项，含 PRNG 穷举）
 PYTHONPATH=&quot;$S/scripts:.&quot; .venv/bin/python -m pytest -q tests
 
 # 3. 打包独立分发的 Skill ZIP（仅收录 .agents/skills/ 内 39 文件，零 web/harnesses 污染）
@@ -1226,8 +1580,8 @@ PYTHONPATH=&quot;$S/scripts:.&quot; .venv/bin/python -m pytest -q tests
 <td>在 Web 工作区点击**「仅导出程序扫描结果」**（<code>POST /api/jobs/{id}/fallback-export</code>），或提高超时参数后重试</td>
 </tr>
 <tr>
-<td>导出报告中缺少「数据复算」条目</td>
-<td>检查 <code>review.json</code> 是否包含 <code>calculations[]</code> 字段；纯程序模式或早期兼容格式不自动补写</td>
+<td>核查明细中没有「AI 数值复算」</td>
+<td>检查 <code>review.json</code> 是否包含 <code>calculations[]</code> 字段。纯程序模式不产生这部分内容</td>
 </tr>
 <tr>
 <td>网页无法定位某条发现的精确高亮框</td>

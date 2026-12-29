@@ -1,6 +1,6 @@
 # Benchmark · 132 篇论文
 
-公开仓库包含[匿名统计](../docs/metrics.json)、[评审提示词](review.txt)、[判分提示词](grade.txt)、[独立复核提示词](verify.txt)、复测编号和[评测脚本](tools/)。论文原件、标注答案、编号映射、逐篇报告和日志保留在本地。克隆后可以按[快速开始](../README.md#快速开始)运行合成 PDF，也可以在仓库根目录运行 `python benchmark/tools/summary.py`，离线核对下表的汇总计算。
+公开仓库包含[匿名统计](../docs/metrics.json)、[评审提示词](review.txt)、[判分提示词](grade.txt)、[独立复核提示词](verify.txt)、复测编号和[评测脚本](tools/)。论文原件、完整标注、编号映射、逐篇报告和日志保留在本地。漏检条目的匿名简述和原因见[开发文档](../docs/开发文档.md)第 09 节。克隆后可以按[快速开始](../README.md#快速开始)运行合成 PDF，也可以在仓库根目录运行 `python benchmark/tools/summary.py`，离线核对下表的汇总计算。
 
 ## 最新结果
 

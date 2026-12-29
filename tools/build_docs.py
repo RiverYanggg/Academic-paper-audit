@@ -3,6 +3,7 @@ import html
 import json
 import re
 import subprocess
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,15 +32,16 @@ def summary():
     combined = total(groups.values())
     rows = []
     for key in order + ['合计']:
-        count, n, old, bare, current = groups.get(key, combined)
-        rows.append([key, count, ratio(old, n), ratio(bare, n), ratio(current, n)])
-    yield table(['组别', '篇数', '历史 Preflight', '裸 Codex', '分组最新'], rows)
-    yield '### 按问题类别查看漏检'
+        count, n, _, _, current = groups.get(key, combined)
+        rows.append([key, count, n or '—', ratio(current, n), n - current if n else '—'])
+    yield table(['组别', '篇数', '已知问题', '检出', '未检出'], rows)
+    yield '对照组没有已知问题，只用来观察误报。'
+    yield '### 按问题类别'
     rows = []
-    for k, (n, old, bare, now) in sorted(data['types'].items(), key=lambda t: t[1][3] - t[1][0]):
-        rows.append([k, n, old, bare, ratio(now, n), n - now])
-    yield table(['类别', '标注', '历史检出', '裸模型检出', '最新检出', '漏检'], rows)
-    yield '### 纯程序假引用专项'
+    for k, (n, _, _, now) in sorted(data['types'].items(), key=lambda t: t[1][3] - t[1][0]):
+        rows.append([k, n, ratio(now, n), n - now])
+    yield table(['类别', '已知问题', '检出', '未检出'], rows)
+    yield '### 假引用专项'
     kinds = {'nonexistent': '虚构文献', 'fake_authors': '虚构作者', 'altered_title': '篡改题名', 'wrong_id': '编号错配'}
     rows = []
     for k, name in kinds.items():
@@ -48,19 +50,25 @@ def summary():
     rows.append(['合计', *total([r[1:] for r in rows])])
     yield table(['类型', '检出', 'BLOCKER', 'MEDIUM'], rows)
     parsed, size, hits, extra, low, *_ = data['references']
-    yield (f'切出 {parsed}/{size} 条。未改动且已切出的书目中，额外中高等级提醒占 {ratio(extra, parsed - hits)}，'
-           f'另有 {low} 条低等级提醒。额外提醒尚未逐一确认是否有误，不能并入 Agent 的误报分子。')
-    yield '### 通读结果与可判定提醒'
-    a, b = (data['non_special'][x] for x in ['基线', 'Skill'])
+    yield (f'程序从 {size} 条参考文献中切出 {parsed} 条，植入的 {hits} 条全部检出。未改动的条目中，'
+           f'{ratio(extra, parsed - hits)} 触发了中、高等级提醒，另有 {low} 条低等级提醒。这些额外提醒尚未逐一确认是否属实。')
+    yield '### 提醒的误报情况'
+    hits_a, fp_a, judged_a, unknown_a = data['non_special']['Skill']
     n = combined[1] - groups['假引用专项'][1]
-    yield (f'排除专项的 122 篇，裸 Codex 检出 {ratio(a[0], n)}，Skill 通读检出 {ratio(b[0], n)}。'
-           f'可判定提醒中的误报占比分别为 {ratio(a[1], a[2])} 和 {ratio(b[1], b[2])}。'
-           f'无法判定的提醒由 {a[3]} 条增至 {b[3]} 条，不能断言真实误报率下降。')
+    yield f'以下为 Agent 通读的 122 篇，不含假引用专项。通读检出 {ratio(hits_a, n)}。'
     rows = []
-    for k in order + ['通读合计']:
-        _, n_g, hits_g, fp, judged, unknown = data['reviews'].get(k, total(data['reviews'].values()))
-        rows.append([k, ratio(hits_g, n_g), ratio(fp, judged), unknown])
-    yield table(['组别', '通读检出', '误报 / 可判定提醒', '无法判定'], rows)
+    for k in [k for k in order if k != '假引用专项']:
+        _, _, _, fp, judged, unknown = data['reviews'][k]
+        rows.append([k, ratio(fp, judged), unknown])
+    rows.append(['合计', ratio(fp_a, judged_a), unknown_a])
+    yield table(['组别', '误报 / 可判定提醒', '无法判定'], rows)
+
+
+def check_misses():
+    """The hand-written miss list must agree with the aggregate snapshot."""
+    listed = Counter(re.findall(r'^\| P\d{3} \| ([^|]+?) \|', md.split('## 09 ')[1].split('\n## ')[0], re.M))
+    expected = {k: v[0] - v[3] for k, v in data['types'].items() if v[0] > v[3]}
+    assert listed == expected, f'miss list {dict(listed)} != metrics {expected}'
 
 
 arch_md = '''```mermaid
@@ -99,6 +107,7 @@ flowchart TD
     E --> O["离线导出 (Markdown / JSON / HTML / Print-PDF)"]
 ```'''
 
+check_misses()
 replacements = [
     ('ARCH', arch_md),
     ('FLOW', flow_md),
