@@ -11,8 +11,23 @@ description: 对科研论文 PDF 开展投稿前可信度核查，复算数据�
 
 主动接管缺口。程序不可用、error、partial、skipped、零提取、未解析条目和低置信线索都需按风险复查。表格回看跨栏、脚注和单位再独立计算。扫描页改用原图或 OCR。引文从原页重建条目，按标题、作者、标识符交叉确认，查询失败不等于文献不存在。曲线可重新提取矢量坐标或用源数据复算，栅格或点数不足时只能报告可见现象，不凭观感确证随机种子。说明实际采取的补查、仍无法验证的范围和所需材料，不能把失败算作通过。
 
-合并重复项，给出页码、图表或文献编号、证据与复算、合理解释和建议。便于高亮可在证据末行加 原文「逐字短句」。按调用方格式返回。需要产品文件时按 review.schema.json 输出 review.json，运行 python scripts/export.py paper.pdf signals.json review.json out。若整个扫描失败，第二个参数传 -。
+合并重复项，给出页码、图表或文献编号、证据与复算、合理解释和建议。每条问题用 anchors 标出证据位置，程序据此在 PDF 上画框，见“标注位置”。按调用方格式返回。需要产品文件时按 review.schema.json 输出 review.json，运行 python scripts/export.py paper.pdf signals.json review.json out。若整个扫描失败，第二个参数传 -。
 
+
+## 标注位置
+
+先取得带行编号的全文：`python scripts/anchors.py lines paper.pdf paper_lines.txt`（若调用方已给出该文件则直接用）。每行形如 `[p2-L062] 86.4`。论文自带的行号已剔除，不要引用它们，也不要自行推算编号或坐标。
+
+issues 的每一项填写 anchors，每个独立的证据位置一项（通常 1 到 4 项）：
+
+- `role`：`evidence` 是问题所在，`contrast` 是与之矛盾或用来对照的地方。
+- `line_ids`：证据所在的行编号，只列必要的行。句子换行、跨栏、跨页时按顺序列出各行。
+- `quote`：从这些行逐字复制的连续原文，不改写、不翻译、不用省略号，行尾断开的单词可以合并。引能说明问题的完整句子或分句，跨行就把相关行都列进 line_ids，不要停在换行处。表格引具体单元格，不引整张表。
+- `focus`：quote 中最关键的最短片段，例如算错的数字、写反的符号。
+
+例：`{"role":"evidence","line_ids":["p2-L062"],"quote":"86.4","focus":"86.4"}`。图像、曲线问题锚定图题，并在 location 写明图号。缺少某项声明这类没有对应原文的问题可以留空。calculations 中不符或存疑的条目也尽量带 anchors。
+
+写完 review.json 后运行 `python scripts/anchors.py check paper.pdf review.json`，按提示修正，直到 problems 为 0，或剩下的确实没有对应原文。
 
 ## 完整性与优先级
 

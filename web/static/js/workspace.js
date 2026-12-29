@@ -87,18 +87,20 @@ export async function workspaceView(jobId, initialTab = 'issues') {
 
   const viewer = createViewer(jobId, {
     onModeChange: m => { mobileMode = m; body.dataset.m = m; paintMobileSwitch(); },
-    onPickFinding: fp => {
+    onPickFinding: (fp, li = 0) => {
       mobileMode = 'side';
       body.dataset.m = 'side';
       paintMobileSwitch();
       if (['queued', 'running'].includes(D?.job?.state)) {
         viewer.setSelected(fp, true);
+        viewer.markActive(fp, li);
         runningCtrl.highlightLive(fp);
         return;
       }
       if (tab !== 'issues') switchTab('issues');
       findingsPanel.revealForFinding(fp);
       viewer.setSelected(fp, true);
+      viewer.markActive(fp, li);
     },
     onStepFinding: delta => {
       if (tab !== 'issues') switchTab('issues');
@@ -556,7 +558,7 @@ export async function workspaceView(jobId, initialTab = 'issues') {
       if (dead) return;
       D = next;
       viewer.setPages(D.progress?.pages || []);
-      viewer.setFindings(D.findings || D.live || [], findingsPanel.getSelected());
+      viewer.setFindings(D.findings || D.live || [], findingsPanel.getSelected(), [...(D.verify_items || []), ...(D.ai_excluded || [])]);
       syncHeader();
       syncSide();
       if (['queued', 'running'].includes(D.job?.state)) {

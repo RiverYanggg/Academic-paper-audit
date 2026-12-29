@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from contextlib import asynccontextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -37,11 +38,13 @@ from .config import (
     resolve_python,
 )
 from . import attest
+from .cards import _calc_key, _calc_page, _vfp, ref_key
 from .db import DB
 from .exporters import export_html, export_json, export_markdown
 from .worker import (
     atomic_write_json,
     enrich_locate_file,
+    ensure_locate,
     render_page_images,
     run_program_export,
 )
@@ -271,18 +274,6 @@ def _ai_excluded(
     return restored, excluded
 
 
-def _vfp(key: str, prefix: str = "v") -> str:
-    return prefix + hashlib.sha1(key.encode("utf-8")).hexdigest()[:15]
-
-
-def _calc_page(c: dict[str, Any]) -> int | None:
-    return int(c["page"]) if str(c.get("page") or "").isdigit() and int(c["page"]) > 0 else None
-
-
-def _calc_key(c: dict[str, Any]) -> str:
-    return f"calc|{str(c.get('target') or '').strip() or 'AI 复算项'}|{_calc_page(c)}"
-
-
 _NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
@@ -315,9 +306,11 @@ def _calc_mismatch_findings(
     calculations: list[Any],
     findings: list[dict[str, Any]],
     triage_map: dict[str, dict[str, Any]],
+    locate_map: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any] | None]]:
     """Every AI recalculation marked 不符 must appear in 问题清单. Mismatches the AI did not also write up as an
     issue become findings of their own. Also returns, per calculation, the card it links to (or None)."""
+    locate_map = locate_map or {}
     extra: list[dict[str, Any]] = []
     links: list[dict[str, Any] | None] = []
     for c in calculations or []:
@@ -347,7 +340,7 @@ def _calc_mismatch_findings(
                  "evidence": ev, "location": f"p.{page}" if page else "", "action": str(c.get("action") or "").strip()
                  or "核对该处数字与计算过程，修正数值或表述。", "benign": "AI 的复算可能误读了表格或口径；请对照原始数据确认。",
                  "confidence": 0.7, "data": {"source": "agent", "certainty": "likely"}},
-                "logic.agent", "AI 数值复算", [], triage_map.get(fp))
+                "logic.agent", "AI 数值复算", locate_map.get(fp) or [], triage_map.get(fp))
             row["page"] = page
             row["calc_only"] = True
             extra.append(row)
@@ -359,10 +352,12 @@ def _verify_items(
     checks: list[dict[str, Any]],
     calculations: list[Any],
     triage_map: dict[str, dict[str, Any]],
+    locate_map: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Things the program/AI could not settle, one card each (需你核实): AI recalculations marked uncertain and
     references whose existence or identifier could not be checked online. Shaped like findings so the same card,
     locate and triage machinery applies; fingerprints are derived from content so triage survives a reload."""
+    locate_map = locate_map or {}
     out: list[dict[str, Any]] = []
 
     def add(key: str, row: dict[str, Any]) -> None:
@@ -371,7 +366,7 @@ def _verify_items(
         out.append({
             "fingerprint": fp, "kind": "verify", "severity": "INFO", "severity_zh": "待核实",
             "confidence": 0.5, "repro": "", "source": "program", "certainty": "uncertain", "impact": None,
-            "requires_correction": False, "locate": [],
+            "requires_correction": False, "locate": locate_map.get(fp) or [],
             "triage": {"status": tr.get("status", "open"), "note": tr.get("note", ""), "updated": tr.get("updated"), "ts": tr.get("updated")},
             **row,
         })
@@ -412,7 +407,7 @@ def _verify_items(
                 title = f"arXiv 编号未核对：{short}"
                 ev = f"{raw}\n\n文献本身已在其他数据库找到，但 arXiv 当时没有响应，编号 {r.get('arxiv') or ''} 是否指向这篇论文没有核对。"
                 act = "打开 arxiv.org 上该编号的页面，确认题名与作者一致。"
-            add(f"ref|{kind}|{label}|{raw[:120]}", {
+            add(ref_key(kind, label, raw), {
                 "verify_type": "ref", "check": "citation.verify", "check_name": (cit or {}).get("name", "citation.verify"),
                 "category": "citation", "title": title, "evidence": ev, "location": loc,
                 "page": int(m.group(1)) if m else None, "benign": "", "action": act,
@@ -467,6 +462,15 @@ def _build_findings_and_checks(
 
     findings_out.sort(key=lambda x: (SEV_RANK.get(x["severity"], 9), x["page"] or 9999, x["title"]))
     return findings_out, checks_out, agent_meta
+
+
+@lru_cache(maxsize=4)
+def _text_map(path: str, mtime_ns: int, size: int) -> Any:
+    """Traceable text layer of a job's PDF; the search bar queries it on every keystroke."""
+    from auditcore.context import Paper
+    from auditcore.textmap import TextMap
+
+    return TextMap(Paper(pdf=Path(path)).doc)
 
 
 def create_app(
@@ -777,7 +781,7 @@ def create_app(
         rep = _read_json(jdir / "report.json")
         if rep and isinstance(rep.get("checks"), list):
             rep = {**rep, "checks": [c for c in rep["checks"] if c.get("check") not in RETIRED_CHECKS]}
-        loc = _read_json(jdir / "locate.json", {}) or {}
+        loc = ensure_locate(jdir, rep) if rep else _read_json(jdir / "locate.json", {}) or {}
         live = _read_json(jdir / "live.json", []) or []
         pg = _read_json(jdir / "progress.json") or {
             "stage": row["stage"],
@@ -799,10 +803,10 @@ def create_app(
             [agent_meta["fallback"], agent_meta["limitations"], agent_meta["summary"]])
         if restored:
             findings = sorted(findings + restored, key=lambda x: (SEV_RANK.get(x["severity"], 9), x["page"] or 9999, x["title"]))
-        calc_extra, calc_links = _calc_mismatch_findings(agent_meta["calculations"], findings, triage_raw) if rep else ([], [])
+        calc_extra, calc_links = _calc_mismatch_findings(agent_meta["calculations"], findings, triage_raw, loc) if rep else ([], [])
         if calc_extra:
             findings = sorted(findings + calc_extra, key=lambda x: (SEV_RANK.get(x["severity"], 9), x["page"] or 9999, x["title"]))
-        verify = _verify_items(checks, agent_meta["calculations"], triage_raw) if rep else []
+        verify = _verify_items(checks, agent_meta["calculations"], triage_raw, loc) if rep else []
 
         # Normalize live items so frontend can render them identically to final findings
         live_norm = []
@@ -950,7 +954,7 @@ def create_app(
             now = time.time()
 
             if precomputed_dir is not None:
-                for fname in ("report.json", "locate.json", "live.json", "progress.json", "signals.json", "review.json"):
+                for fname in ("report.json", "locate.json", "locate_meta.json", "live.json", "progress.json", "signals.json", "review.json"):
                     src_f = precomputed_dir / fname
                     if src_f.is_file():
                         shutil.copyfile(src_f, jdir / fname)
@@ -1137,7 +1141,7 @@ def create_app(
         model = str(b["model"]).strip()[:120] if "model" in b and b["model"] is not None else row["model"]
         online = _as_bool(b["online"], default=bool(row["online"])) if "online" in b else bool(row["online"])
 
-        for fname in ("report.json", "live.json", "locate.json", "review.json", "error.txt", "result.json", "worker.log"):
+        for fname in ("report.json", "live.json", "locate.json", "locate_meta.json", "review.json", "paper_lines.txt", "error.txt", "result.json", "worker.log"):
             (jdir / fname).unlink(missing_ok=True)
         db.update_job(
             job_id,
@@ -1306,43 +1310,17 @@ def create_app(
         pdf = jdir / "paper.pdf"
         if not q or not pdf.is_file():
             return {"q": q, "hits": [], "truncated": False}
-        import pymupdf
-
+        st = pdf.stat()
+        text = _text_map(str(pdf), st.st_mtime_ns, st.st_size)
+        spans, truncated = text.search(q)
         hits: list[dict[str, Any]] = []
-        truncated = False
-        with pymupdf.open(str(pdf)) as doc:
-            for pno, page in enumerate(doc):
-                if pno >= MAX_PDF_PAGES:
-                    break
-                found = page.search_for(q)
-                if not found:
-                    continue
-                W, H = page.rect.width or 1, page.rect.height or 1
-                rot = page.rotation_matrix
-                words = page.get_text("words")           # (x0, y0, x1, y1, text, block, line, word)
-                lines: dict[tuple[int, int], list] = {}
-                for w in words:
-                    lines.setdefault((w[5], w[6]), []).append(w)
-                for r in found:
-                    rr = r * rot
-                    # snippet from the PDF's own line structure (stays inside the column), plus its neighbours
-                    hit = [k for k, ws in lines.items() if any(pymupdf.Rect(w[:4]).intersects(r) for w in ws)]
-                    keys = sorted({(b, ln + d) for b, ln in hit for d in (-1, 0, 1)} & lines.keys())
-                    text = " ".join(w[4] for k in keys for w in sorted(lines[k], key=lambda w: w[7]))
-                    text = re.sub(r"\s+", " ", text).strip()
-                    i = text.lower().find(q.lower())
-                    snip = text[max(0, i - 50): i + len(q) + 50] if i >= 0 else text[:110]
-                    hits.append({
-                        "page": pno + 1,
-                        "rect": [round(max(0, rr.x0 / W), 5), round(max(0, rr.y0 / H), 5),
-                                 round(min(1, rr.x1 / W), 5), round(min(1, rr.y1 / H), 5)],
-                        "snippet": snip,
-                    })
-                    if len(hits) >= 500:
-                        truncated = True
-                        break
-                if truncated:
-                    break
+        for a, b in spans:
+            first, last = text.lines[text.chars[a][1]], text.lines[text.chars[b - 1][1]]
+            before = text.text([(max(first.a, a - 60), a)])
+            after = text.text([(b, min(last.b, b + 60))])
+            snippet = re.sub(r"\s+", " ", f"{before} {text.text([(a, b)])} {after}").strip()
+            for page, rects in text.rects([(a, b)])[:1]:
+                hits.append({"page": page + 1, "rect": rects[0], "rects": rects, "snippet": snippet})
         return {"q": q, "hits": hits, "truncated": truncated}
 
     @app.get("/api/jobs/{job_id}/paper.pdf")

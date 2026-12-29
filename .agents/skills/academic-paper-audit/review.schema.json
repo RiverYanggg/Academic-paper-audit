@@ -59,6 +59,41 @@
           },
           "requires_correction": {
             "type": "boolean"
+          },
+          "anchors": {
+            "type": "array",
+            "description": "每个独立证据位置一项，供程序在 PDF 上精确画框",
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "evidence",
+                    "contrast"
+                  ]
+                },
+                "line_ids": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^p\\d+-L\\d+$"
+                  }
+                },
+                "quote": {
+                  "type": "string"
+                },
+                "focus": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "role",
+                "line_ids",
+                "quote"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -106,11 +141,25 @@
               },
               "status": {
                 "type": "string",
-                "enum": ["consistent", "mismatch", "uncertain"]
+                "enum": [
+                  "consistent",
+                  "mismatch",
+                  "uncertain"
+                ]
               },
               "kind": {
                 "type": "string",
-                "enum": ["mean", "sum", "ratio", "delta", "bold", "formula", "curve", "symbol", "numeric"]
+                "enum": [
+                  "mean",
+                  "sum",
+                  "ratio",
+                  "delta",
+                  "bold",
+                  "formula",
+                  "curve",
+                  "symbol",
+                  "numeric"
+                ]
               },
               "printed": {
                 "type": "string"
@@ -126,9 +175,48 @@
               },
               "action": {
                 "type": "string"
+              },
+              "anchors": {
+                "type": "array",
+                "description": "每个独立证据位置一项，供程序在 PDF 上精确画框",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "evidence",
+                        "contrast"
+                      ]
+                    },
+                    "line_ids": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^p\\d+-L\\d+$"
+                      }
+                    },
+                    "quote": {
+                      "type": "string"
+                    },
+                    "focus": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "role",
+                    "line_ids",
+                    "quote"
+                  ],
+                  "additionalProperties": false
+                }
               }
             },
-            "required": ["target", "status", "detail"],
+            "required": [
+              "target",
+              "status",
+              "detail"
+            ],
             "additionalProperties": false
           }
         ]

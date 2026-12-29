@@ -6,7 +6,15 @@ from auditcore.gate import report_digest
 from auditcore.context import Project,Paper
 from auditcore.registry import load_all,in_scope
 from auditcore.models import Finding,Severity,CheckResult
-from auditcore.locate import Index,locate_review as locate
+from auditcore.locate import VERSION as LOCATE_VERSION,Index,locate
+
+def with_quotes(x):
+    """锚点里的逐字引文写进证据末尾，报告、导出件和网页看到的是同一句原文。"""
+    ev=x['evidence'].rstrip()
+    for a in x.get('anchors') or []:
+        q=' '.join(str(a.get('quote') or '').split())
+        if q and q not in ' '.join(ev.split()):ev+=f"\n{'对照' if a.get('role')=='contrast' else '原文'}「{q}」"
+    return ev
 
 def export(pdf,signals,review,out,pages=False,*,llm=None,harness=None):
     out.mkdir(exist_ok=True,parents=True)
@@ -49,7 +57,7 @@ def export(pdf,signals,review,out,pages=False,*,llm=None,harness=None):
         if k not in checks:k='logic.agent'
         loc=x['location']
         if x['page']>0 and f"p.{x['page']}" not in loc:loc=f"p.{x['page']} "+loc
-        f=Finding(k,Severity[x['severity']],x['title'],x['evidence'],loc,x.get('benign',''),x.get('action',''),data={'source':'agent',**{key:x[key] for key in ('certainty','impact','requires_correction') if key in x}})
+        f=Finding(k,Severity[x['severity']],x['title'],with_quotes(x),loc,x.get('benign',''),x.get('action',''),data={'source':'agent',**{key:x[key] for key in ('certainty','impact','requires_correction','anchors') if x.get(key) not in (None,[])}})
         if f.fingerprint in seen:f.key=loc+'|'+f.title+'|'+f.evidence
         if f.fingerprint in seen:raise ValueError('duplicate')
         seen.add(f.fingerprint)
@@ -60,7 +68,7 @@ def export(pdf,signals,review,out,pages=False,*,llm=None,harness=None):
     boxes={}; live=[]
     for c in rep['checks']:
         for f in c['findings']:
-            try:b=locate(ix,f) or locate(ix,dict(f,check='logic.agent'))
+            try:b=locate(ix,f)
             except Exception:b=[]
             boxes[f['fingerprint']]=b
             if Severity[f['severity']]>=2:live.append(dict(f,locate=b))
@@ -71,7 +79,7 @@ def export(pdf,signals,review,out,pages=False,*,llm=None,harness=None):
             z=min(2,1500/q.rect.width)
             import pymupdf
             q.get_pixmap(matrix=pymupdf.Matrix(z,z)).save(str(out/f'p{j}.jpg'),jpg_quality=82)
-    save('locate',boxes);save('live',live);save('report',rep)
+    save('locate',boxes);save('locate_meta',{'version':LOCATE_VERSION});save('live',live);save('report',rep)
     save('progress',dict(started=signals.get('started',time.time()),finished=time.time(),pages=dims,steps=[dict(id=c.check,name=c.name,state=c.status,n=sum(f.severity>=2 for f in c.findings)) for c in list(checks.values())[:-1]],agent=dict(state=agent.status,items={},viewed=review.get('viewed',0),act='',seconds=agent.seconds)))
     return rep
 if __name__=='__main__':

@@ -183,7 +183,7 @@ PYTHONPATH="$S/scripts:." .venv/bin/python -m pytest -q tests
 .venv/bin/python tools/package.py
 ```
 
-安装包 `academic-paper-audit.zip` 为本地生成产物，只包含 `.agents/skills/academic-paper-audit/`（39 个文件），不会混入 `web/`、`harnesses/` 或本地评测数据。安装到其他项目时在目标仓库根目录解压并保留隐藏目录 `.agents`（若使用 Claude Code，建议同时保留或建立 `.claude/skills/academic-paper-audit` 软链接）。
+安装包 `academic-paper-audit.zip` 为本地生成产物，只包含 `.agents/skills/academic-paper-audit/`（41 个文件），不会混入 `web/`、`harnesses/` 或本地评测数据。安装到其他项目时在目标仓库根目录解压并保留隐藏目录 `.agents`（若使用 Claude Code，建议同时保留或建立 `.claude/skills/academic-paper-audit` 软链接）。
 
 ## 文档导航
 

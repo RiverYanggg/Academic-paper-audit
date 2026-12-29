@@ -320,11 +320,30 @@ export function createFindingsPanel(actions) {
     const evEl = renderEvidence(f.evidence, onPage, { foldLong: true });
 
     // Extra location chips only when a finding spans several places (single location = click card)
-    const locs = (f.locate || []).slice(0, 4);
-    const locRow = locs.length > 1 && h('div.iss-locs',
+    const locs = (f.locate || []).slice(0, 10);
+    const locName = l => (l.cont ? '接上' : l.role === 'fig' ? '图表' : l.role === 'b' ? '对照' : '原文');
+    const locRow = (locs.length > 1 || (locs[0] && locs[0].conf === 'approx')) && h('div.iss-locs',
       h('span.faint.xs', '原文位置'),
-      locs.map((l, li) => h('button.loc-chip', { type: 'button', onclick: () => actions.locateAt(f, li) },
-        `p.${l.page} ${l.role === 'fig' ? '图表' : l.role === 'b' ? '对照' : '原文'}`)));
+      locs.map((l, li) => h('button.loc-chip' + (l.conf ? `.c-${l.conf}` : ''), {
+        type: 'button',
+        title: l.text ? `“${l.text.slice(0, 160)}”` : '',
+        dataset: { li },
+        onclick: () => actions.locateAt(f, li),
+      }, `p.${l.page} ${locName(l)}${l.conf === 'approx' ? '（近似）' : l.conf === 'region' && l.role !== 'fig' ? '（范围）' : ''}`)));
+
+    // Each quoted passage jumps to its own position
+    const squash = t => String(t || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    evEl.querySelectorAll?.('.ev-quote, .ev-ref').forEach(el => {
+      const body = squash(el.lastElementChild?.textContent);
+      const li = body ? locs.findIndex(l => l.text && !l.cont && (squash(l.text).startsWith(body.slice(0, 60)) || body.startsWith(squash(l.text).slice(0, 60)))) : -1;
+      if (li < 0) return;
+      el.classList.add('jump');
+      el.title = `在 PDF 中定位（p.${locs[li].page}）`;
+      el.addEventListener('click', e => {
+        if (e.target.closest('.plink') || String(window.getSelection?.() || '')) return;
+        actions.locateAt(f, li);
+      });
+    });
 
     const benign = (f.benign || f.repro) && h('details.iss-more',
       h('summary', '可能的合理解释'),

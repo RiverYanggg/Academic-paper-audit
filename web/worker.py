@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import signal
 import sys
 import threading
@@ -44,43 +43,11 @@ def append_log(log_path: Path, line: str) -> None:
 
 
 def safe_locate_finding(ix: Any, finding: dict[str, Any]) -> list[dict[str, Any]]:
-    """Locate a finding on PDF pages, fixing auditcore.locate_review's 1-indexed page bug."""
-    from auditcore.locate import _n, locate, locate_review
+    """Locate a finding on PDF pages; a failure means no box, never a broken job."""
+    from auditcore.locate import locate
 
-    loc = str(finding.get("location") or "")
-    ev = str(finding.get("evidence") or "")
-    out: list[dict[str, Any]] = []
-
-    m = re.search(r"p\.(\d+)", loc)
-    if m:
-        idx0 = int(m.group(1)) - 1
-        if 0 <= idx0 < len(ix.pages):
-            for tag, num in re.findall(r"(?i)(图|表|\bfig(?:ure)?\.?|\btable)\s*([A-Z]?\d+(?:\.\d+)?)", loc):
-                kind = "Table" if tag.lower() in ("表", "table") else "Figure"
-                box = ix.graphic(idx0, kind, num)
-                if box and box not in out:
-                    out.append(box)
-            # Match explicit 原文「…」 / 对照「…」 first
-            for q_idx, q in enumerate(re.findall(r"(?:原文|对照)「(.+?)」(?=\n|$)", ev, re.S)):
-                hit = ix.find(q, idx0 if q_idx == 0 else None)
-                if hit:
-                    item = {**hit, "role": "ab"[min(q_idx, 1)]}
-                    if item not in out:
-                        out.append(item)
-            # Fallback to general quoted phrases on the stated page (fixing hit['page'] == idx0 + 1)
-            if not any(o.get("role") in ("a", "b") for o in out):
-                page_txt = ix.pages[idx0][0]
-                for quote in re.findall(r"[「“\"《]([^」”\"》\n]{8,200})[」”\"》]", ev):
-                    qn = _n(quote)
-                    if len(qn) >= 8 and page_txt.count(qn) >= 1:
-                        hit = ix.find(quote, idx0)
-                        if hit and hit["page"] == idx0 + 1:
-                            out.append({**hit, "role": "a"})
-                            break
-    if out:
-        return out
     try:
-        return locate_review(ix, finding) or locate(ix, dict(finding, check="logic.agent")) or []
+        return locate(ix, finding)
     except Exception:
         return []
 
@@ -109,34 +76,52 @@ def render_page_images(pdf_path: Path, out_dir: Path, progress_cb=None) -> list[
 
 
 def enrich_locate_file(pdf_path: Path, out_dir: Path, report_data: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
-    """Recompute/fill missing locate bounding boxes with safe_locate_finding."""
+    """Write locate.json for every card shown beside the PDF. Boxes from the current locator are kept;
+    those from an older version are recomputed, so existing jobs benefit from locator fixes."""
     from auditcore.context import Paper
-    from auditcore.locate import Index
+    from auditcore.locate import VERSION, Index
 
-    loc_path = out_dir / "locate.json"
-    existing: dict[str, list[dict[str, Any]]] = {}
-    if loc_path.is_file():
+    from .cards import positionable_cards
+
+    def read(name: str) -> Any:
         try:
-            existing = json.loads(loc_path.read_text(encoding="utf-8"))
-        except Exception:
-            existing = {}
+            return json.loads((out_dir / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
 
-    paper = Paper(pdf=pdf_path.resolve())
-    ix = Index(paper)
+    existing = read("locate.json") if (read("locate_meta.json") or {}).get("version") == VERSION else {}
+    ix = Index(Paper(pdf=pdf_path.resolve()))
     updated: dict[str, list[dict[str, Any]]] = {}
-    for chk in report_data.get("checks", []):
-        for f in chk.get("findings", []):
-            fp = f["fingerprint"]
-            rects = existing.get(fp)
-            if not rects:
-                try:
-                    rects = safe_locate_finding(ix, f)
-                except Exception:
-                    rects = []
-            updated[fp] = rects or []
+    items = [(f["fingerprint"], f) for chk in report_data.get("checks", []) for f in chk.get("findings", [])]
+    for fp, f in items + positionable_cards(report_data, read("signals.json")):
+        if fp not in updated:
+            updated[fp] = existing.get(fp) or safe_locate_finding(ix, f)
 
-    atomic_write_json(loc_path, updated)
+    atomic_write_json(out_dir / "locate.json", updated)
+    atomic_write_json(out_dir / "locate_meta.json", {"version": VERSION})
     return updated
+
+
+_ENRICH_LOCK = threading.Lock()
+
+
+def ensure_locate(job_dir: Path, report_data: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """locate.json of a finished job, recomputed once if an older locator wrote it."""
+    from auditcore.locate import VERSION
+
+    def read(name: str) -> dict[str, Any]:
+        try:
+            return json.loads((job_dir / name).read_text(encoding="utf-8")) or {}
+        except (OSError, ValueError):
+            return {}
+
+    with _ENRICH_LOCK:
+        if read("locate_meta.json").get("version") != VERSION and (job_dir / "paper.pdf").is_file():
+            try:
+                return enrich_locate_file(job_dir / "paper.pdf", job_dir, report_data)
+            except Exception:                              # unreadable PDF: keep whatever was there
+                pass
+        return read("locate.json")
 
 
 def run_program_export(pdf_path: Path, out_dir: Path, signals_path: Path | None = None, review_path: Path | None = None) -> dict[str, Any]:

@@ -6,10 +6,13 @@
 import { modal } from './api.js';
 import { SEV_ORDER, extractPageFromLocation, h, set, sevLabel } from './dom.js';
 
+const CONF_TIP = { approx: '近似位置', region: '大致范围' };
+
 export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding } = {}) {
   let pages = []; // [[w, h], ...]
   let lastPagesSig = null;
   let findings = [];
+  let others = [];
   let lastFindingsSig = null;
   let selectedFp = null;
   let zoom = 1;
@@ -119,11 +122,12 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
     find.hits.forEach((hit, i) => {
       const pgEl = scrollBox.querySelector('#pg-' + hit.page);
       if (!pgEl) return;
-      const [x0, y0, x1, y1] = hit.rect;
-      pgEl.append(h('div.shl' + (i === find.cur ? '.cur' : ''), {
-        dataset: { i },
-        style: `left:${x0 * 100}%;top:${y0 * 100}%;width:${Math.max(0.3, (x1 - x0) * 100)}%;height:${Math.max(0.4, (y1 - y0) * 100)}%`,
-      }));
+      for (const [x0, y0, x1, y1] of hit.rects || [hit.rect]) {
+        pgEl.append(h('div.shl' + (i === find.cur ? '.cur' : ''), {
+          dataset: { i },
+          style: `left:${x0 * 100}%;top:${y0 * 100}%;width:${Math.max(0.3, (x1 - x0) * 100)}%;height:${Math.max(0.4, (y1 - y0) * 100)}%`,
+        }));
+      }
     });
   }
 
@@ -146,8 +150,7 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
     if (!find.hits.length) return;
     find.cur = (i + find.hits.length) % find.hits.length;
     scrollBox.querySelectorAll('.shl.cur').forEach(el => el.classList.remove('cur'));
-    const el = scrollBox.querySelector(`.shl[data-i="${find.cur}"]`);
-    el?.classList.add('cur');
+    scrollBox.querySelectorAll(`.shl[data-i="${find.cur}"]`).forEach(el => el.classList.add('cur'));
     const hit = find.hits[find.cur];
     const pgEl = scrollBox.querySelector('#pg-' + hit.page);
     if (pgEl) {
@@ -318,11 +321,23 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
 
   const setZoom = nextZ => {
     zoom = Math.min(3, Math.max(0.55, nextZ));
+    // Keep the evidence being looked at where it is on screen
+    const box = scrollBox.getBoundingClientRect();
+    const mid = el => { const b = el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; };
+    const marks = [...scrollBox.querySelectorAll('.hl.hl-act')];
+    const mark = marks.find(el => el.classList.contains('hl-key')) || marks[0];
+    const was = mark && mid(mark);
+    const held = was && was[1] > box.top && was[1] < box.bottom;
     const ratio = scrollBox.scrollTop / (scrollBox.scrollHeight || 1);
     inner.style.width = zoom === 1 ? '' : `${Math.round(100 * zoom)}%`;
     inner.style.maxWidth = zoom === 1 ? '960px' : 'none';
     zoomPctBtn.textContent = zoom === 1 ? '适合' : `${Math.round(zoom * 100)}%`;
     scrollBox.scrollTop = ratio * scrollBox.scrollHeight;
+    if (held) {
+      const now = mid(mark);
+      scrollBox.scrollTop += now[1] - was[1];
+      scrollBox.scrollLeft += zoom > 1 ? now[0] - (box.left + scrollBox.clientWidth / 2) : 0;
+    }
   };
 
   function paintRail() {
@@ -433,7 +448,7 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
   function mountMarks() {
     scrollBox.querySelectorAll('.hl').forEach(el => el.remove());
     hlByFp.clear();
-    if (!pages.length || !findings.length) return;
+    if (!pages.length || !(findings.length || others.length)) return;
 
     // Assign human #1..N numbers in severity order, draw lowest severity first so BLOCKER/HIGH sit on top
     const byPriority = [...findings].sort((a, b) =>
@@ -441,57 +456,63 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
       || (a.locate?.[0]?.page || 999) - (b.locate?.[0]?.page || 999)
     );
     const numByFp = new Map(byPriority.map((f, idx) => [f.fingerprint, idx + 1]));
-    const drawOrder = [...byPriority].reverse();
+    const drawOrder = [...others, ...[...byPriority].reverse()];
 
     for (const f of drawOrder) {
       const fp = f.fingerprint;
       const isSel = fp === selectedFp;
-      const num = numByFp.get(fp) || 1;
+      const num = numByFp.get(fp);
       const shortTitle = String(f.title || '').length > 44
         ? String(f.title).slice(0, 44) + '…'
         : String(f.title || '');
-      const tipText = `#${num} · ${sevLabel(f.severity)} · ${shortTitle}`;
+      const tipText = num ? `#${num} · ${sevLabel(f.severity)} · ${shortTitle}` : shortTitle;
       const bucket = [];
 
-      for (const loc of f.locate || []) {
+      (f.locate || []).forEach((loc, li) => {
         const pgEl = scrollBox.querySelector('#pg-' + loc.page);
-        if (!pgEl) continue;
-        for (const [x0, y0, x1, y1] of loc.rects || []) {
+        if (!pgEl) return;
+        const add = ([x0, y0, x1, y1], extra) => {
           const cls = [
             'hl',
             f.severity || 'MEDIUM',
             loc.role === 'fig' ? 'fig' : '',
             loc.role === 'b' ? 'role-b' : '',
+            loc.conf ? 'c-' + loc.conf : '',
+            extra,
+            num ? '' : 'hl-other',
             isSel ? 'sel' : '',
           ].filter(Boolean).join(' ');
+          const tip = loc.conf && loc.conf !== 'exact' && loc.role !== 'fig' ? `${tipText}（${CONF_TIP[loc.conf]}）` : tipText;
 
           const hlEl = h('div', {
             class: cls,
             role: 'button',
-            tabIndex: 0,
-            dataset: { fp },
-            'aria-label': tipText,
-            style: `left:${x0 * 100}%;top:${y0 * 100}%;width:${Math.max(0.5, (x1 - x0) * 100)}%;height:${Math.max(0.5, (y1 - y0) * 100)}%`,
-            onmouseenter: e => showTip(tipText, e),
+            tabIndex: extra ? -1 : 0,
+            dataset: { fp, li },
+            'aria-label': tip,
+            style: `left:${x0 * 100}%;top:${y0 * 100}%;width:${(x1 - x0) * 100}%;height:${(y1 - y0) * 100}%`,
+            onmouseenter: e => showTip(tip, e),
             onmousemove: positionTip,
             onmouseleave: hideTip,
             onclick: e => {
               e.stopPropagation();
               hideTip();
-              onPickFinding?.(fp);
+              onPickFinding?.(fp, li);
             },
             onkeydown: e => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
                 hideTip();
-                onPickFinding?.(fp);
+                onPickFinding?.(fp, li);
               }
             },
           });
           pgEl.append(hlEl);
           bucket.push(hlEl);
-        }
-      }
+        };
+        for (const r of loc.rects || []) add(r, '');
+        for (const r of loc.focus || []) add(r, 'hl-key');
+      });
       if (bucket.length) hlByFp.set(fp, bucket);
     }
   }
@@ -500,10 +521,11 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
   function setSelected(nextFp, triggerPulse = false) {
     if (selectedFp && selectedFp !== nextFp) {
       for (const el of hlByFp.get(selectedFp) || []) {
-        el.classList.remove('sel', 'pulse');
+        el.classList.remove('sel', 'pulse', 'hl-act');
       }
     }
     selectedFp = nextFp || null;
+    scrollBox.classList.toggle('focusing', !!hlByFp.get(selectedFp)?.length);
     if (selectedFp) {
       for (const el of hlByFp.get(selectedFp) || []) {
         el.classList.add('sel');
@@ -516,29 +538,52 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
     }
   }
 
+  // Of a finding's several evidence positions, the one being looked at
+  const markActive = (fp, li) => {
+    for (const el of hlByFp.get(fp) || []) el.classList.toggle('hl-act', Number(el.dataset.li) === li);
+  };
+
+  // Bring one evidence position into view: the key fragment when known, otherwise its first line.
+  // Pages have a fixed aspect ratio, so this is exact even before the page image has loaded.
   function locateFinding(finding, locIndex = 0) {
     hideBanner();
     if (!finding) return false;
     setSelected(finding.fingerprint, true);
 
     const locs = finding.locate || [];
-    const loc = locs[locIndex] || locs[0];
+    const li = locs[locIndex] ? locIndex : 0;
+    const loc = locs[li];
     if (loc && loc.page && loc.rects?.length) {
       const pgEl = scrollBox.querySelector('#pg-' + loc.page);
       if (pgEl) {
         if (matchMedia('(max-width:960px)').matches) onModeChange?.('pdf');
-        const top = pgEl.offsetTop + loc.rects[0][1] * pgEl.offsetHeight - scrollBox.clientHeight * 0.28;
-        scrollBox.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+        markActive(finding.fingerprint, li);
+        const [x0, y0, x1, y1] = (loc.focus?.length ? loc.focus : loc.rects)[0];
+        const box = scrollBox.getBoundingClientRect();
+        const pg = pgEl.getBoundingClientRect();
+        const tall = (y1 - y0) * pg.height;
+        const lead = Math.max(24, Math.min(scrollBox.clientHeight * 0.3, (scrollBox.clientHeight - tall) / 2));
+        const top = scrollBox.scrollTop + pg.top - box.top + y0 * pg.height - lead;
+        const midX = scrollBox.scrollLeft + pg.left - box.left + ((x0 + x1) / 2) * pg.width;
+        scrollBox.scrollTo({
+          top: Math.max(0, top),
+          left: zoom > 1 ? Math.max(0, midX - scrollBox.clientWidth / 2) : 0,
+          // Nearby: glide, so the reader keeps their bearings. Far away: jump, a long scroll only delays.
+          behavior: Math.abs(top - scrollBox.scrollTop) < scrollBox.clientHeight * 2 ? 'smooth' : 'auto',
+        });
         syncPagerUI(loc.page);
+        if (loc.conf === 'approx') showBanner('近似定位：引文与原文略有出入，或原文有多处相同文字，请对照上下文确认。');
+        else if (loc.conf === 'region' && loc.role !== 'fig') showBanner('范围定位：没有可逐字核对的引文，高亮的是相关整行、条目或标题。');
         return true;
       }
     }
     const fallbackPage = extractPageFromLocation(finding.location, finding.page);
     if (fallbackPage && pages.length) {
       goToPage(fallbackPage, true);
-      showBanner(`已跳转至第 ${fallbackPage} 页对照原文（${finding.location || '未匹配到精确文字框'}）`);
+      showBanner(`只能定位到第 ${fallbackPage} 页，没有找到对应的原文位置（${finding.location || '未给出位置'}）`);
       return true;
     }
+    showBanner('这条问题针对全文，没有对应的具体位置。');
     return false;
   }
 
@@ -568,20 +613,25 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
       lastPagesSig = sig;
       drawPages(normalized);
     },
-    setFindings(nextFindings, selFp) {
+    // `more`: cards that are not issues (to verify, ruled out by AI); marked on the page only while selected
+    setFindings(nextFindings, selFp, more = []) {
       const list = Array.isArray(nextFindings) ? nextFindings : [];
-      const sig = JSON.stringify(list.map(f => [f.fingerprint, f.severity, (f.locate || []).length]));
+      const known = new Set(list.map(f => f.fingerprint));
+      others = more.filter(f => !known.has(f.fingerprint));
+      const sig = JSON.stringify([...list, ...others].map(f => [f.fingerprint, f.severity, f.locate || []]));
       findings = list;
       if (sig !== lastFindingsSig) {
         lastFindingsSig = sig;
         selectedFp = selFp || null;
         mountMarks();
         paintRail();
+        setSelected(selectedFp, false);
       } else {
         setSelected(selFp, false);
       }
     },
     setSelected,
+    markActive,
     setStepState,
     locateFinding,
     openFind,
