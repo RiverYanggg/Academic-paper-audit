@@ -284,6 +284,11 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <td>FastAPI REST + SSE 服务、SQLite WAL 队列、进程组取消、多格式导出、追问后端</td>
 </tr>
 <tr>
+<td><a href="../web/chat_context.py">web/chat_context.py</a></td>
+<td>Layer 3 · 后端</td>
+<td>「问问 AI」的上下文：论文相关页原文、全部问题与备注、未覆盖项、近期对话</td>
+</tr>
+<tr>
 <td><a href="../web/report.py">web/report.py</a></td>
 <td>Layer 3 · 后端</td>
 <td>核查报告（HTML / PDF）的版式、签字校验与失效判断</td>
@@ -541,17 +546,20 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <p>Web 工作台位于 <code>web/</code>（后端 FastAPI）与 <code>web/static/</code>（零构建 ES-Module SPA），默认绑定 <code>127.0.0.1:8800</code>，无需 Node/npm 编译链、无需强制账号审批流，打开浏览器即可投入单篇审稿或团队演示。</p>
 <h3 id="核心界面与功能地图">核心界面与功能地图</h3>
 <ol type="1">
-<li><strong>首页 (<code>#/</code>, <code>home.js</code>)</strong>：把 PDF 拖到页面任意位置（≤ 80 MB、≤ 300 页），选「全文核查」或「参考文献核查」，点开始。引擎、模型和联网核验收在一个菜单里。历史记录可以收起。</li>
-<li><strong>等待页 (<code>progress.js</code>)</strong>：左侧逐页扫描论文，右侧的核查清单逐项打勾。进度来自 SSE，断线后改为轮询。可以取消。失败或取消后可以重试，也可以查看已完成的部分。</li>
-<li><strong>结果页 (<code>#/jobs/:id</code>, <code>result.js</code> + <code>viewer.js</code>)</strong>：完成后自动进入。左侧是 PDF，右侧只有两个标签页。
+<li><p><strong>首页 (<code>#/</code>, <code>home.js</code>)</strong>：把 PDF 拖到页面任意位置（≤ 80 MB、≤ 300 页），选「全文核查」或「参考文献核查」，点开始。参考文献始终联网核验，没有离线选项。只有后端测试和命令行可以跳过联网。引擎和模型收在一个菜单里。历史记录可以收起。</p></li>
+<li><p><strong>等待页 (<code>progress.js</code>)</strong>：左侧逐页扫描论文，右侧的核查清单逐项打勾。进度来自 SSE，断线后改为轮询。可以取消。失败或取消后可以重试，也可以查看已完成的部分。</p></li>
+<li><p><strong>结果页 (<code>#/jobs/:id</code>, <code>result.js</code> + <code>viewer.js</code>)</strong>：完成后自动进入。左侧是 PDF，右侧有「问题清单」「核查明细」和「问问 AI」三个标签页。</p>
 <ul>
-<li><strong>问题清单</strong>：每个问题一张卡片，分严重、一般、轻微三级，对应内部的 BLOCKER/HIGH、MEDIUM、LOW/INFO。点开后左侧跳到原文并高亮。可以标为已处理或误报。存疑的复算和未能核实的文献收在「待核实」里。</li>
+<li><strong>问题清单</strong>：每个问题一张卡片，分严重、一般、轻微三级，对应内部的 BLOCKER/HIGH、MEDIUM、LOW/INFO。点开后左侧跳到原文并高亮。每张卡片都能写备注，离开输入框时保存。可以标为已处理或误报，误报必须写明理由，前后端都会校验。存疑的复算和未能核实的文献收在「待核实」里。</li>
 <li><strong>核查明细</strong>：全部检查的完成情况。数值复算、AI 复核后排除的提醒和未覆盖的范围收在下方。</li>
 <li>快捷键：<code>j</code> / <code>k</code> 切换问题，<code>←</code> / <code>→</code> 翻页，<code>⌘F</code> / <code>Ctrl+F</code> 查找全文。</li>
 </ul></li>
-<li><strong>核查报告 (<code>report.py</code>)</strong>：导出 HTML 或 PDF。内容依次为论文信息、问题总数与分级、各页分布、核查清单、问题明细、待核实与未覆盖、签字栏。可以在页面上手写签字，也可以打印后签。签字绑定 PDF 哈希、问题及其处理状态，内容变动后签字失效，不再印在报告上。PDF 由本机的 Chrome、Edge 或 Chromium 生成。没有这类浏览器时改用浏览器自带的打印。</li>
+<li><p><strong>问问 AI (<code>chat.js</code>)</strong>：右侧第三个标签，也可以从问题卡片点「问 AI」带着该问题进入。支持新建、切换和删除对话。每次提问附上论文原文（长论文只取相关页，最多约 4.8 万字符）、全部问题及处理与备注、未覆盖项和近期对话。回答里的页码可以点击跳转。</p></li>
+<li><p><strong>核查报告 (<code>report.py</code>)</strong>：导出 HTML 或 PDF。内容依次为论文信息、问题总数与分级、各页分布、核查清单、按级别分组的问题明细、已标为误报、待核实与未覆盖、签字栏。备注随问题写入报告。误报不计入问题数，单独列出并附理由。点「导出」弹出窗口（<code>export.js</code>），可以手写签字、导入签名图片（浏览器内去除底色），或不签字直接导出。</p>
+<p>论文原稿里没写完的内容（如 <code>XX.X%</code>、<code>Section ??</code>）按原样引用，用黄色标出。连字、数学字母和康熙部首换成普通字符，无法识别的字形显示为「[符号]」。Chrome 生成的 PDF 会把部分汉字的文字层写成形近部首，导出时会修正，保证能复制和搜索。</p>
+<p>签字绑定 PDF 哈希、问题及其处理状态与备注，内容变动后签字失效，不再印在报告上。PDF 由本机的 Chrome、Edge 或 Chromium 生成。没有这类浏览器时改用浏览器自带的打印。</p></li>
 </ol>
-<p>「问问 AI」、纯程序扫描、样例快选和 Markdown / JSON 导出已从界面移除，对应的 API 仍可使用。</p>
+<p>纯程序扫描、样例快选和 Markdown / JSON 导出已从界面移除，对应的 API 仍可使用。</p>
 <h3 id="rest--sse-api-契约速查表">REST &amp; SSE API 契约速查表</h3>
 <div class="scroll"><table>
 <thead>
@@ -643,9 +651,9 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <td>支持 <code>html</code> / <code>pdf</code> / <code>md</code> / <code>json</code>。HTML 全量转义防 XSS，没有可用浏览器时 <code>pdf</code> 返回 501</td>
 </tr>
 <tr>
-<td><code>POST/DELETE /api/jobs/{id}/sign</code></td>
-<td>签字或撤销</td>
-<td><code>{image}</code>，PNG / JPEG，由服务端校验 → <code>{sign_state}</code></td>
+<td><code>GET/POST/DELETE /api/jobs/{id}/sign</code></td>
+<td>读取、保存或撤销签字</td>
+<td><code>{image}</code>，PNG / JPEG，由服务端校验 → <code>{sign_state}</code>，<code>GET</code> 另返回 <code>image</code></td>
 </tr>
 <tr>
 <td><code>POST/DELETE /api/jobs/{id}/chat/sessions</code></td>
