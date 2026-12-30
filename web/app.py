@@ -23,7 +23,7 @@ from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__
+from . import __version__, report
 from .config import (
     CATEGORIES_ZH,
     DEFAULT_DATA_DIR,
@@ -37,10 +37,9 @@ from .config import (
     resolve_benchmark_entry,
     resolve_python,
 )
-from . import attest
 from .cards import _calc_key, _calc_page, _vfp, ref_key
 from .db import DB
-from .exporters import export_html, export_json, export_markdown
+from .exporters import export_json, export_markdown
 from .worker import (
     atomic_write_json,
     enrich_locate_file,
@@ -781,6 +780,8 @@ def create_app(
         rep = _read_json(jdir / "report.json")
         if rep and isinstance(rep.get("checks"), list):
             rep = {**rep, "checks": [c for c in rep["checks"] if c.get("check") not in RETIRED_CHECKS]}
+            if row.get("mode") == "citation_only":      # checks outside the chosen scope are not gaps
+                rep["checks"] = [c for c in rep["checks"] if str(c.get("check")).startswith("citation.") or c.get("findings")]
         loc = ensure_locate(jdir, rep) if rep else _read_json(jdir / "locate.json", {}) or {}
         live = _read_json(jdir / "live.json", []) or []
         pg = _read_json(jdir / "progress.json") or {
@@ -1026,11 +1027,8 @@ def create_app(
 
     @app.get("/api/jobs/{job_id}")
     def api_get_job(job_id: str):
-        job_dir(job_id)
-        row = db.get_job(job_id)
-        if not row:
-            raise _bad("找不到该核查任务", 404)
-        return build_workspace(row)
+        ws = _workspace_or_404(job_id)
+        return {**ws, "sign_state": report.sign_state(ws, _signature(job_id))}
 
     @app.get("/api/jobs/{job_id}/events")
     async def api_job_events(job_id: str, req: Request):
@@ -1227,66 +1225,35 @@ def create_app(
         triage = {k: {**v, "ts": v["updated"]} for k, v in raw.items()}
         return {"ok": True, "triage": triage}
 
-    # ------------------------------------------------------------ Author self-check (一作自查)
-    def _attest_ctx(job_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    # ------------------------------------------------------------ Report signature
+    def _signature(job_id: str) -> dict[str, Any] | None:
+        return (db.get_attest(job_id) or {}).get("report_sign")
+
+    def _set_signature(job_id: str, sign: dict[str, Any] | None) -> None:
+        db.set_attest(job_id, {**(db.get_attest(job_id) or {}), "report_sign": sign})
+
+    def _workspace_or_404(job_id: str) -> dict[str, Any]:
         job_dir(job_id)
         row = db.get_job(job_id)
         if not row:
             raise _bad("找不到该核查任务", 404)
-        return build_workspace(row), attest.normalize_state(db.get_attest(job_id))
+        return build_workspace(row)
 
-    @app.get("/api/jobs/{job_id}/attest")
-    def api_attest_get(job_id: str):
-        ws, st = _attest_ctx(job_id)
-        return attest.evaluate(st, ws)
-
-    @app.post("/api/jobs/{job_id}/attest")
-    def api_attest_update(job_id: str, body: dict[str, Any] = Body()):
-        ws, st = _attest_ctx(job_id)
+    @app.post("/api/jobs/{job_id}/sign")
+    def api_sign(job_id: str, body: dict[str, Any] = Body()):
+        ws = _workspace_or_404(job_id)
         try:
-            st = attest.apply_update(st, body or {})
+            sign = report.make_signature(ws, body.get("image"))
         except ValueError as e:
             raise _bad(str(e)) from e
-        db.set_attest(job_id, st)
-        return attest.evaluate(st, ws)
+        _set_signature(job_id, sign)
+        return {"sign_state": "valid"}
 
-    @app.post("/api/jobs/{job_id}/attest/sign")
-    def api_attest_sign(job_id: str, body: dict[str, Any] = Body()):
-        ws, st = _attest_ctx(job_id)
-        if not body.get("confirm"):
-            raise _bad("请先勾选确认声明")
-        try:
-            st["sign"] = attest.make_signature(st, ws, str(body.get("image") or ""), str(body.get("role") or ""))
-        except ValueError as e:
-            raise _bad(str(e), 409) from e
-        db.set_attest(job_id, st)
-        return attest.evaluate(st, ws)
-
-    @app.delete("/api/jobs/{job_id}/attest/sign")
-    def api_attest_unsign(job_id: str):
-        ws, st = _attest_ctx(job_id)
-        st["sign"] = None
-        db.set_attest(job_id, st)
-        return attest.evaluate(st, ws)
-
-    @app.get("/api/jobs/{job_id}/attest/export")
-    def api_attest_export(job_id: str, format: str = Query(default="html"), inline: bool = False):
-        ws, st = _attest_ctx(job_id)
-        if attest.evaluate(st, ws)["sign_state"] != "valid":
-            raise _bad("自查清单尚未签署，或签署后内容有变动；请重新签署后再导出", 409)
-        rep = attest.build_report(ws, st)
-        fmt = format.strip().lower()
-        safe_stem = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff_\-]+", "_", ws["job"]["title"])[:50].strip("_") or job_id
-        disp = "inline" if inline and fmt == "html" else "attachment"
-        headers = {"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(f'{safe_stem}_自查报告.{fmt}')}"}
-        if fmt == "json":
-            return Response(content=attest.export_json(rep), media_type="application/json; charset=utf-8", headers=headers)
-        if fmt == "md":
-            return Response(content=attest.export_markdown(rep).encode("utf-8"), media_type="text/markdown; charset=utf-8", headers=headers)
-        if fmt == "html":
-            return Response(content=attest.export_html(rep, interactive=disp == "inline").encode("utf-8"),
-                            media_type="text/html; charset=utf-8", headers=headers)
-        raise _bad("导出格式仅支持 md、json 或 html")
+    @app.delete("/api/jobs/{job_id}/sign")
+    def api_unsign(job_id: str):
+        _workspace_or_404(job_id)
+        _set_signature(job_id, None)
+        return {"sign_state": "none"}
 
     # ------------------------------------------------------------ Assets & Exports
     @app.get("/api/jobs/{job_id}/pages/{page_num}.jpg")
@@ -1336,27 +1303,28 @@ def create_app(
         return FileResponse(pdf, media_type="application/pdf", filename=f"{safe_stem}.pdf")
 
     @app.get("/api/jobs/{job_id}/export")
-    def api_export(job_id: str, format: str = Query(default="md")):
-        job_dir(job_id)
-        row = db.get_job(job_id)
-        if not row:
-            raise _bad("找不到该核查任务", 404)
-        ws = build_workspace(row)
+    def api_export(job_id: str, format: str = Query(default="html"), inline: bool = False, print: bool = False):
+        ws = _workspace_or_404(job_id)
         if not ws.get("report"):
             raise _bad("报告尚未生成，无法导出", 409)
-
         fmt = format.strip().lower()
-        safe_stem = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff_\-]+", "_", ws["job"]["title"])[:50].strip("_") or job_id
-        disp_name = quote(f"{safe_stem}_audit.{fmt}")
-        headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{disp_name}"}
-
         if fmt == "json":
-            return Response(content=export_json(ws), media_type="application/json; charset=utf-8", headers=headers)
-        if fmt == "md":
-            return Response(content=export_markdown(ws).encode("utf-8"), media_type="text/markdown; charset=utf-8", headers=headers)
-        if fmt == "html":
-            return Response(content=export_html(ws).encode("utf-8"), media_type="text/html; charset=utf-8", headers=headers)
-        raise _bad("导出格式仅支持 md、json 或 html")
+            content, media = export_json(ws), "application/json"
+        elif fmt == "md":
+            content, media = export_markdown(ws).encode("utf-8"), "text/markdown"
+        elif fmt == "html":
+            content, media = report.render_html(ws, _signature(job_id), autoprint=print).encode("utf-8"), "text/html"
+        elif fmt == "pdf":
+            pdf = report.render_pdf(report.render_html(ws, _signature(job_id)))
+            if pdf is None:
+                raise _bad("本机没有可用的 Chrome 或 Edge", 501)
+            content, media = pdf, "application/pdf"
+        else:
+            raise _bad("导出格式仅支持 pdf、html、md 或 json")
+        stem = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff_\-]+", "_", ws["job"]["title"])[:50].strip("_") or job_id
+        disp = "inline" if inline and fmt in ("html", "pdf") else "attachment"
+        return Response(content=content, media_type=media if fmt == "pdf" else f"{media}; charset=utf-8",
+                        headers={"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(f'{stem}_核查报告.{fmt}')}"})
 
     # ------------------------------------------------------------ Follow-up Q&A Chat (Multi-Session)
     def _chat_thread(job_id: str, session_id: str | None = None) -> dict[str, Any]:

@@ -1,5 +1,5 @@
-"""Program alerts that the AI review dropped must stay visible (问题清单 › AI 复核后排除) and in the final report."""
-from web import attest
+"""Program alerts that the AI review dropped must stay visible (核查明细 › 已排除)."""
+from web import report
 from web.app import _ai_excluded, _split_points
 
 
@@ -52,17 +52,6 @@ def test_restore_moves_alert_back_into_findings():
     assert [f["fingerprint"] for f in excluded] == ["fpai"]
 
 
-def test_final_report_lists_excluded():
-    _, excluded = _ai_excluded(_sig(CIT), [], {}, {}, [FALLBACK])
-    ws = {"job": {"title": "T"}, "checks": [], "findings": [], "calculations": [], "ai_excluded": excluded, "report": {"checks": []}}
-    rep = attest.build_report(ws, attest.normalize_state(None))
-    assert rep["excluded"][0]["location"] == "参考文献 [54] (p.12)"
-    md = attest.export_markdown(rep)
-    assert "AI 复核后排除的程序报警（1）" in md and "ACL Anthology" in md
-    html = attest.export_html(rep)
-    assert "AI 复核后排除的程序报警（1）" in html
-
-
 def test_verify_items_from_uncertain_calcs_and_unverified_refs():
     from web.app import _verify_items
     checks = [{"check": "citation.verify", "name": "参考文献联网核验", "stats": {
@@ -78,18 +67,15 @@ def test_verify_items_from_uncertain_calcs_and_unverified_refs():
     assert ref["page"] == 11 and "api.crossref.org" in ref["evidence"] and "DBLP" not in ref["evidence"]
     assert idref["title"].startswith("arXiv 编号未核对") and idref["location"] == "参考文献 [5]"
     # fingerprints are stable, so triage survives a reload
-    again = _verify_items(checks, calcs, {calc["fingerprint"]: {"status": "dismissed", "note": "已核对原始日志", "updated": 1.0}})
-    assert again[0]["fingerprint"] == calc["fingerprint"] and again[0]["triage"]["status"] == "dismissed"
+    again = _verify_items(checks, calcs, {calc["fingerprint"]: {"status": "resolved", "note": "已核对原始日志", "updated": 1.0}})
+    assert again[0]["fingerprint"] == calc["fingerprint"] and again[0]["triage"]["status"] == "resolved"
 
     ws = {"job": {"title": "T"}, "checks": checks, "findings": [], "calculations": calcs,
           "verify_items": again, "ai_excluded": [], "report": {"checks": []}}
-    before = attest.report_digest({**ws, "verify_items": items})
-    assert attest.report_digest(ws) != before                     # handling a verify item changes what is signed
-    rep = attest.build_report(ws, attest.normalize_state(None))
-    assert [x["status"] for x in rep["verify"]] == ["核实无误", "待核实", "待核实"]
-    md = attest.export_markdown(rep)
-    assert "需作者核实的事项（3）" in md and "已核对原始日志" in md
-    assert "需作者核实的事项（3）" in attest.export_html(rep)
+    before = report.digest({**ws, "verify_items": items})
+    assert report.digest(ws) != before                     # handling a verify item changes what is signed
+    page = report.render_html(ws)
+    assert "待核实" in page and "Table 9 分箱（第 18 页） — 已处理" in page
 
 
 def test_every_calc_mismatch_reaches_the_issue_list():
@@ -119,14 +105,3 @@ def test_every_calc_mismatch_reaches_the_issue_list():
     # stable fingerprint, so triage on the generated card persists
     again, _ = _calc_mismatch_findings(calcs, findings, {extra[0]["fingerprint"]: {"status": "resolved", "note": "", "updated": 1.0}})
     assert again[0]["triage"]["status"] == "resolved"
-
-
-def test_open_verify_items_block_signing():
-    v = {"fingerprint": "v1", "kind": "verify", "title": "Table 9", "triage": {"status": "open", "note": ""}}
-    ws = {"job": {"title": "T"}, "report": {"checks": []}, "checks": [], "findings": [], "verify_items": [v]}
-    st = attest.apply_update(attest.normalize_state(None), {"answers": {"F1": {"value": "yes"}}})
-    ev = attest.evaluate(st, ws)
-    f1 = next(p for p in ev["problems"] if p["id"] == "F1")
-    assert "1 项需你核实" in f1["text"] and ev["findings"]["verify_open"] == 1
-    ws["verify_items"] = [{**v, "triage": {"status": "dismissed", "note": "已核对"}}]
-    assert not any(p["id"] == "F1" for p in attest.evaluate(st, ws)["problems"])
