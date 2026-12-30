@@ -1,14 +1,7 @@
-// Interactive Continuous-Scroll PDF Studio:
-// - Paper-aspect loading skeleton (fixes blank gray void when pages === [])
-// - Sticky issue page rail synced via IntersectionObserver + prev/next issue nav
-// - In-place .hl.sel toggling (zero DOM destroy/recreate on selection change)
-// - Rich hover tooltip (.hl-tip) & floating zoom capsule
-import { modal } from './api.js';
-import { SEV_ORDER, extractPageFromLocation, h, set, sevLabel } from './dom.js';
+// Continuous-scroll PDF pages with highlight overlays, page/zoom control and find-in-paper.
+import { SEV_ORDER, extractPageFromLocation, h, set } from './dom.js';
 
-const CONF_TIP = { approx: '近似位置', region: '大致范围' };
-
-export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding } = {}) {
+export function createViewer(jobId, { onPickFinding, onModeChange } = {}) {
   let pages = []; // [[w, h], ...]
   let lastPagesSig = null;
   let findings = [];
@@ -19,26 +12,9 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
   let activePage = 1;
   let bannerTimer = null;
   let pageObserver = null;
+  const toPdf = () => { if (matchMedia('(max-width:900px)').matches) onModeChange?.('pdf'); };   // one pane at a time
   const visibleRatios = new Map();
   const hlByFp = new Map(); // fingerprint -> HTMLElement[]
-
-  // Sticky Issue Page Rail
-  const railPillsEl = h('div.rail-pills');
-  const prevBtn = h('button.btn.quiet.xs', {
-    type: 'button',
-    title: '上一处问题 (k)',
-    'aria-label': '上一处问题',
-    onclick: () => onStepFinding?.(-1),
-  }, '‹ 上一处');
-  const stepCounterEl = h('span.faint.xs.num', { style: 'padding:0 .22rem;white-space:nowrap' }, '');
-  const nextBtn = h('button.btn.quiet.xs', {
-    type: 'button',
-    title: '下一处问题 (j)',
-    'aria-label': '下一处问题',
-    onclick: () => onStepFinding?.(1),
-  }, '下一处 ›');
-  const railNavEl = h('div.rail-nav', prevBtn, stepCounterEl, nextBtn);
-  const rail = h('div.page-rail', { hidden: true, 'aria-label': '问题页码导览' }, railPillsEl, railNavEl);
 
   const banner = h('div.pdf-banner', { hidden: true, role: 'status' });
   const scrollBox = h('div.pdf-scroll', { tabIndex: 0, 'aria-label': '论文 PDF 原文阅读区' });
@@ -74,21 +50,6 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
     title: '恢复适合宽度 (100%)',
     onclick: () => setZoom(1),
   }, '100%');
-
-  const showShortcuts = () => {
-    modal('快捷键说明',
-      h('div.sc-grid',
-        [
-          [`${modKey}F`, '在论文 PDF 中查找（再按一次使用浏览器查找）'],
-          ['Enter / Shift+Enter', '查找时跳到下一个 / 上一个结果'],
-          ['j / k', '切换下一条 / 上一条问题'],
-          ['← / →', 'PDF 上一页 / 下一页'],
-          ['/', '聚焦右侧问题搜索框'],
-          ['Esc', '收起当前展开的问题卡片'],
-          ['双击分栏线', '恢复默认左右栏宽'],
-        ].map(([k, desc]) => [h('kbd', k), h('span.sub.small', desc)])),
-      close => h('button.btn.pri', { type: 'button', onclick: close }, '知道了'));
-  };
 
   // ---------------------------------------------------------------- Find in PDF (⌘F / Ctrl+F)
   // Pages are images, so the browser cannot search them; the server searches the original PDF text and
@@ -154,7 +115,7 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
     const hit = find.hits[find.cur];
     const pgEl = scrollBox.querySelector('#pg-' + hit.page);
     if (pgEl) {
-      if (matchMedia('(max-width:960px)').matches) onModeChange?.('pdf');
+      toPdf();
       const top = pgEl.offsetTop + hit.rect[1] * pgEl.offsetHeight - scrollBox.clientHeight * 0.3;
       const left = pgEl.offsetLeft + hit.rect[0] * pgEl.offsetWidth - scrollBox.clientWidth * 0.3;
       scrollBox.scrollTo({ top: Math.max(0, top), left: zoom > 1 ? Math.max(0, left) : 0, behavior: 'smooth' });
@@ -218,11 +179,10 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
     zoomPctBtn,
     h('button.btn.quiet.xs', { type: 'button', title: '放大', 'aria-label': '放大', onclick: () => setZoom(zoom * 1.18) }, '＋'),
     h('i.zsep'),
-    h('button.btn.quiet.xs', { type: 'button', title: `在论文中查找 (${modKey}F)`, 'aria-label': '在论文中查找', onclick: () => openFind() }, '查找'),
-    h('button.btn.quiet.xs', { type: 'button', title: '快捷键', 'aria-label': '快捷键说明', onclick: showShortcuts }, '?')
+    h('button.btn.quiet.xs', { type: 'button', title: `查找 (${modKey}F)`, onclick: () => openFind() }, '查找')
   );
 
-  const shell = h('section.pdf-shell', rail, banner, findBar, scrollBox, zoomBar, tipEl);
+  const shell = h('section.pdf-shell', banner, findBar, scrollBox, zoomBar, tipEl);
 
   const computeCurPageFromScroll = () => {
     if (!pages.length) return 1;
@@ -238,9 +198,6 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
     activePage = Math.min(Math.max(1, pageNum || 1), pages.length || 1);
     pgTot.textContent = `/ ${pages.length || 1}`;
     if (document.activeElement !== pgIn) pgIn.value = String(activePage);
-    railPillsEl.querySelectorAll('.rail-pill').forEach(p => {
-      p.classList.toggle('cur', Number(p.dataset.p) === activePage);
-    });
   };
 
   let scrollRaf = 0;
@@ -290,16 +247,16 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
   const showBanner = msg => {
     clearTimeout(bannerTimer);
     banner.hidden = false;
-    set(banner, h('span', msg), h('button.btn.quiet.xs', { type: 'button', onclick: hideBanner }, '关闭'));
-    bannerTimer = setTimeout(hideBanner, 6500);
+    banner.textContent = msg;
+    bannerTimer = setTimeout(hideBanner, 2600);
   };
 
-  const goToPage = (n, flash = false) => {
+  const goToPage = (n, flash = false, stay = false) => {
     if (!pages.length) return;
     const target = Math.min(pages.length, Math.max(1, parseInt(n, 10) || 1));
     const el = scrollBox.querySelector('#pg-' + target);
     if (!el) return;
-    if (matchMedia('(max-width:960px)').matches) onModeChange?.('pdf');
+    if (!stay) toPdf();
     scrollBox.scrollTo({ top: Math.max(0, el.offsetTop - 12), behavior: 'smooth' });
     syncPagerUI(target);
     if (flash) {
@@ -340,71 +297,9 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
     }
   };
 
-  function paintRail() {
-    if (!pages.length) {
-      rail.hidden = true;
-      return;
-    }
-    const perPage = new Map();
-    for (const f of findings) {
-      const fPages = new Set();
-      for (const l of f.locate || []) if (l.page) fPages.add(Number(l.page));
-      if (!fPages.size) {
-        const p = extractPageFromLocation(f.location, f.page);
-        if (p) fPages.add(p);
-      }
-      for (const p of fPages) {
-        const cur = perPage.get(p) || { count: 0, topSev: 'INFO' };
-        cur.count += 1;
-        if ((SEV_ORDER[f.severity] ?? 9) < (SEV_ORDER[cur.topSev] ?? 9)) cur.topSev = f.severity;
-        perPage.set(p, cur);
-      }
-    }
-    if (!perPage.size && !findings.length) {
-      rail.hidden = true;
-      return;
-    }
-    rail.hidden = false;
-    const sorted = [...perPage.entries()].sort((a, b) => a[0] - b[0]);
-    set(railPillsEl,
-      sorted.length
-        ? [
-            h('span.faint.xs', { style: 'white-space:nowrap;margin-right:.15rem' }, '问题页'),
-            sorted.map(([p, info]) =>
-              h('button.rail-pill' + (p === activePage ? '.cur' : ''), {
-                type: 'button',
-                dataset: { p },
-                title: `第 ${p} 页：${info.count} 处发现`,
-                onclick: () => goToPage(p, true),
-              },
-                h('span.pdot.' + info.topSev),
-                `p.${p}`,
-                info.count > 1 && h('span.faint', `(${info.count})`))),
-          ]
-        : h('span.faint.xs', `共 ${pages.length} 页 · 无定位高亮`)
-    );
-    railNavEl.hidden = findings.length === 0;
-  }
-
   function renderLoadingSkeleton() {
     zoomBar.hidden = true;
-    rail.hidden = true;
-    set(scrollBox,
-      h('div.pdf-skel',
-        h('div.pdf-skel-label',
-          h('span.dot.spin'),
-          h('span', '正在解析并渲染论文页面…')),
-        h('div.skel', { style: 'height:24px;width:72%;margin:0 auto .4rem' }),
-        h('div.skel', { style: 'height:13px;width:44%;margin:0 auto 1.2rem' }),
-        h('div.skel', { style: 'height:12px;width:100%' }),
-        h('div.skel', { style: 'height:12px;width:96%' }),
-        h('div.skel', { style: 'height:12px;width:88%' }),
-        h('div.skel', { style: 'height:140px;width:100%;margin:.6rem 0' }),
-        h('div.skel', { style: 'height:12px;width:94%' }),
-        h('div.skel', { style: 'height:12px;width:82%' }),
-        h('p.faint.xs', { style: 'text-align:center;margin-top:auto' }, '页面就绪后将在此连续展示原文与可点击高亮定位')
-      )
-    );
+    set(scrollBox, h('div.pdf-skel'));
   }
 
   function drawPages(nextPages) {
@@ -440,7 +335,6 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
     setupPageObserver();
     mountMarks();
     paintFindMarks();
-    paintRail();
     syncPagerUI(activePage);
   }
 
@@ -465,7 +359,7 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
       const shortTitle = String(f.title || '').length > 44
         ? String(f.title).slice(0, 44) + '…'
         : String(f.title || '');
-      const tipText = num ? `#${num} · ${sevLabel(f.severity)} · ${shortTitle}` : shortTitle;
+      const tipText = shortTitle;
       const bucket = [];
 
       (f.locate || []).forEach((loc, li) => {
@@ -482,7 +376,7 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
             num ? '' : 'hl-other',
             isSel ? 'sel' : '',
           ].filter(Boolean).join(' ');
-          const tip = loc.conf && loc.conf !== 'exact' && loc.role !== 'fig' ? `${tipText}（${CONF_TIP[loc.conf]}）` : tipText;
+          const tip = tipText;
 
           const hlEl = h('div', {
             class: cls,
@@ -545,7 +439,7 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
 
   // Bring one evidence position into view: the key fragment when known, otherwise its first line.
   // Pages have a fixed aspect ratio, so this is exact even before the page image has loaded.
-  function locateFinding(finding, locIndex = 0) {
+  function locateFinding(finding, locIndex = 0, { stay = false } = {}) {
     hideBanner();
     if (!finding) return false;
     setSelected(finding.fingerprint, true);
@@ -556,7 +450,7 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
     if (loc && loc.page && loc.rects?.length) {
       const pgEl = scrollBox.querySelector('#pg-' + loc.page);
       if (pgEl) {
-        if (matchMedia('(max-width:960px)').matches) onModeChange?.('pdf');
+        if (!stay) toPdf();
         markActive(finding.fingerprint, li);
         const [x0, y0, x1, y1] = (loc.focus?.length ? loc.focus : loc.rects)[0];
         const box = scrollBox.getBoundingClientRect();
@@ -572,34 +466,20 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
           behavior: Math.abs(top - scrollBox.scrollTop) < scrollBox.clientHeight * 2 ? 'smooth' : 'auto',
         });
         syncPagerUI(loc.page);
-        if (loc.conf === 'approx') showBanner('近似定位：引文与原文略有出入，或原文有多处相同文字，请对照上下文确认。');
-        else if (loc.conf === 'region' && loc.role !== 'fig') showBanner('范围定位：没有可逐字核对的引文，高亮的是相关整行、条目或标题。');
+        if (loc.conf === 'approx') showBanner('近似位置');
         return true;
       }
     }
     const fallbackPage = extractPageFromLocation(finding.location, finding.page);
     if (fallbackPage && pages.length) {
-      goToPage(fallbackPage, true);
-      showBanner(`只能定位到第 ${fallbackPage} 页，没有找到对应的原文位置（${finding.location || '未给出位置'}）`);
+      goToPage(fallbackPage, true, stay);
+      showBanner(`只定位到第 ${fallbackPage} 页`);
       return true;
     }
-    showBanner('这条问题针对全文，没有对应的具体位置。');
+    showBanner('针对全文，无具体位置');
     return false;
   }
 
-  function setStepState(curIdx, total) {
-    if (!total) {
-      stepCounterEl.textContent = '';
-      prevBtn.disabled = true;
-      nextBtn.disabled = true;
-      return;
-    }
-    stepCounterEl.textContent = curIdx >= 0 ? `${curIdx + 1}/${total}` : `${total} 处`;
-    prevBtn.disabled = curIdx === 0;
-    nextBtn.disabled = curIdx >= 0 && curIdx >= total - 1;
-  }
-
-  // Immediately render the paper-aspect loading skeleton on mount (fixes blank gray void bug)
   renderLoadingSkeleton();
 
   return {
@@ -624,15 +504,13 @@ export function createViewer(jobId, { onPickFinding, onModeChange, onStepFinding
         lastFindingsSig = sig;
         selectedFp = selFp || null;
         mountMarks();
-        paintRail();
-        setSelected(selectedFp, false);
+            setSelected(selectedFp, false);
       } else {
         setSelected(selFp, false);
       }
     },
     setSelected,
     markActive,
-    setStepState,
     locateFinding,
     openFind,
     findOpen: () => !findBar.hidden,

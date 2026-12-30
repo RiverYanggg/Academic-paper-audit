@@ -1,10 +1,9 @@
-// Fetch client, SSE subscription with automatic polling fallback, shared env cache, toast & modal.
+// Fetch client, SSE subscription with automatic polling fallback, shared env cache, toast & confirm.
 import { h } from './dom.js';
 
-export const Env = {
+const Env = {
   harnesses: null,
   loadedAt: 0,
-  listeners: new Set(),
 };
 
 export function toast(msg, isError = false) {
@@ -56,7 +55,6 @@ export async function loadEnv(force = false) {
     const info = await api(force ? '/harnesses?refresh=1' : '/harnesses');
     Env.harnesses = info;
     Env.loadedAt = Date.now();
-    Env.listeners.forEach(fn => fn(info));
     return info;
   } catch (e) {
     if (Env.harnesses) return Env.harnesses;
@@ -77,24 +75,19 @@ export async function busy(btn, fn) {
   }
 }
 
-export function modal(title, body, actionsFn) {
-  let d;
-  const close = () => d?.close();
-  const footer = h('div.row', { style: 'justify-content:flex-end;margin-top:1.2rem' },
-    h('button.btn', { type: 'button', onclick: close }, '取消'),
-    actionsFn ? actionsFn(close) : null);
-  d = h('dialog',
-    h('h2', { style: 'margin-bottom:0.85rem' }, title),
-    body,
-    footer);
-  d.addEventListener('close', () => d.remove());
-  document.body.append(d);
-  d.showModal();
-  return d;
+export function confirmBox(text, action) {
+  return new Promise(resolve => {
+    const d = h('dialog', h('p', text), h('div.row', h('span.grow'),
+      h('button.btn', { type: 'button', onclick: () => d.close() }, '取消'),
+      h('button.btn.pri', { type: 'button', onclick: () => d.close('yes') }, action)));
+    d.addEventListener('close', () => { d.remove(); resolve(d.returnValue === 'yes'); });
+    document.body.append(d);
+    d.showModal();
+  });
 }
 
 // Subscribe to SSE /api/jobs/{id}/events with graceful fallback to polling on disconnect/unsupported
-export function subscribeJobEvents(jobId, { onProgress, onLog, onFinding, onDone, onError, onPoll }) {
+export function subscribeJobEvents(jobId, { onProgress, onDone, onError, onPoll }) {
   let closed = false;
   let es = null;
   let pollTimer = null;
@@ -120,8 +113,6 @@ export function subscribeJobEvents(jobId, { onProgress, onLog, onFinding, onDone
         try { return JSON.parse(e.data); } catch { return e.data; }
       };
       es.addEventListener('progress', e => !closed && onProgress?.(parse(e)));
-      es.addEventListener('log', e => !closed && onLog?.(parse(e)));
-      es.addEventListener('finding', e => !closed && onFinding?.(parse(e)));
       es.addEventListener('done', e => {
         if (closed) return;
         onDone?.(parse(e));
