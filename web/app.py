@@ -402,7 +402,7 @@ def _verify_items(
             if kind == "unverified":
                 title = f"未能联网核验：{short}"
                 ev = f"{raw}\n\n核验时数据源{('（' + down + '）') if down else ''}不可用，程序没能确认这条文献是否存在、信息是否准确。"
-                act = "稍后点「重新核查」通常即可补上；也可以打开出版方页面核对，并在备注里附上 DOI 或链接。"
+                act = "数据源恢复后重新提交这篇论文通常即可补上。也可以打开出版方页面核对，并在备注里附上 DOI 或链接。"
             else:
                 title = f"arXiv 编号未核对：{short}"
                 ev = f"{raw}\n\n文献本身已在其他数据库找到，但 arXiv 当时没有响应，编号 {r.get('arxiv') or ''} 是否指向这篇论文没有核对。"
@@ -663,7 +663,7 @@ def create_app(
             "requires_correction": 0,
             "gaps": 0,
             "resolved": 0,
-            "open": {"BLOCKER": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0},      # not yet handled, by severity
+            "open": {"BLOCKER": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0, "VERIFY": 0},      # not yet handled, by severity
         }
         unresolved_high = 0
         if rep:
@@ -718,6 +718,9 @@ def create_app(
                         counts["resolved"] += 1
                     else:
                         counts["open"]["MEDIUM"] += 1
+            verify = _verify_items(rep.get("checks", []), calcs, triage_map)
+            counts["verify"] = len(verify)
+            counts["open"]["VERIFY"] = sum(f["triage"]["status"] == "open" for f in verify)
 
         st = row["state"]
         stage = (pg.get("stage") if (st == "running" and pg and pg.get("stage")) else row["stage"]) or st

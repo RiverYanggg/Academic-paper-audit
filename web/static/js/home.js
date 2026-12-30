@@ -90,8 +90,8 @@ export async function homeView() {
     if (j.state === 'failed') return h('span.lv-high', '未完成');
     if (j.state === 'cancelled') return h('span.sub', '已取消');
     const c = levelCounts(j.counts);
-    const parts = Object.keys(LEVELS).filter(k => c[k]).map(k => h('span.count', h('i.dot.' + k, { title: LEVELS[k] }), c[k]));
-    return parts.length ? h('span.counts', parts) : h('span.sub', j.counts?.total ? '已处理完' : '无问题');
+    const parts = Object.entries({ ...LEVELS, none: '待核实' }).filter(([k]) => c[k]).map(([k, zh]) => h('span.count', h('i.dot.' + k, { title: zh }), c[k]));
+    return parts.length ? h('span.counts', parts) : h('span.sub', j.counts?.total || j.counts?.verify ? '已处理完' : '无问题');
   }
 
   function paintHistory() {

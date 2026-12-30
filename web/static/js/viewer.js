@@ -6,7 +6,6 @@ export function createViewer(jobId, { onPickFinding, onModeChange } = {}) {
   let lastPagesSig = null;
   let handled = new Set();
   let findings = [];
-  let others = [];
   let lastFindingsSig = null;
   let selectedFp = null;
   let zoom = 1;
@@ -343,20 +342,18 @@ export function createViewer(jobId, { onPickFinding, onModeChange } = {}) {
   function mountMarks() {
     scrollBox.querySelectorAll('.hl').forEach(el => el.remove());
     hlByFp.clear();
-    if (!pages.length || !(findings.length || others.length)) return;
+    if (!pages.length || !findings.length) return;
 
-    // Assign human #1..N numbers in severity order, draw lowest severity first so BLOCKER/HIGH sit on top
+    // Lowest severity first, so BLOCKER/HIGH sit on top
     const byPriority = [...findings].sort((a, b) =>
       (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9)
       || (a.locate?.[0]?.page || 999) - (b.locate?.[0]?.page || 999)
     );
-    const numByFp = new Map(byPriority.map((f, idx) => [f.fingerprint, idx + 1]));
-    const drawOrder = [...others, ...[...byPriority].reverse()];
+    const drawOrder = [...byPriority].reverse();
 
     for (const f of drawOrder) {
       const fp = f.fingerprint;
       const isSel = fp === selectedFp;
-      const num = numByFp.get(fp);
       const shortTitle = String(f.title || '').length > 44
         ? String(f.title).slice(0, 44) + '…'
         : String(f.title || '');
@@ -374,7 +371,7 @@ export function createViewer(jobId, { onPickFinding, onModeChange } = {}) {
             loc.role === 'b' ? 'role-b' : '',
             loc.conf ? 'c-' + loc.conf : '',
             extra,
-            num && !handled.has(fp) ? '' : 'hl-other',
+            !handled.has(fp) ? '' : 'hl-other',
             isSel ? 'sel' : '',
           ].filter(Boolean).join(' ');
           const tip = tipText;
@@ -500,12 +497,9 @@ export function createViewer(jobId, { onPickFinding, onModeChange } = {}) {
       lastPagesSig = sig;
       drawPages(normalized);
     },
-    // `more`: cards that are not issues (to verify, ruled out by AI); marked on the page only while selected
-    setFindings(nextFindings, selFp, more = []) {
+    setFindings(nextFindings, selFp) {
       const list = Array.isArray(nextFindings) ? nextFindings : [];
-      const known = new Set(list.map(f => f.fingerprint));
-      others = more.filter(f => !known.has(f.fingerprint));
-      const sig = JSON.stringify([...list, ...others].map(f => [f.fingerprint, f.severity, f.locate || []]));
+      const sig = JSON.stringify(list.map(f => [f.fingerprint, f.severity, f.locate || []]));
       findings = list;
       if (sig !== lastFindingsSig) {
         lastFindingsSig = sig;

@@ -122,6 +122,13 @@ def test_handling_moves_every_count(done_job):
     assert headline() == 1
 
 
+def test_unfinished_check_never_reads_as_passed():
+    f = {"check": "citation.verify", "severity": "HIGH", "triage": {"status": "resolved"}}
+    row = lambda status, live, fixed: report._checklist([{"check": "citation.verify", "status": status}], live, fixed)
+    assert "已处理" in row("ok", [], [f]) and "1 处" in row("partial", [f], [])
+    assert "未完成" in row("partial", [], [f]) and "已处理" not in row("partial", [], [f])
+
+
 def test_saved_signature_can_be_read_back(done_job):
     tc, jid = done_job
     assert tc.get(f"/api/jobs/{jid}/sign").json() == {"sign_state": "none", "image": None}

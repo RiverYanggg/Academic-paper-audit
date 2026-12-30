@@ -64,7 +64,7 @@ def build_prompt(ws: dict[str, Any], pages: list[str], question: str, *, finding
     if lines:
         parts.append("【核查发现的问题】\n" + "\n".join(lines))
     if verify:
-        parts.append("【待核实】\n" + "\n".join(f"- {f['title']}" for f in verify[:15]))
+        parts.append("【待核实】\n" + "\n".join(f"- {f['title']}" + (f"（{_handled(f)}）" if _handled(f) else "") for f in verify[:15]))
     gaps = [f"{c['name']}：{str(c.get('note') or '未完成')[:160]}" for c in ws.get("checks") or [] if c.get("status") != "ok"]
     if gaps or ws.get("limitations"):
         parts.append("【未覆盖】\n" + "\n".join([*gaps[:8], str(ws.get("limitations") or "")[:800]]).strip())

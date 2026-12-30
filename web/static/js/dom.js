@@ -72,7 +72,7 @@ export const GROUPS = [['参考文献', ['citation.']], ['表格与统计', ['nu
 export const LEVELS = { high: '严重', mid: '一般', low: '轻微' };
 const LEVEL_OF = { BLOCKER: 'high', HIGH: 'high', MEDIUM: 'mid' };
 export const levelOf = f => LEVEL_OF[f.severity] || 'low';
-export const levelCounts = ({ open: c = {} } = {}) => ({ high: (c.BLOCKER || 0) + (c.HIGH || 0), mid: c.MEDIUM || 0, low: (c.LOW || 0) + (c.INFO || 0) });
+export const levelCounts = ({ open: c = {} } = {}) => ({ high: (c.BLOCKER || 0) + (c.HIGH || 0), mid: c.MEDIUM || 0, low: (c.LOW || 0) + (c.INFO || 0), none: c.VERIFY || 0 });
 export const SEV_ORDER = { BLOCKER: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
 
 export const CHECK_ZH = {
@@ -98,6 +98,32 @@ export const CHECK_ZH = {
   'text.crossref': '图表引用',
   'text.ai_disclosure': 'AI 使用声明',
   'logic.agent': 'AI 通读',
+};
+
+// What a check looks at, and which of its statistics says how much it covered.
+export const CHECK_INFO = {
+  'citation.placeholder': ['查找没有填完的参考文献条目。', 'references', '条文献'],
+  'citation.verify': ['到公开书目库逐条核对文献是否存在，作者、题名、年份是否一致。', 'references', '条文献'],
+  'citation.retracted': ['对照撤稿名单，查找已撤稿的引用。'],
+  'randomness.prng_figure': ['判断曲线能否由常见随机数种子直接生成。', 'curves_checked', '条曲线'],
+  'randomness.shared_noise': ['比较不同曲线的抖动是否相同。', 'curves_compared', '条曲线'],
+  'randomness.typed_digits': ['检查数据点是否像手工填写的整齐数值。', 'series_calibrated', '组数据'],
+  'figure.duplicate': ['查找重复、翻转或裁剪后再次使用的图片。', 'photo_panels', '个图片面板'],
+  'figure.metadata': ['读取图片里留下的生成或编辑软件信息。', 'files', '张图片'],
+  'figure.garbled_text': ['识别插图里拼写错乱的文字。', 'images_ocr', '张图片'],
+  'numeric.table_mean': ['重新计算表格里的平均值。', 'avg_columns_checked', '列平均值'],
+  'numeric.partition_sum': ['检查各部分比例相加是否等于总数。'],
+  'numeric.row_reuse': ['查找重复的数据行和不合理的方差。', 'rows', '行数据'],
+  'numeric.bold_best': ['检查加粗的数值是否真是最优。'],
+  'numeric.stat_recheck': ['由统计量重新推算 p 值。', 'statistics_rechecked', '个统计结果'],
+  'numeric.abstract_trace': ['检查摘要里的数字能否在正文中找到。', 'abstract_numbers', '个数字'],
+  'text.llm_residue': ['查找留在正文里的 AI 对话语句。'],
+  'text.hidden': ['查找页面上看不见的文字。'],
+  'text.placeholder': ['查找正文里的待办和占位内容。'],
+  'text.tortured': ['查找规避查重产生的生硬术语。'],
+  'text.crossref': ['检查引用的图、表是否存在。'],
+  'text.ai_disclosure': ['检查是否说明了 AI 工具的使用情况。'],
+  'logic.agent': ['AI 通读全文，核对论证、数字和图表是否前后一致。'],
 };
 
 export function extractPageFromLocation(loc, fallbackPage) {
