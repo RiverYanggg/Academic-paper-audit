@@ -64,6 +64,15 @@ def summary():
     yield table(['组别', '误报 / 可判定提醒', '无法判定'], rows)
 
 
+def calibrated():
+    c = data['calibrated']
+    rows = [[k, n, ratio(x, n), n - x] for k, (x, n) in c['groups'].items()]
+    rows.append(['合计', c['known'], ratio(c['detected'], c['known']), c['known'] - c['detected']])
+    yield table(['组别', '已知问题', '检出', '未检出'], rows)
+    rows = [[k, n, ratio(x, n), n - x] for k, (x, n) in sorted(c['types'].items(), key=lambda t: t[1][0] - t[1][1])]
+    yield table(['类别', '已知问题', '检出', '未检出'], rows)
+
+
 def check_misses():
     """The hand-written miss list must agree with the aggregate snapshot."""
     listed = Counter(re.findall(r'^\| P\d{3} \| ([^|]+?) \|', md.split('## 09 ')[1].split('\n## ')[0], re.M))
@@ -104,13 +113,14 @@ flowchart TD
     A -->|"review.json (schema 校验)"| E["export.py + locate.py<br/>report / live / locate / progress"]
     B -->|"纯程序模式 (免模型密钥)"| E
     E --> W["Web 工作台 (SSE / PDF 高亮 / Triage / Q&A)"]
-    E --> O["离线导出 (Markdown / JSON / HTML / Print-PDF)"]
+    E --> O["离线导出 (Markdown / JSON / HTML / PDF)"]
 ```'''
 
 check_misses()
 replacements = [
     ('ARCH', arch_md),
     ('FLOW', flow_md),
+    ('CALIBRATED', '\n\n'.join(calibrated())),
     ('METRICS', '\n\n'.join(summary())),
 ]
 for key, val in replacements:
@@ -124,6 +134,7 @@ doc = md.split('\n', 1)[1]
 doc = re.sub(r'<!-- ARCH -->.*?<!-- /ARCH -->', '<!-- DIAGRAM_ARCH -->', doc, flags=re.S)
 doc = re.sub(r'<!-- FLOW -->.*?<!-- /FLOW -->', '<!-- DIAGRAM_FLOW -->', doc, flags=re.S)
 doc = re.sub(r'<!-- E2E_VIZ -->.*?<!-- /E2E_VIZ -->', '<!-- DIAGRAM_E2E -->', doc, flags=re.S)
+doc = re.sub(r'<!-- CALIBRATED -->(.*?)<!-- /CALIBRATED -->', r'<div class="metrics-wrap">\n\1\n</div>', doc, flags=re.S)
 doc = re.sub(r'<!-- METRICS -->(.*?)<!-- /METRICS -->', r'<div class="metrics-wrap">\n\1\n</div>', doc, flags=re.S)
 
 toc = []

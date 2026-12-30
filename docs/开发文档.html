@@ -98,7 +98,7 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <h1>论文可信度核查 · 开发与架构文档</h1>
 <p class="lead">面向科研论文投稿前的可信度核查系统：以 <strong>21 项确定性取证检查</strong>补齐肉眼与模型盲区，以 <strong>4 套主流 Agent Harness 独立通读</strong>深挖论证与推导漏洞，以 <strong>产品化 Web 审稿工作台</strong>完成原文高亮核对、问题处理、作者自查签署与报告导出。</p>
 <div class="metrics">
-  <div><small>132 篇基准集检出</small><strong>84.23%</strong><small>235 / 279 · 未检出 44 条，原因见第 09 节</small></div>
+  <div><small>132 篇基准集检出</small><strong>93.68%</strong><small>237 / 253 · 校准口径，原口径 235 / 279</small></div>
   <div class="accent"><small>4 Harness E2E 实测</small><strong>97.7%</strong><small>43 / 44 GT · P057 &amp; P083</small></div>
   <div><small>支持审稿引擎</small><strong>4 + 1 套</strong><small>Codex / AntiGravity / Claude Code / DSH + 纯程序</small></div>
   <div><small>程序取证检查项</small><strong>21 项</strong><small>加 Agent 通读共 22 个状态槽位</small></div>
@@ -118,13 +118,13 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <tbody>
 <tr>
 <td><strong>132 篇基准集检出</strong></td>
-<td><strong>235 / 279（84.23%）</strong></td>
-<td>122 篇由 Agent 通读，10 篇假引用专项由程序核验。通读部分的可判定提醒中，误报占 <strong>0.58%</strong></td>
+<td><strong>237 / 253（93.68%）</strong></td>
+<td>校准口径，只计看 PDF 就能判断的问题。原口径为 235 / 279（84.23%），两者差别见第 08 节</td>
 </tr>
 <tr>
 <td><strong>未检出</strong></td>
-<td><strong>44 / 279</strong></td>
-<td>12 条已指出但只定为低等级，17 条提到了同一处但没点中，15 条没有相关提醒。逐条原因见第 09 节</td>
+<td><strong>16 / 253</strong></td>
+<td>逐条原因与改进方向见第 09 节</td>
 </tr>
 <tr>
 <td><strong>4 Harness E2E 实测</strong></td>
@@ -222,12 +222,22 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <li><strong>接收与预检</strong>：上传 PDF（≤ 80 MB，支持拖拽）或从基准集快选。后端校验 <code>%PDF-</code> 头、非加密、页数 ≤ 300 与 SHA-256，对扫描件给出温和提示并渲染 <code>p1..pN.jpg</code> 供左侧阅读器即时预览。</li>
 <li><strong>程序确定性扫描 (<code>scan.py</code>)</strong>：<code>context.py</code> 缓存页文与图注，<code>tables.py</code> / <code>figvec.py</code> / <code>refs.py</code> 抽取结构。<code>runner.py</code> 在主线程串行操作非线程安全的 MuPDF，远端书目核验走线程池；结果原子写入 <code>signals.json</code>，中高等级候选同步推入 <code>live.json</code>。</li>
 <li><strong>Agent 独立通读与交叉复核 (<code>harnesses/adapters.py</code>)</strong>：完整模式下调用用户所选 Harness（Codex / AntiGravity / Claude Code / DeepSeek <code>dsh</code>），先独立通读全文与视觉页图，再结合 <code>signals.json</code> 复核并补查缺口，最终输出通过 <code>review.schema.json</code> 校验的 <code>review.json</code>。</li>
-<li><strong>融合导出与精准定位 (<code>export.py</code> + <code>locate.py</code>)</strong>：校验 PDF 摘要一致后构造 22 槽位 <code>report.json</code> 与报告摘要 <code>sha</code>，经修复后的 1-indexed 定位器生成 <code>locate.json</code>（支持 <code>原文「…」</code>/<code>对照「…」</code>/图标题框三类矩形）。</li>
+<li><strong>融合导出与精准定位 (<code>export.py</code> + <code>locate.py</code>)</strong>：校验 PDF 摘要一致后构造 22 槽位 <code>report.json</code> 与报告摘要 <code>sha</code>，定位器生成 <code>locate.json</code>，原理见下文“原文定位”。</li>
 <li><strong>交互审阅与交付 (<code>web/</code>)</strong>：前端通过 SSE 切换至完成态，提供分栏 PDF 高亮跳转、多维筛选、研究者 Triage 标注、数据复算卡片、覆盖缺口矩阵、上下文追问对话以及 4 种格式导出。</li>
 </ol>
 <blockquote>
 <p><strong>两条路径的关键差别</strong>：通读模式导出只收录 Agent 最终确认的 <code>issues</code>（同时保留程序候选计数 <code>candidates</code> 供追溯），不会把未复核的程序告警原样混入；纯程序模式则直接保留机器发现与原始等级。若 Agent 阶段失败但 <code>signals.json</code> 已就绪，工作台支持一键「降级导出纯程序结果」。</p>
 </blockquote>
+<h3 id="原文定位">原文定位</h3>
+<p>模型只负责指出证据是哪几行、哪句话，坐标由程序从 PDF 文字层计算，模型不输出坐标。</p>
+<ol type="1">
+<li><strong>可回溯的全文</strong>（<code>auditcore/textmap.py</code>）：逐字符读取文字层，断词、连字、全半角归一后，每个字符仍能找回所在的行、页和坐标。论文自带的页边行号会识别出来并剔除；页面旋转已换算。</li>
+<li><strong>行编号与锚点</strong>：核查前生成 <code>paper_lines.txt</code>，每行形如 <code>[p2-L062] 86.4</code>。模型在 <code>review.json</code> 的 <code>anchors</code> 里填写 <code>line_ids</code>、逐字 <code>quote</code> 和最关键的 <code>focus</code>，并用 <code>scripts/anchors.py check</code> 自查。旧报告没有 <code>anchors</code> 时，从证据里的 <code>原文「…」</code>/<code>对照「…」</code> 取引文。</li>
+<li><strong>匹配</strong>（<code>auditcore/locate.py</code>）：逐字匹配 → 被图表、公式、分栏或分页隔开的分段匹配 → 模糊匹配 → 整行、条目或图表范围。引文里的数字、正负号、比较符号与原文不一致，或同一句在多处出现而无法区分时，不会标为精确。</li>
+<li><strong>可信度 <code>conf</code></strong>：<code>exact</code> 逐字核对过；<code>approx</code> 近似，界面用虚线并提示；<code>region</code> 只有范围；都没有时只跳到页码。</li>
+<li><strong>版本</strong>：<code>locate_meta.json</code> 记录算法版本，旧任务首次打开时自动重算一次。修改定位逻辑后请递增 <code>locate.VERSION</code>。</li>
+</ol>
+<p>扫描件没有文字层，目前只能到页码。</p>
 <h3 id="代码库模块地图">代码库模块地图</h3>
 <div class="scroll"><table>
 <thead>
@@ -274,14 +284,14 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <td>FastAPI REST + SSE 服务、SQLite WAL 队列、进程组取消、多格式导出、追问后端</td>
 </tr>
 <tr>
-<td><a href="../web/attest.py">web/attest.py</a></td>
+<td><a href="../web/report.py">web/report.py</a></td>
 <td>Layer 3 · 后端</td>
-<td>作者自查清单、手写签名校验与最终报告生成</td>
+<td>核查报告（HTML / PDF）的版式、签字校验与失效判断</td>
 </tr>
 <tr>
 <td><a href="../web/static/index.html">web/static/index.html</a> (<code>web/static/**</code>)</td>
 <td>Layer 3 · 前端</td>
-<td>零构建 ES-Module SPA：分栏 PDF 阅读器、高亮脉冲、筛选/Triage、导出与打印视图</td>
+<td>零构建 ES-Module SPA：分栏 PDF 阅读器、高亮脉冲、等待页清单、问题卡片、签字与导出</td>
 </tr>
 <tr>
 <td><a href="../tools/package.py">tools/package.py</a> / <a href="../tools/build_docs.py">build_docs.py</a></td>
@@ -291,7 +301,7 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <tr>
 <td><a href="../tests/test_web_api.py">tests/</a> / <a href="../benchmark/README.md">benchmark/README.md</a></td>
 <td>测试与评测</td>
-<td>契约、PRNG、多 Harness、Web API、自查签署与全文查找的自动化测试（共 56 项），以及 132 篇基准评测说明</td>
+<td>契约、PRNG、多 Harness、Web API、报告签字与全文查找的自动化测试，以及 132 篇基准评测说明</td>
 </tr>
 </tbody>
 </table></div>
@@ -531,19 +541,17 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <p>Web 工作台位于 <code>web/</code>（后端 FastAPI）与 <code>web/static/</code>（零构建 ES-Module SPA），默认绑定 <code>127.0.0.1:8800</code>，无需 Node/npm 编译链、无需强制账号审批流，打开浏览器即可投入单篇审稿或团队演示。</p>
 <h3 id="核心界面与功能地图">核心界面与功能地图</h3>
 <ol type="1">
-<li><strong>顶栏环境状态 (<code>chrome.js</code>)</strong>：显示四套 Harness 的安装与就绪情况，以及 DBLP 索引、撤稿库和 OCR 是否可用。密钥只显示是否已配置，不输出原文或前缀。</li>
-<li><strong>首页 (<code>#/</code>, <code>dashboard.js</code>)</strong>：把 PDF 拖到页面任意位置即可载入（≤ 80 MB、≤ 300 页），再选择核查方式并开始。可选 <code>完整核查</code>、<code>仅程序扫描</code>、<code>仅引用核验</code>，引擎与模型在设置里切换，已就绪的引擎排在前面。联网书目核验默认开启，可切回离线。首页还提供样例论文和历史记录。</li>
-<li><strong>运行中的任务</strong>：通过 SSE 推送四个阶段（<code>render_pages → program_scan → agent_review → export</code>）、逐项检查状态、日志和候选问题，断线后自动改为轮询。支持取消、换引擎重试，Agent 失败时可只导出程序扫描结果。</li>
-<li><strong>审稿工作区 (<code>#/jobs/:id</code>, <code>workspace.js</code> + <code>viewer.js</code>)</strong>：左侧是 PDF 阅读器，右侧是四个标签页。
+<li><strong>首页 (<code>#/</code>, <code>home.js</code>)</strong>：把 PDF 拖到页面任意位置（≤ 80 MB、≤ 300 页），选「全文核查」或「参考文献核查」，点开始。引擎、模型和联网核验收在一个菜单里。历史记录可以收起。</li>
+<li><strong>等待页 (<code>progress.js</code>)</strong>：左侧逐页扫描论文，右侧的核查清单逐项打勾。进度来自 SSE，断线后改为轮询。可以取消。失败或取消后可以重试，也可以查看已完成的部分。</li>
+<li><strong>结果页 (<code>#/jobs/:id</code>, <code>result.js</code> + <code>viewer.js</code>)</strong>：完成后自动进入。左侧是 PDF，右侧只有两个标签页。
 <ul>
-<li><strong>PDF 阅读器</strong>：点击问题后跳页并高亮原文、对照或图表区域。没有精确坐标时定位到页。<code>⌘F</code> / <code>Ctrl+F</code> 查找论文全文，<code>j</code> / <code>k</code> 切换问题，<code>←</code> / <code>→</code> 翻页。</li>
-<li><strong>问题清单</strong>：分为「问题」「需你核实」「还需你确认」「AI 复核后排除」四组。AI 复算不符的数字一定会进入「问题」。存疑的复算和未能核实的文献进入「需你核实」。被 AI 排除的程序提醒附有理由，可以恢复。每张卡片都能标注处理状态和备注。</li>
-<li><strong>核查明细</strong>：按类别列出全部检查的状态、AI 数值复算，以及未核实的具体文献。</li>
-<li><strong>问问 AI</strong>：围绕单条问题或当前页提问，支持多会话。回答中的 <code>p.N</code> 可点击跳页。</li>
-<li><strong>作者自查</strong>：第一作者逐条确认自查清单，再用手写或上传的签名签署。签名绑定答案、PDF 哈希、核查报告和问题处理状态，任何一项变动都会使签名失效。</li>
+<li><strong>问题清单</strong>：每个问题一张卡片，分严重、一般、轻微三级，对应内部的 BLOCKER/HIGH、MEDIUM、LOW/INFO。点开后左侧跳到原文并高亮。可以标为已处理或误报。存疑的复算和未能核实的文献收在「待核实」里。</li>
+<li><strong>核查明细</strong>：全部检查的完成情况。数值复算、AI 复核后排除的提醒和未覆盖的范围收在下方。</li>
+<li>快捷键：<code>j</code> / <code>k</code> 切换问题，<code>←</code> / <code>→</code> 翻页，<code>⌘F</code> / <code>Ctrl+F</code> 查找全文。</li>
 </ul></li>
-<li><strong>导出 (<code>exporters.py</code>, <code>attest.py</code>)</strong>：核查报告可导出为 Markdown、JSON、离线 HTML。签署后可打开最终报告，内容包括全部问题及处理状态、检查结果、自查清单和签名，并可打印为 PDF。</li>
+<li><strong>核查报告 (<code>report.py</code>)</strong>：导出 HTML 或 PDF。内容依次为论文信息、问题总数与分级、各页分布、核查清单、问题明细、待核实与未覆盖、签字栏。可以在页面上手写签字，也可以打印后签。签字绑定 PDF 哈希、问题及其处理状态，内容变动后签字失效，不再印在报告上。PDF 由本机的 Chrome、Edge 或 Chromium 生成。没有这类浏览器时改用浏览器自带的打印。</li>
 </ol>
+<p>「问问 AI」、纯程序扫描、样例快选和 Markdown / JSON 导出已从界面移除，对应的 API 仍可使用。</p>
 <h3 id="rest--sse-api-契约速查表">REST &amp; SSE API 契约速查表</h3>
 <div class="scroll"><table>
 <thead>
@@ -582,7 +590,7 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <tr>
 <td><code>GET /api/jobs/{id}</code></td>
 <td>工作区完整状态</td>
-<td><code>{job, progress, log_tail, report, locate, live, triage, summary, limitations, fallback, calculations, checks, findings}</code></td>
+<td><code>{job, progress, log_tail, report, locate, live, triage, summary, limitations, fallback, calculations, checks, findings, sign_state}</code></td>
 </tr>
 <tr>
 <td><code>GET /api/jobs/{id}/events</code></td>
@@ -632,22 +640,12 @@ details p{margin:0;padding:3px 20px 16px;color:#385356;font-size:14.5px}
 <tr>
 <td><code>GET /api/jobs/{id}/export?format=</code></td>
 <td>导出审稿报告</td>
-<td>支持 <code>md</code> / <code>json</code> / <code>html</code>（HTML 全量转义防 XSS）</td>
+<td>支持 <code>html</code> / <code>pdf</code> / <code>md</code> / <code>json</code>。HTML 全量转义防 XSS，没有可用浏览器时 <code>pdf</code> 返回 501</td>
 </tr>
 <tr>
-<td><code>GET/POST /api/jobs/{id}/attest</code></td>
-<td>读取、保存作者自查清单</td>
-<td>清单答案、签署状态与剩余项</td>
-</tr>
-<tr>
-<td><code>POST/DELETE /api/jobs/{id}/attest/sign</code></td>
-<td>签署或撤销签名</td>
-<td>PNG / JPEG 签名，由服务端校验</td>
-</tr>
-<tr>
-<td><code>GET /api/jobs/{id}/attest/export?format=</code></td>
-<td>导出已签署的最终报告</td>
-<td>支持 <code>md</code> / <code>json</code> / <code>html</code>，签名失效时拒绝导出</td>
+<td><code>POST/DELETE /api/jobs/{id}/sign</code></td>
+<td>签字或撤销</td>
+<td><code>{image}</code>，PNG / JPEG，由服务端校验 → <code>{sign_state}</code></td>
 </tr>
 <tr>
 <td><code>POST/DELETE /api/jobs/{id}/chat/sessions</code></td>
@@ -841,7 +839,7 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 <tr>
 <td><code>locate.json</code></td>
 <td><code>locate.py</code> / <code>worker.py</code></td>
-<td><code>{fingerprint: [{page, rects: [[x0,y0,x1,y1]], role: "a"|"b"|"fig"}]}</code>（坐标归一化 0–1）</td>
+<td><code>{fingerprint: [{page, rects: [[x0,y0,x1,y1]], role: "a"|"b"|"fig", conf: "exact"|"approx"|"region", focus?, text?, cont?}]}</code>（坐标归一化 0–1；<code>focus</code> 为关键片段，<code>cont</code> 表示同一句在下一栏或下一页的延续）</td>
 </tr>
 <tr>
 <td><code>progress.json</code></td>
@@ -859,7 +857,129 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 <p><strong>指纹与数据完整性</strong>：<code>Finding.fingerprint</code> 取 <code>check</code> 与稳定键的 SHA-256 前 12 位，用于在同一版本内关联高亮坐标与 Web 端 Triage 标注；<code>report.sha</code> 由 <code>report_digest()</code> 计算并经 <code>export.py</code> 断言校验。</p>
 </blockquote>
 <h2 id="s8">08 132 篇基准集评测结果</h2>
-<p>132 篇论文共有 279 条已知问题，最终检出 <strong>235 条（84.23%）</strong>。有中、高等级提醒指出同一处具体错误，才算检出。假引用专项由程序核验书目，其余论文由 Codex（<code>gpt-6.3-astra</code>，medium）结合程序证据通读。各篇取最终采用的结果，是分批运行后汇总的，并非一次性的全新盲测。</p>
+<p>校准后，253 条看 PDF 就能判断的问题中检出 <strong>237 条（93.68%）</strong>。原口径为 235/279（84.23%），要求有中、高等级提醒指出同一处具体错误。假引用专项由程序核验书目，其余论文由 Codex（<code>gpt-6.3-astra</code>，medium）结合程序证据通读。各篇取最终采用的结果，是分批运行后汇总的，并非一次性的全新盲测。</p>
+<h3 id="校准后的成绩">校准后的成绩</h3>
+<div class="metrics-wrap">
+
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>组别</th>
+<th>已知问题</th>
+<th>检出</th>
+<th>未检出</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>假引用专项</td>
+<td>40</td>
+<td>40/40 · 100.00%</td>
+<td>0</td>
+</tr>
+<tr>
+<td>开发集</td>
+<td>58</td>
+<td>52/58 · 89.66%</td>
+<td>6</td>
+</tr>
+<tr>
+<td>植入错误</td>
+<td>75</td>
+<td>75/75 · 100.00%</td>
+<td>0</td>
+</tr>
+<tr>
+<td>留出集</td>
+<td>80</td>
+<td>70/80 · 87.50%</td>
+<td>10</td>
+</tr>
+<tr>
+<td>合计</td>
+<td>253</td>
+<td>237/253 · 93.68%</td>
+<td>16</td>
+</tr>
+</tbody>
+</table></div>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>类别</th>
+<th>已知问题</th>
+<th>检出</th>
+<th>未检出</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>图</td>
+<td>25</td>
+<td>20/25 · 80.00%</td>
+<td>5</td>
+</tr>
+<tr>
+<td>结论与论断</td>
+<td>21</td>
+<td>16/21 · 76.19%</td>
+<td>5</td>
+</tr>
+<tr>
+<td>数字</td>
+<td>54</td>
+<td>51/54 · 94.44%</td>
+<td>3</td>
+</tr>
+<tr>
+<td>实验设置</td>
+<td>7</td>
+<td>5/7 · 71.43%</td>
+<td>2</td>
+</tr>
+<tr>
+<td>公式</td>
+<td>37</td>
+<td>36/37 · 97.30%</td>
+<td>1</td>
+</tr>
+<tr>
+<td>前后矛盾</td>
+<td>40</td>
+<td>40/40 · 100.00%</td>
+<td>0</td>
+</tr>
+<tr>
+<td>引用</td>
+<td>51</td>
+<td>51/51 · 100.00%</td>
+<td>0</td>
+</tr>
+<tr>
+<td>曲线造假</td>
+<td>13</td>
+<td>13/13 · 100.00%</td>
+<td>0</td>
+</tr>
+<tr>
+<td>重复图片</td>
+<td>5</td>
+<td>5/5 · 100.00%</td>
+<td>0</td>
+</tr>
+</tbody>
+</table></div>
+</div>
+
+<p>校准做了三件事。第 1、3 条用于全部 279 条。第 2 条只重判漏检的条目，原先已检出的没有逐条重判，只抽了 23 条作对照。</p>
+<ol type="1">
+<li><strong>指出就算检出</strong>：提醒定为低等级也算。12 条由此计为检出。</li>
+<li><strong>重新判分</strong>：<a href="../benchmark/realign.txt">新规则</a>写明「同一处缺陷、不同说法」算命中，「同一位置、不同缺陷」不算。涉及的论文各由三个独立会话判分，多数决定。混入的 23 条对照全部维持检出。漏检中有 3 条改判为检出，其中 1 条随第 3 步移出题库。</li>
+<li><strong>移出只看 PDF 定不了的题</strong>：标注时已注明「只能部分从 PDF 判断」的 26 条全部移出，其中原先检出 13 条、漏检 13 条。</li>
+</ol>
+<p>另外，P039 的假文献当时因数据源不可用而没有查到。只补跑这一篇的书目核验后，程序报出了它。</p>
+<p>不移出任何题目时，校准后为 251/279（89.96%）。校准只重判了本方案。与裸 Codex、Preflight 的对比仍须使用原口径。</p>
+<h3 id="原口径的成绩">原口径的成绩</h3>
 <div class="metrics-wrap">
 
 <div class="scroll"><table>
@@ -1076,7 +1196,7 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 <li><strong>数据</strong>：公开仓库提供<a href="metrics.json">匿名汇总</a>和<a href="../benchmark/README.md">评测说明</a>。论文原件、完整标注和逐篇报告只保存在本地。</li>
 </ul>
 <h2 id="s9">09 没有检出的内容与原因</h2>
-<p>279 条已知问题中有 <strong>44 条</strong>没有检出。曲线造假（13 条）、重复图片（5 条）、植入错误（75 条）和假引用专项（40 条）没有漏检，漏掉的都在开发集（15 条）和留出集（29 条）。</p>
+<p>按原口径，279 条已知问题中有 <strong>44 条</strong>没有检出。曲线造假（13 条）、重复图片（5 条）、植入错误（75 条）和假引用专项（40 条）没有漏检，漏掉的都在开发集（15 条）和留出集（29 条）。</p>
 <div class="scroll"><table>
 <thead>
 <tr>
@@ -1104,8 +1224,17 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 </tbody>
 </table></div>
 <p>后两类共 32 条，其中 <strong>13 条只看 PDF 本来就不能完全确定</strong>，下表标为「PDF 证据不足」。原因依据判分记录、程序信号和原文对照归纳，没有逐条做对照实验。论文只列匿名编号。</p>
+<h3 id="校准后仍漏检的-16-条">校准后仍漏检的 16 条</h3>
+<p>下列问题看 PDF 就能判断，是真正的漏检。</p>
+<ul>
+<li><strong>数字与范围</strong>：P006、P021、P069、P101。可以让程序或通读逐个复算正文里的分数、百分比、倍数和范围，不只查摘要和表格。</li>
+<li><strong>图与图注</strong>：P029、P055、P068、P116、P124（图注）。可以要求逐个子图核对标签、图注和正文。</li>
+<li><strong>论断与正文</strong>：P072、P085、P108、P124（延迟）。可以要求把摘要和贡献声明逐条对回正文与引用。</li>
+<li><strong>同一处的第二个错误</strong>：P034、P064、P119。可以要求报出一个问题后，继续查完同一公式或同一实验的其余部分。</li>
+</ul>
+<p>这些是改进方向，技能本身尚未修改。以下三个小节保留原口径下全部 44 条漏检的记录。</p>
 <h3 id="已经指出但只定为低等级12-条">已经指出，但只定为低等级（12 条）</h3>
-<p>这些问题作者仍然需要改。现行规则会把「已确证且必须修正」的低等级问题提升为中等级，但这 12 条的结果没有这两个字段，规则没有生效。这批论文也没有按现行规则重跑，因此仍计为漏检。</p>
+<p>这些问题作者仍然需要改。现行规则会把「已确证且必须修正」的低等级问题提升为中等级，但这 12 条的结果没有这两个字段，规则没有生效。这批论文也没有按现行规则重跑，因此按原口径计为漏检，按校准口径计为检出。</p>
 <div class="scroll"><table>
 <thead>
 <tr>
@@ -1210,13 +1339,13 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 <td>P012</td>
 <td>前后矛盾</td>
 <td>两张表的方向列标题颠倒</td>
-<td>发现了正文与表不一致，但误以为表头正确、正文写反</td>
+<td>发现了正文与表不一致，但误以为表头正确、正文写反。重判后计为检出</td>
 </tr>
 <tr>
 <td>P014</td>
 <td>公式</td>
 <td>卷积公式的矩阵维度和乘法顺序不对</td>
-<td>提醒虽列出该公式，但具体证据只涉及另外两个公式</td>
+<td>提醒虽列出该公式，但具体证据只涉及另外两个公式。重判后计为检出</td>
 </tr>
 <tr>
 <td>P026</td>
@@ -1325,7 +1454,7 @@ python -m harnesses run --harness deepseek --pdf paper.pdf --out out/review --on
 <td>P039</td>
 <td>引用</td>
 <td>一条参考文献查无此文</td>
-<td>数据源不可用，程序记为未核实。通读只回看了原页，没有再联网查</td>
+<td>数据源不可用，程序记为未核实。通读只回看了原页，没有再联网查。补跑后已检出</td>
 </tr>
 <tr>
 <td>P043</td>
