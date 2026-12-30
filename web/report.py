@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -95,8 +96,35 @@ def sign_state(ws: dict[str, Any], sign: dict[str, Any] | None) -> str:
 
 
 # ------------------------------------------------------------------ Rendering
+# Characters copied out of a PDF that a reader cannot see or recognise: math alphabets, ligatures and radical
+# look-alikes have a plain equivalent; private-use glyphs and control characters do not.
+_FOLD = re.compile("[\u2e80-\u2fdf\uf900-\ufaff\ufb00-\ufb06\U0001d400-\U0001d7ff]")
+_LOST = re.compile("(?:[\ue000-\uf8ff\ufffd]|\\(cid:\\d+\\))+")
+_HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u00ad]")
+# The radicals supplement has no compatibility mapping in Unicode, so the forms used in Chinese are listed.
+_RADICALS = dict(zip("\u2e8c\u2e8d\u2e9d\u2e9f\u2ea0\u2ec4\u2ec5\u2ec6\u2ec9\u2ecb\u2ed3\u2ed4\u2ed8\u2ed9\u2eda\u2edb\u2edc\u2edd\u2ee2\u2ee3\u2ee5\u2ee6\u2ee7\u2ee8\u2ee9\u2eec\u2eee\u2ef0\u2ef3",
+                     "小小月母民西见角贝车长门青韦页风飞食马骨鱼鸟卤麦黄齐齿龙龟"))
+# Text the authors left unfinished. It is quoted as it stands, so it is marked to keep it from looking like a fault here.
+_UNFINISHED = re.compile(r"X{2,}\.X+\s?%?|X{2,}\s?%|(?<![A-Za-z])X{3,}(?![A-Za-z])|\?{2,}|\[(?:TODO|TBD|FIXME|CITE|cite|REF|ref)\b[^\]]*\]|\b(?:TODO|TBD|FIXME)\b|[Ll]orem ipsum")
+
+
+def plain(v: Any) -> str:
+    s = _HIDDEN.sub("", str(v if v is not None else ""))
+    s = _FOLD.sub(lambda m: _RADICALS.get(m.group(), unicodedata.normalize("NFKC", m.group())), s)
+    return _LOST.sub("[符号]", s)
+
+
 def _e(v: Any) -> str:
-    return html.escape(str(v if v is not None else ""), quote=True)
+    return html.escape(plain(v), quote=True)
+
+
+def _t(v: Any) -> str:
+    """Escaped text with unfinished passages marked."""
+    s, out, at = plain(v), [], 0
+    for m in _UNFINISHED.finditer(s):
+        out += [html.escape(s[at:m.start()]), f"<mark>{html.escape(m.group())}</mark>"]
+        at = m.end()
+    return "".join(out) + html.escape(s[at:])
 
 
 def _date(ts: Any, fmt: str = "%Y-%m-%d %H:%M") -> str:
@@ -110,23 +138,28 @@ def level(f: dict[str, Any]) -> str:
     return LEVELS.get(str(f.get("severity")), "low")
 
 
-def _evidence(text: Any) -> str:
-    """原文「…」 / 对照「…」 become quotes; the rest stays as paragraphs."""
-    out: list[str] = []
+def _evidence(text: Any) -> tuple[list[str], list[str]]:
+    """原文「…」 / 对照「…」 are quotes from the paper; the rest is explanation."""
+    notes: list[str] = []
+    quotes: list[str] = []
     pos, src = 0, str(text or "").strip()
 
     def para(s: str) -> None:
         s = s.lstrip(" \n，。；;、").rstrip(" \n，；;、")
         if s:
-            out.append(f"<p>{_e(s)}</p>")
+            notes.append(s)
 
     for m in re.finditer(r"(?:原文|对照)\s*[:：]?\s*「([\s\S]*?)」", src):
         para(src[pos:m.start()])
-        if m.group(1).strip():
-            out.append(f"<blockquote>{_e(m.group(1).strip())}</blockquote>")
+        q = re.sub(r"\s+", " ", m.group(1)).strip()
+        if q and q not in quotes:
+            quotes.append(q)
         pos = m.end()
     para(src[pos:])
-    return "".join(out)
+    return notes, quotes
+
+
+_RANK = {"high": 0, "mid": 1, "low": 2}
 
 
 def _checklist(checks: list[dict[str, Any]], findings: list[dict[str, Any]]) -> str:
@@ -134,80 +167,109 @@ def _checklist(checks: list[dict[str, Any]], findings: list[dict[str, Any]]) -> 
     for c in checks:
         cid = str(c.get("check") or "")
         name = next((zh for p, zh in GROUPS if cid.startswith(p)), "其他")
-        n = sum(1 for f in findings if f.get("check") == cid)
+        mine = [level(f) for f in findings if f.get("check") == cid]
         done = c.get("status") == "ok"
-        icon, cls = ("!", "part") if not done else ("✓", "ok")
-        tail = f"{n} 处" if n else ("" if done else "未完成")
+        cls = min(mine, key=_RANK.__getitem__) if mine else "ok" if done else "part"
+        tail = f"{len(mine)} 处" if mine else "通过" if done else "未完成"
         groups.setdefault(name, []).append(
-            f'<li class="{cls}"><i>{icon}</i><span>{_e(CHECK_ZH.get(cid) or c.get("name") or cid)}</span><b>{tail}</b></li>')
+            f'<li class="{cls}"><i></i><span>{_e(CHECK_ZH.get(cid) or c.get("name") or cid)}</span><b>{tail}</b></li>')
     return "".join(f"<section><h3>{_e(g)}</h3><ul>{''.join(rows)}</ul></section>" for g, rows in groups.items())
 
 
 def _distribution(findings: list[dict[str, Any]], pages: int) -> str:
     if not pages:
         return ""
-    rank = {"high": 0, "mid": 1, "low": 2}
     worst: dict[int, str] = {}
     for f in findings:
         p, lv = int(f.get("page") or 0), level(f)
-        if 1 <= p <= pages and rank[lv] < rank.get(worst.get(p, ""), 9):
+        if 1 <= p <= pages and _RANK[lv] < _RANK.get(worst.get(p, ""), 9):
             worst[p] = lv
-    cells = "".join(f'<i class="{worst.get(p, "")}"></i>' for p in range(1, pages + 1))
-    return f'<div class="dist">{cells}</div><div class="dist-ax"><span>第 1 页</span><span>第 {pages} 页</span></div>'
+    # Every page is numbered while the numbers fit; longer papers get a number every five or ten pages.
+    step = 1 if pages <= 32 else 5 if pages <= 90 else 10
+    cells = "".join(f'<span><i class="{worst.get(p, "")}"></i>{p if p == 1 or p % step == 0 else ""}</span>' for p in range(1, pages + 1))
+    return f'<div class="dist"><b>各页分布</b><div>{cells}</div></div>'
 
 
 def _finding(i: int, f: dict[str, Any]) -> str:
     lv = level(f)
-    st = STATUS_ZH.get((f.get("triage") or {}).get("status") or "", "")
+    tri = f.get("triage") or {}
+    note = str(tri.get("note") or "").strip()
     where = f"第 {f['page']} 页" if f.get("page") else "全文"
-    action = f'<p class="act">{_e(f["action"])}</p>' if f.get("action") else ""
-    note = str((f.get("triage") or {}).get("note") or "").strip()
-    return (f'<article class="{lv}"><header><span class="no">{i}</span><h4>{_e(f.get("title"))}</h4>'
-            f'<span class="tag {lv}">{LEVEL_ZH[lv]}</span><span class="pg">{where}</span></header>'
-            f'{_evidence(f.get("evidence"))}{action}'
-            + (f'<p class="st">{_e("：".join(x for x in (st, note) if x))}</p>' if st or note else "") + "</article>")
+    notes, quotes = _evidence(f.get("evidence"))
+    full = [q for q in quotes if len(q) > 32]
+    bits = [q for q in quotes if len(q) <= 32]        # cells and headings make no sense as separate paragraphs
+    quoted = "".join(f"<p>{_t(q)}</p>" for q in full) + (f'<p class="bits">{"".join(f"<span>{_t(q)}</span>" for q in bits)}</p>' if bits else "")
+    rows = [("说明", "", "".join(f"<p>{_t(x)}</p>" for x in notes)), ("论文原文", "quote", quoted),
+            ("建议", "act", f"<p>{_e(f['action'])}</p>" if f.get("action") else ""), ("备注", "note", f"<p>{_e(note)}</p>" if note else "")]
+    body = "".join(f'<div class="r {c}"><b>{zh}</b><div>{x}</div></div>' for zh, c, x in rows if x)
+    done = f'<span class="tag done">{STATUS_ZH["resolved"]}</span>' if tri.get("status") == "resolved" else ""
+    return (f'<article class="{lv}"><header><span class="no">{i}</span><h4>{_e(f.get("title"))}</h4>{done}'
+            f'<span class="pg">{where}</span></header>{body}</article>')
+
+
+def _simple(items: list[dict[str, Any]]) -> str:
+    out = ""
+    for f in items:
+        tri = f.get("triage") or {}
+        note = str(tri.get("note") or "").strip()
+        page = f'<span class="pg">第 {f["page"]} 页</span>' if f.get("page") else ""
+        done = '<span class="tag done">已核实</span>' if tri.get("status") == "resolved" else ""
+        out += f'<li><div><span>{_t(f.get("title"))}</span>{done}{page}</div>{f"<p>{_e(note)}</p>" if note else ""}</li>'
+    return out
 
 
 CSS = """
-@page{size:A4;margin:16mm 16mm 18mm;@bottom-center{content:counter(page) " / " counter(pages);font-size:9px;color:#8e8e93}}
+@page{size:A4;margin:15mm 15mm 17mm;@bottom-center{content:counter(page) " / " counter(pages);font-size:9px;color:#8e8e93}}
+:root{--ink:#1d1d1f;--sub:#6e6e73;--line:#e3e3e8;--high:#c9100f;--high-bg:#fdeeed;--mid:#a85400;--mid-bg:#fff4e3;--low:#5b6472;--low-bg:#f0f2f5;--ok:#1f7a35}
 *{box-sizing:border-box;margin:0}
-body{background:#f5f5f7;color:#1d1d1f;font:13px/1.65 -apple-system,"PingFang SC","Noto Sans SC","Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-main{max-width:820px;margin:32px auto;padding:52px 60px;background:#fff;border-radius:14px}
-.top{display:flex;justify-content:space-between;align-items:baseline;padding-bottom:12px;border-bottom:2px solid #1d1d1f}
-.top b{font-size:19px;letter-spacing:.06em}.top span{color:#6e6e73;font-size:11.5px;font-variant-numeric:tabular-nums}
-h1{font-size:19px;line-height:1.4;margin:26px 0 14px;font-weight:650}
-dl{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:6px 18px;font-size:12px}dt{color:#6e6e73}dd{overflow-wrap:anywhere}
+body{background:#ececf0;color:var(--ink);font:13px/1.65 -apple-system,"PingFang SC","Noto Sans SC","Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+main{max-width:840px;margin:32px auto;padding:48px 54px;background:#fff;border-radius:14px}
+.high{--c:var(--high);--bg:var(--high-bg)}.mid{--c:var(--mid);--bg:var(--mid-bg)}.low{--c:var(--low);--bg:var(--low-bg)}
+.top{display:flex;justify-content:space-between;align-items:center;padding:13px 20px;border-radius:10px;background:var(--ink);color:#fff}
+.top b{font-size:16px;letter-spacing:.08em}.top span{font-size:11px;opacity:.75;font-variant-numeric:tabular-nums}
+h1{font-size:20px;line-height:1.4;margin:24px 0 14px;font-weight:650}
+dl{display:grid;grid-template-columns:auto 1.4fr auto 1fr;gap:5px 16px;font-size:12px}dt{color:var(--sub)}dd{overflow-wrap:anywhere}
 .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10.5px}
-h2{font-size:14.5px;margin:34px 0 12px;font-weight:650;break-after:avoid}
-.res{display:flex;align-items:center;gap:44px;margin-top:26px;padding:22px 26px;border-radius:12px;background:#f5f5f7}
-.res .n{font-size:46px;font-weight:650;line-height:1;letter-spacing:-.03em}.res .n small{font-size:13px;font-weight:400;color:#6e6e73;letter-spacing:0;margin-left:6px}
-.res ul{display:flex;gap:28px;list-style:none;padding:0}.res li{font-size:12px;color:#6e6e73}.res li b{display:block;font-size:19px;color:#1d1d1f;font-weight:600}
-.res li.high b{color:#d70015}.res li.mid b{color:#b25000}
-.dist{display:flex;gap:2px;margin-top:16px}.dist i{flex:1;height:14px;border-radius:2px;background:#e8e8ed}
-.dist i.high{background:#ff453a}.dist i.mid{background:#ff9f0a}.dist i.low{background:#aeaeb2}
-.dist-ax{display:flex;justify-content:space-between;color:#8e8e93;font-size:10.5px;margin-top:4px}
-.list{columns:2;column-gap:36px}.list section{break-inside:avoid;margin-bottom:14px}.list h3{font-size:12px;color:#6e6e73;font-weight:500;margin-bottom:4px}
-.list ul{list-style:none;padding:0}.list li{display:flex;gap:8px;align-items:baseline;padding:3.5px 0;font-size:12px}
-.list li span{flex:1}.list li i{font-style:normal;font-weight:700;color:#248a3d;width:12px}.list li.part i,.list li.part b{color:#b25000}.list li b{font-weight:600}
-article{padding:14px 0;border-top:1px solid #e8e8ed}article header{display:flex;gap:10px;align-items:baseline;break-after:avoid;break-inside:avoid}
-article h4{flex:1;font-size:13px;font-weight:600}.no{color:#8e8e93;min-width:18px;font-variant-numeric:tabular-nums}.pg{color:#6e6e73;font-size:11.5px;white-space:nowrap}
-.tag{font-size:11px;font-weight:600;color:#6e6e73}.tag.high{color:#d70015}.tag.mid{color:#b25000}
-article p,article blockquote{margin:6px 0 0 28px;font-size:12px;color:#424245;white-space:pre-wrap;overflow-wrap:anywhere}
-article blockquote{padding:5px 12px;border-left:2px solid #d2d2d7;color:#1d1d1f}
-article .act::before{content:"建议　";color:#1d1d1f;font-weight:600}article .st{color:#248a3d;font-weight:600}
-.rest{padding-left:18px;font-size:12px;color:#424245}.rest li{margin:4px 0;overflow-wrap:anywhere}
-.sign{margin-top:44px;break-inside:avoid;border-top:1px solid #d2d2d7;padding-top:18px}
-.sign>div{display:flex;gap:44px;margin-top:26px;align-items:flex-end}.sign label{display:flex;gap:12px;align-items:flex-end;flex:1}
-.sign u{flex:1;height:58px;border-bottom:1px solid #1d1d1f;text-decoration:none;display:flex;align-items:flex-end;padding-bottom:3px}.sign img{max-height:56px;max-width:220px}
-footer{margin-top:26px;color:#8e8e93;font-size:10.5px}
-@media print{body{background:#fff}main{margin:0;padding:0;max-width:none;border-radius:0}}
-@media(max-width:640px){main{margin:0;padding:28px 20px;border-radius:0}.list{columns:1}dl{grid-template-columns:auto 1fr}.res{flex-wrap:wrap;gap:20px}}
+.res{display:grid;grid-template-columns:1.5fr 1fr 1fr 1fr;gap:10px;margin-top:22px;list-style:none;padding:0}
+.res li{padding:14px 18px;border-radius:10px;background:var(--bg,#f5f5f7);color:var(--c,var(--ink));font-size:12px;font-weight:500}
+.res b{display:block;font-size:30px;line-height:1.15;font-weight:650;letter-spacing:-.02em}.res .zero{background:#f7f7f9;color:#aeaeb2}
+.res small{margin-left:8px;color:var(--sub);font-size:11px;font-weight:400}
+.dist{margin-top:18px}.dist b{font-size:12px;font-weight:500;color:var(--sub)}.dist div{display:flex;gap:2px;margin-top:5px}
+.dist span{flex:1;min-width:0;text-align:center;color:#8e8e93;font-size:9px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dist i{display:block;height:16px;margin-bottom:2px;border-radius:3px;background:#ececf0}.dist i.high{background:#ff453a}.dist i.mid{background:#ff9f0a}.dist i.low{background:#a3abb8}
+h2{display:flex;align-items:baseline;gap:8px;margin:32px 0 12px;font-size:16px;font-weight:650;break-after:avoid}h2.new{break-before:page}h2 small{color:var(--sub);font-size:12px;font-weight:400}
+.list{columns:2;column-gap:14px}.list section{break-inside:avoid;margin-bottom:12px;padding:10px 14px;border:1px solid var(--line);border-radius:10px}
+.list h3{margin-bottom:3px;font-size:12px;font-weight:650}
+.list ul{list-style:none;padding:0}.list li{display:flex;gap:9px;align-items:center;padding:2.5px 0;font-size:12px}.list li span{flex:1}
+.list li i{width:7px;height:7px;border-radius:50%;background:var(--c)}.list li b{font-weight:600;font-size:11.5px;color:var(--c)}
+.list li.ok{--c:var(--ok)}.list li.ok b{font-weight:400}.list li.part{color:var(--sub);--c:#8e8e93}.list li.part i{background:none;box-shadow:inset 0 0 0 1.5px #aeaeb2}.list li.part b{font-weight:400}
+.band{display:flex;justify-content:space-between;margin:20px 0 10px;padding:6px 14px;border-radius:8px;background:var(--c);color:#fff;font-size:13px;font-weight:600;break-after:avoid}
+article{margin:0 0 12px;border:1px solid var(--line);border-left:3px solid var(--c);border-radius:8px;break-inside:avoid}
+article header{display:flex;gap:10px;align-items:baseline;padding:9px 14px;border-radius:0 7px 0 0;background:var(--bg);break-after:avoid;break-inside:avoid}
+article h4{flex:1;font-size:13.5px;line-height:1.5;font-weight:650}.no{color:var(--c);font-weight:700;font-variant-numeric:tabular-nums}
+.pg{flex:none;color:var(--sub);font-size:11.5px;white-space:nowrap}.tag{flex:none;padding:0 8px;border-radius:99px;font-size:11px;line-height:18px}.tag.done{background:#e3f3e6;color:var(--ok)}
+.r{display:grid;grid-template-columns:52px 1fr;gap:12px;padding:0 14px;margin:9px 0;font-size:12px}.r>b{color:var(--sub);font-weight:500;text-align:right}
+.r p{white-space:pre-wrap;overflow-wrap:anywhere;orphans:2;widows:2}.r p+p{margin-top:5px}
+.quote>div{padding:7px 12px;border-radius:6px;background:#f5f5f7;font-family:Charter,"Times New Roman","Songti SC","Noto Serif SC",serif;line-height:1.6}
+.quote>b{padding-top:7px}.note>b{padding-top:5px}.quote p+p{padding-top:5px;border-top:1px dashed #d2d2d7}.bits span+span::before{content:"　/　";color:#aeaeb2}
+.act>b,.act>div{color:#0b57b0}.note>div{padding:5px 12px;border-radius:6px;background:#e9f5ec;color:#17602a}
+mark{padding:0 3px;border-radius:3px;background:#ffe27a;color:inherit}.hint{margin:-4px 0 10px;color:var(--sub);font-size:11.5px}
+.rest{list-style:none;padding:0;font-size:12px}.rest li{padding:7px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.rest div{display:flex;gap:10px;align-items:baseline}.rest div>span:first-child{flex:1}
+.rest p{margin-top:3px;color:#17602a}.rest p::before{content:"备注　"}.rest.fp p{color:#424245}.rest.fp p::before{content:"理由　";color:var(--sub)}
+.sign{margin-top:36px;padding:18px 20px 22px;border:1px solid #c7c7cc;border-radius:10px;break-inside:avoid}
+.sign>div{display:flex;gap:40px;margin-top:18px;align-items:flex-end}.sign label{display:flex;gap:12px;align-items:flex-end;flex:1.4}.sign label+label{flex:1}
+.sign u{flex:1;height:60px;border-bottom:1px solid var(--ink);text-decoration:none;display:flex;align-items:flex-end;padding-bottom:3px}.sign img{max-height:56px;max-width:230px}
+footer{margin-top:16px;color:#8e8e93;font-size:10.5px}
+@media print{h2.new{margin-top:0}body{background:#fff}main{margin:0;padding:0;max-width:none;border-radius:0}}
+@media(max-width:640px){main{margin:0;padding:22px 16px;border-radius:0}.list{columns:1}dl{grid-template-columns:auto 1fr}.res{grid-template-columns:1fr 1fr}.r{grid-template-columns:1fr;gap:3px}.r>b{text-align:left}}
 """
 
 
 def render_html(ws: dict[str, Any], sign: dict[str, Any] | None = None, *, autoprint: bool = False) -> str:
     job = ws["job"]
-    findings = ws.get("findings") or []
+    everything = ws.get("findings") or []
+    rejected = [f for f in everything if (f.get("triage") or {}).get("status") == "dismissed"]
+    findings = [f for f in everything if f not in rejected]      # what the reader marked as wrong is listed apart
     checks = ws.get("checks") or []
     verify = ws.get("verify_items") or []
     rep = ws.get("report") or {}
@@ -222,11 +284,19 @@ def render_html(ws: dict[str, Any], sign: dict[str, Any] | None = None, *, autop
             for c in checks if c.get("status") != "ok" and c.get("check") != "logic.agent"]
     limits = [x.strip() for x in str(ws.get("limitations") or "").split("\n") if x.strip()]
     rest = "".join(f"<li>{_e(x)}</li>" for x in gaps + limits)
-    verify_html = "".join(f"<li>{_e(f.get('title'))}{'（第 ' + str(f['page']) + ' 页）' if f.get('page') else ''}"
-                          f"{' — ' + STATUS_ZH[(f.get('triage') or {}).get('status')] if (f.get('triage') or {}).get('status') in STATUS_ZH else ''}</li>"
-                          for f in verify)
-    body = "".join(_finding(i, f) for i, f in enumerate(findings, 1)) or "<p>未发现问题。</p>"
+    fixed = sum((f.get("triage") or {}).get("status") == "resolved" for f in findings)
+    body, i = "", 0
+    for lv, zh in LEVEL_ZH.items():
+        mine = [f for f in findings if level(f) == lv]
+        if mine:
+            body += f'<div class="band {lv}"><span>{zh}</span><span>{len(mine)}</span></div>'
+        for f in mine:
+            i += 1
+            body += _finding(i, f)
+    hint = '<p class="hint"><mark>黄色</mark> 是论文原稿里没有写完的内容，按原样引用。</p>' if "<mark>" in body else ""
     sig_img = f'<img alt="签名" src="{_e(signed["image"])}">' if signed else ""
+    tiles = "".join(f'<li class="{k if counts[k] else "zero"}"><b>{counts[k]}</b>{zh}</li>' for k, zh in LEVEL_ZH.items())
+    aside = "　".join(x for x in (f"已处理 {fixed}" if fixed else "", f"误报 {len(rejected)}" if rejected else "") if x)
 
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -237,14 +307,15 @@ def render_html(ws: dict[str, Any], sign: dict[str, Any] | None = None, *, autop
 <dl><dt>文件</dt><dd>{_e(job.get("filename"))}</dd><dt>页数</dt><dd>{pages}</dd>
 <dt>范围</dt><dd>{_e(MODE_ZH.get(job.get("mode", ""), job.get("mode", "")))}</dd><dt>时间</dt><dd>{_e(_date(job.get("finished") or job.get("created")))}</dd>
 <dt>引擎</dt><dd>{_e(engine)}</dd><dt>SHA-256</dt><dd class="mono">{_e(str(job.get("pdf_sha256") or "")[:32])}</dd></dl>
-<div class="res"><div class="n">{len(findings)}<small>处问题</small></div><ul>{''.join(f'<li class="{k}"><b>{counts[k]}</b>{zh}</li>' for k, zh in LEVEL_ZH.items())}</ul></div>
+<ul class="res"><li><b>{len(findings)}</b>处问题{f"<small>{aside}</small>" if aside else ""}</li>{tiles}</ul>
 {_distribution(findings, pages)}
 <h2>核查清单</h2><div class="list">{_checklist(checks, findings)}</div>
-<h2>问题明细</h2>{body}
-{f'<h2>待核实</h2><ul class="rest">{verify_html}</ul>' if verify_html else ''}
+<h2 class="new">问题明细</h2>{hint}{body or "<p>未发现问题。</p>"}
+{f'<h2>已标为误报<small>未计入问题数</small></h2><ul class="rest fp">{_simple(rejected)}</ul>' if rejected else ''}
+{f'<h2>待核实<small>现有材料不足以判断</small></h2><ul class="rest">{_simple(verify)}</ul>' if verify else ''}
 {f'<h2>未覆盖</h2><ul class="rest">{rest}</ul>' if rest else ''}
 <section class="sign"><p>{STATEMENT}</p><div><label>签字<u>{sig_img}</u></label><label>日期<u>{_e(_date(signed["ts"], "%Y-%m-%d")) if signed else ""}</u></label></div></section>
-<footer>仅依据所提交的 PDF 自动核查，可能有遗漏或误报。{_e("报告校验码 " + str(rep.get("sha"))[:16] if rep.get("sha") else "")}</footer>
+<footer>仅依据所提交的 PDF 自动核查，可能有遗漏或误报。报告校验码 {digest(ws)[:16]}</footer>
 </main></body></html>
 """
 
@@ -261,6 +332,33 @@ def find_browser() -> str | None:
         if Path(p).is_file():
             return p
     return next((w for n in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge") if (w := shutil.which(n))), None)
+
+
+def fix_text_layer(data: bytes) -> bytes:
+    """Chrome maps some Chinese glyphs to radical look-alikes (⽂ for 文), which breaks copy and search. Map them back."""
+    import pymupdf
+
+    is_radical = lambda n: 0x2E80 <= n <= 0x2FDF and len(plain(chr(n))) == 1
+    good = lambda h: f"{ord(plain(chr(int(h, 16)))):04X}".encode() if is_radical(int(h, 16)) else h
+
+    def span(m: re.Match[bytes]) -> bytes:
+        a, b, u = (int(m.group(i), 16) for i in (1, 2, 3))
+        if not any(is_radical(u + i) for i in range(b - a + 1)):
+            return m.group()
+        return b"<%s> <%s> [%s]" % (m.group(1), m.group(2), b" ".join(b"<" + good(b"%04X" % (u + i)) + b">" for i in range(b - a + 1)))
+
+    with pymupdf.open(stream=data, filetype="pdf") as doc:
+        for x in range(1, doc.xref_length()):
+            cmap = doc.xref_stream(x) if doc.xref_is_stream(x) else None
+            if not cmap or b"begincmap" not in cmap:
+                continue
+            new = re.sub(rb"(beginbfchar)(.*?)(endbfchar)", lambda m: m[1] + re.sub(
+                rb"(<[0-9A-Fa-f]+>\s*)<([0-9A-Fa-f]{4})>", lambda c: c[1] + b"<" + good(c[2]) + b">", m[2]) + m[3], cmap, flags=re.S)
+            new = re.sub(rb"(beginbfrange)(.*?)(endbfrange)", lambda m: m[1] + re.sub(
+                rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]{4})>", span, m[2]) + m[3], new, flags=re.S)
+            if new != cmap:
+                doc.update_stream(x, new)
+        return doc.tobytes(deflate=True)
 
 
 def render_pdf(doc: str, timeout: float = 45) -> bytes | None:
@@ -282,7 +380,7 @@ def render_pdf(doc: str, timeout: float = 45) -> bytes | None:
                 exited = proc.poll() is not None
                 data = out.read_bytes() if out.is_file() else b""
                 if data.startswith(b"%PDF") and data.rstrip().endswith(b"%%EOF"):
-                    return data
+                    return fix_text_layer(data)
                 if exited:
                     return None
                 time.sleep(0.1)

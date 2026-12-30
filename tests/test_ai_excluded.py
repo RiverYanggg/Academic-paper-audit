@@ -75,7 +75,7 @@ def test_verify_items_from_uncertain_calcs_and_unverified_refs():
     before = report.digest({**ws, "verify_items": items})
     assert report.digest(ws) != before                     # handling a verify item changes what is signed
     page = report.render_html(ws)
-    assert "待核实" in page and "Table 9 分箱（第 18 页） — 已处理" in page
+    assert "待核实" in page and "<span>Table 9 分箱</span><span class=\"tag done\">已核实</span>" in page
 
 
 def test_every_calc_mismatch_reaches_the_issue_list():

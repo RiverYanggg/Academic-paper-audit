@@ -37,6 +37,7 @@ from .config import (
     resolve_benchmark_entry,
     resolve_python,
 )
+from .chat_context import build_prompt, page_texts
 from .cards import _calc_key, _calc_page, _vfp, ref_key
 from .db import DB
 from .exporters import export_json, export_markdown
@@ -1137,7 +1138,7 @@ def create_app(
         elif harness == "precomputed" or harness not in VALID_HARNESSES:
             harness = get_harnesses_info(root_repo)["default_harness"]
         model = str(b["model"]).strip()[:120] if "model" in b and b["model"] is not None else row["model"]
-        online = _as_bool(b["online"], default=bool(row["online"])) if "online" in b else bool(row["online"])
+        online = _as_bool(b.get("online"), default=True)
 
         for fname in ("report.json", "live.json", "locate.json", "locate_meta.json", "review.json", "paper_lines.txt", "error.txt", "result.json", "worker.log"):
             (jdir / fname).unlink(missing_ok=True)
@@ -1221,6 +1222,8 @@ def create_app(
         if status not in VALID_TRIAGE:
             raise _bad(f"状态只能是 {' / '.join(VALID_TRIAGE)}")
         note = str(body.get("note") or "").strip()[:2000]
+        if status == "dismissed" and not note:
+            raise _bad("标为误报需要写明理由")
         raw = db.set_triage(job_id, fp, status, note)
         triage = {k: {**v, "ts": v["updated"]} for k, v in raw.items()}
         return {"ok": True, "triage": triage}
@@ -1238,6 +1241,11 @@ def create_app(
         if not row:
             raise _bad("找不到该核查任务", 404)
         return build_workspace(row)
+
+    @app.get("/api/jobs/{job_id}/sign")
+    def api_get_sign(job_id: str):
+        sign = _signature(job_id)
+        return {"sign_state": report.sign_state(_workspace_or_404(job_id), sign), "image": (sign or {}).get("image")}
 
     @app.post("/api/jobs/{job_id}/sign")
     def api_sign(job_id: str, body: dict[str, Any] = Body()):
@@ -1449,38 +1457,9 @@ def create_app(
                             if f["fingerprint"] == fp), None) if fp else None
             page_hint = body.get("page")
 
-            ctx_parts = [f"【论文】{ws['job']['title']}（{ws['job']['filename']}，共 {ws['job']['pages']} 页）"]
-            if ws.get("summary"):
-                ctx_parts.append(f"【核查摘要】{ws['summary'][:1200]}")
-            if finding:
-                ctx_parts.append(
-                    f"【当前聚焦问题】[{finding['severity_zh']}] {finding['title']}\n"
-                    f"位置：{finding['location']}\n"
-                    f"证据：{finding['evidence'][:2500]}\n"
-                    f"合理解释：{finding['benign']}\n"
-                    f"建议：{finding['action']}"
-                )
-            elif ws["findings"]:
-                top_lines = "\n".join(
-                    f"- [{f['severity_zh']}] {f['title']} ({f['location']})"
-                    for f in ws["findings"][:12]
-                )
-                ctx_parts.append(f"【主要发现列表】\n{top_lines}")
-            if str(page_hint or "").isdigit():
-                ctx_parts.append(f"（用户当前正在查看第 {int(page_hint)} 页）")
-
-            # Include recent chat turns strictly from the active session
-            hist = db.list_chat(job_id, sid)[-6:]
-            if hist:
-                hist_txt = "\n".join(
-                    f"{'用户' if m['role'] == 'user' else '助手'}：{m['text'][:600]}"
-                    for m in hist
-                    if m["state"] == "done" and m["text"]
-                )
-                if hist_txt:
-                    ctx_parts.append(f"【最近对话】\n{hist_txt}")
-
-            full_prompt = "\n\n".join([*ctx_parts, f"【用户提问】\n{question}"])
+            full_prompt = build_prompt(
+                ws, page_texts(jdir / "paper.pdf"), question, finding=finding,
+                page=int(page_hint) if str(page_hint or "").isdigit() else None, history=db.list_chat(job_id, sid))
             req_harness = str(body.get("harness") or "").strip()
             if not req_harness:
                 req_harness = row["harness"] if row["harness"] in ("codex", "antigravity", "claude", "deepseek") else hinfo["default_harness"]

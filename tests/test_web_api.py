@@ -359,7 +359,7 @@ def test_structured_calculations_preserved_in_workspace_and_exports(client: Test
     assert "[存疑] Table 3" in md
     html_text = client.get(f"/api/jobs/{jid}/export?format=html").text
     assert "AI 复算不符：Table 2" in html_text
-    assert "Table 3（第 3 页）" in html_text      # listed under 待核实
+    assert "<span>Table 3</span>" in html_text      # listed under 待核实
 
 
 def test_retired_checks_filtered_from_legacy_saved_reports(client: TestClient):
