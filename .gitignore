@@ -27,6 +27,7 @@ env.txt
 !/benchmark/review.txt
 !/benchmark/verify.txt
 !/benchmark/grade.txt
+!/benchmark/realign.txt
 !/benchmark/subset.txt
 !/benchmark/rerun.txt
 
