@@ -4,6 +4,7 @@ import { SEV_ORDER, extractPageFromLocation, h, set } from './dom.js';
 export function createViewer(jobId, { onPickFinding, onModeChange } = {}) {
   let pages = []; // [[w, h], ...]
   let lastPagesSig = null;
+  let handled = new Set();
   let findings = [];
   let others = [];
   let lastFindingsSig = null;
@@ -373,7 +374,7 @@ export function createViewer(jobId, { onPickFinding, onModeChange } = {}) {
             loc.role === 'b' ? 'role-b' : '',
             loc.conf ? 'c-' + loc.conf : '',
             extra,
-            num ? '' : 'hl-other',
+            num && !handled.has(fp) ? '' : 'hl-other',
             isSel ? 'sel' : '',
           ].filter(Boolean).join(' ');
           const tip = tipText;
@@ -409,6 +410,12 @@ export function createViewer(jobId, { onPickFinding, onModeChange } = {}) {
       });
       if (bucket.length) hlByFp.set(fp, bucket);
     }
+  }
+
+  // Findings already dealt with keep no mark on the page unless their card is open
+  function setHandled(fps) {
+    handled = new Set(fps);
+    for (const f of findings) for (const el of hlByFp.get(f.fingerprint) || []) el.classList.toggle('hl-other', handled.has(f.fingerprint));
   }
 
   // Pure in-place selection toggle — NEVER destroys or recreates .hl DOM nodes
@@ -514,6 +521,7 @@ export function createViewer(jobId, { onPickFinding, onModeChange } = {}) {
     locateFinding,
     openFind,
     page: () => activePage,
+    setHandled,
     findOpen: () => !findBar.hidden,
     findFocused: () => document.activeElement === findIn,
     destroy() {

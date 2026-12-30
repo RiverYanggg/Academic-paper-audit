@@ -65,7 +65,7 @@ export function createChat(id, { getData, getPage, goPage, goFinding }) {
     set(chip, about && h('div.chat-about', h('span.grow', about.title), h('button.icon-btn', { type: 'button', 'aria-label': '取消关联', onclick: () => { about = null; paint(); } }, '×')));
     set(log, !available ? h('p.empty', '没有可用的引擎')
       : messages.length ? messages.map(bubble)
-        : h('div.chat-start', starters().map(q => h('button', { type: 'button', onclick: () => ask(q) }, q))));
+        : [h('img.chat-art', { src: '/img/chat.png', alt: '' }), h('div.chat-start', starters().map(q => h('button', { type: 'button', onclick: () => ask(q) }, q)))]);
     send.textContent = running() ? '■' : '↑';
     send.setAttribute('aria-label', running() ? '停止' : '发送');
     grow();

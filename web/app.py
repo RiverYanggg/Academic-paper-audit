@@ -663,6 +663,7 @@ def create_app(
             "requires_correction": 0,
             "gaps": 0,
             "resolved": 0,
+            "open": {"BLOCKER": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0},      # not yet handled, by severity
         }
         unresolved_high = 0
         if rep:
@@ -682,8 +683,9 @@ def create_app(
                     tr_st = (triage_map.get(f["fingerprint"]) or {}).get("status", "open")
                     if tr_st in ("resolved", "dismissed"):
                         counts["resolved"] += 1
-                    elif sev in ("BLOCKER", "HIGH"):
-                        unresolved_high += 1
+                    else:
+                        counts["open"][sev if sev in counts["open"] else "LOW"] += 1
+                        unresolved_high += sev in ("BLOCKER", "HIGH")
             # Program alerts the AI dropped but the author re-opened count as ordinary findings.
             rep_fps = {f["fingerprint"] for c in rep.get("checks", []) for f in c.get("findings", [])}
             if any(fp not in rep_fps for fp in triage_map):
@@ -699,8 +701,9 @@ def create_app(
                         counts["total"] += 1
                         if triage_map[fp].get("status") in ("resolved", "dismissed"):
                             counts["resolved"] += 1
-                        elif sev in ("BLOCKER", "HIGH"):
-                            unresolved_high += 1
+                        else:
+                            counts["open"][sev if sev in counts["open"] else "LOW"] += 1
+                            unresolved_high += sev in ("BLOCKER", "HIGH")
 
         if rep:
             agent = next((c for c in rep.get("checks", []) if c.get("check") == "logic.agent"), None)
@@ -713,6 +716,8 @@ def create_app(
                     counts["total"] += 1
                     if f["triage"]["status"] in ("resolved", "dismissed"):
                         counts["resolved"] += 1
+                    else:
+                        counts["open"]["MEDIUM"] += 1
 
         st = row["state"]
         stage = (pg.get("stage") if (st == "running" and pg and pg.get("stage")) else row["stage"]) or st

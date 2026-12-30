@@ -48,7 +48,6 @@ CHECK_ZH = {
     "text.ai_disclosure": "AI 使用声明",
     "logic.agent": "AI 通读",
 }
-STATUS_ZH = {"resolved": "已处理", "dismissed": "误报"}
 GROUPS = [("citation.", "参考文献"), ("numeric.", "表格与统计"), ("randomness.", "图表与曲线"), ("figure.", "图表与曲线"),
           ("text.", "正文"), ("logic.", "AI 通读")]
 STATEMENT = "本人已阅读本报告，并核对所列问题。"
@@ -162,22 +161,23 @@ def _evidence(text: Any) -> tuple[list[str], list[str]]:
 _RANK = {"high": 0, "mid": 1, "low": 2}
 
 
-def _checklist(checks: list[dict[str, Any]], findings: list[dict[str, Any]]) -> str:
+def _checklist(checks: list[dict[str, Any]], findings: list[dict[str, Any]], fixed: list[dict[str, Any]]) -> str:
     groups: dict[str, list[str]] = {}
     for c in checks:
         cid = str(c.get("check") or "")
         name = next((zh for p, zh in GROUPS if cid.startswith(p)), "其他")
         mine = [level(f) for f in findings if f.get("check") == cid]
-        done = c.get("status") == "ok"
+        handled = not mine and any(f.get("check") == cid for f in fixed)
+        done = c.get("status") == "ok" or handled
         cls = min(mine, key=_RANK.__getitem__) if mine else "ok" if done else "part"
-        tail = f"{len(mine)} 处" if mine else "通过" if done else "未完成"
+        tail = f"{len(mine)} 处" if mine else "已处理" if handled else "通过" if done else "未完成"
         groups.setdefault(name, []).append(
             f'<li class="{cls}"><i></i><span>{_e(CHECK_ZH.get(cid) or c.get("name") or cid)}</span><b>{tail}</b></li>')
     return "".join(f"<section><h3>{_e(g)}</h3><ul>{''.join(rows)}</ul></section>" for g, rows in groups.items())
 
 
 def _distribution(findings: list[dict[str, Any]], pages: int) -> str:
-    if not pages:
+    if not pages or not findings:
         return ""
     worst: dict[int, str] = {}
     for f in findings:
@@ -202,8 +202,8 @@ def _finding(i: int, f: dict[str, Any]) -> str:
     rows = [("说明", "", "".join(f"<p>{_t(x)}</p>" for x in notes)), ("论文原文", "quote", quoted),
             ("建议", "act", f"<p>{_e(f['action'])}</p>" if f.get("action") else ""), ("备注", "note", f"<p>{_e(note)}</p>" if note else "")]
     body = "".join(f'<div class="r {c}"><b>{zh}</b><div>{x}</div></div>' for zh, c, x in rows if x)
-    done = f'<span class="tag done">{STATUS_ZH["resolved"]}</span>' if tri.get("status") == "resolved" else ""
-    return (f'<article class="{lv}"><header><span class="no">{i}</span><h4>{_e(f.get("title"))}</h4>{done}'
+    tag = f'<span class="tag">{LEVEL_ZH[lv]}</span>' if tri.get("status") == "resolved" else ""       # its group no longer says it
+    return (f'<article class="{lv}"><header><span class="no">{i}</span><h4>{_e(f.get("title"))}</h4>{tag}'
             f'<span class="pg">{where}</span></header>{body}</article>')
 
 
@@ -243,11 +243,11 @@ h2{display:flex;align-items:baseline;gap:8px;margin:32px 0 12px;font-size:16px;f
 .list ul{list-style:none;padding:0}.list li{display:flex;gap:9px;align-items:center;padding:2.5px 0;font-size:12px}.list li span{flex:1}
 .list li i{width:7px;height:7px;border-radius:50%;background:var(--c)}.list li b{font-weight:600;font-size:11.5px;color:var(--c)}
 .list li.ok{--c:var(--ok)}.list li.ok b{font-weight:400}.list li.part{color:var(--sub);--c:#8e8e93}.list li.part i{background:none;box-shadow:inset 0 0 0 1.5px #aeaeb2}.list li.part b{font-weight:400}
-.band{display:flex;justify-content:space-between;margin:20px 0 10px;padding:6px 14px;border-radius:8px;background:var(--c);color:#fff;font-size:13px;font-weight:600;break-after:avoid}
+.band.ok{--c:var(--ok)}.band{display:flex;justify-content:space-between;margin:20px 0 10px;padding:6px 14px;border-radius:8px;background:var(--c);color:#fff;font-size:13px;font-weight:600;break-after:avoid}
 article{margin:0 0 12px;border:1px solid var(--line);border-left:3px solid var(--c);border-radius:8px;break-inside:avoid}
 article header{display:flex;gap:10px;align-items:baseline;padding:9px 14px;border-radius:0 7px 0 0;background:var(--bg);break-after:avoid;break-inside:avoid}
 article h4{flex:1;font-size:13.5px;line-height:1.5;font-weight:650}.no{color:var(--c);font-weight:700;font-variant-numeric:tabular-nums}
-.pg{flex:none;color:var(--sub);font-size:11.5px;white-space:nowrap}.tag{flex:none;padding:0 8px;border-radius:99px;font-size:11px;line-height:18px}.tag.done{background:#e3f3e6;color:var(--ok)}
+.pg{flex:none;color:var(--sub);font-size:11.5px;white-space:nowrap}.tag{flex:none;padding:0 8px;border-radius:99px;font-size:11px;line-height:18px}.tag{background:#fff;color:var(--c)}.tag.done{background:#e3f3e6;color:var(--ok)}
 .r{display:grid;grid-template-columns:52px 1fr;gap:12px;padding:0 14px;margin:9px 0;font-size:12px}.r>b{color:var(--sub);font-weight:500;text-align:right}
 .r p{white-space:pre-wrap;overflow-wrap:anywhere;orphans:2;widows:2}.r p+p{margin-top:5px}
 .quote>div{padding:7px 12px;border-radius:6px;background:#f5f5f7;font-family:Charter,"Times New Roman","Songti SC","Noto Serif SC",serif;line-height:1.6}
@@ -268,11 +268,10 @@ footer{margin-top:16px;color:#8e8e93;font-size:10.5px}
 def render_html(ws: dict[str, Any], sign: dict[str, Any] | None = None, *, autoprint: bool = False) -> str:
     job = ws["job"]
     everything = ws.get("findings") or []
-    rejected = [f for f in everything if (f.get("triage") or {}).get("status") == "dismissed"]
-    findings = [f for f in everything if f not in rejected]      # what the reader marked as wrong is listed apart
+    by = lambda st: [f for f in everything if ((f.get("triage") or {}).get("status") or "open") == st]
+    findings, fixed, rejected = by("open"), by("resolved"), by("dismissed")      # numbers count what is still open
     checks = ws.get("checks") or []
     verify = ws.get("verify_items") or []
-    rep = ws.get("report") or {}
     pages = int(job.get("pages") or 0)
     counts = {k: sum(1 for f in findings if level(f) == k) for k in LEVEL_ZH}
     signed = sign if sign_state(ws, sign) == "valid" else None
@@ -284,7 +283,6 @@ def render_html(ws: dict[str, Any], sign: dict[str, Any] | None = None, *, autop
             for c in checks if c.get("status") != "ok" and c.get("check") != "logic.agent"]
     limits = [x.strip() for x in str(ws.get("limitations") or "").split("\n") if x.strip()]
     rest = "".join(f"<li>{_e(x)}</li>" for x in gaps + limits)
-    fixed = sum((f.get("triage") or {}).get("status") == "resolved" for f in findings)
     body, i = "", 0
     for lv, zh in LEVEL_ZH.items():
         mine = [f for f in findings if level(f) == lv]
@@ -293,10 +291,13 @@ def render_html(ws: dict[str, Any], sign: dict[str, Any] | None = None, *, autop
         for f in mine:
             i += 1
             body += _finding(i, f)
+    if fixed:
+        body += f'<div class="band ok"><span>已处理</span><span>{len(fixed)}</span></div>'
+        body += "".join(_finding(i + n, f) for n, f in enumerate(fixed, 1))
     hint = '<p class="hint"><mark>黄色</mark> 是论文原稿里没有写完的内容，按原样引用。</p>' if "<mark>" in body else ""
     sig_img = f'<img alt="签名" src="{_e(signed["image"])}">' if signed else ""
     tiles = "".join(f'<li class="{k if counts[k] else "zero"}"><b>{counts[k]}</b>{zh}</li>' for k, zh in LEVEL_ZH.items())
-    aside = "　".join(x for x in (f"已处理 {fixed}" if fixed else "", f"误报 {len(rejected)}" if rejected else "") if x)
+    aside = "　".join(x for x in (f"已处理 {len(fixed)}" if fixed else "", f"误报 {len(rejected)}" if rejected else "") if x)
 
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -307,9 +308,9 @@ def render_html(ws: dict[str, Any], sign: dict[str, Any] | None = None, *, autop
 <dl><dt>文件</dt><dd>{_e(job.get("filename"))}</dd><dt>页数</dt><dd>{pages}</dd>
 <dt>范围</dt><dd>{_e(MODE_ZH.get(job.get("mode", ""), job.get("mode", "")))}</dd><dt>时间</dt><dd>{_e(_date(job.get("finished") or job.get("created")))}</dd>
 <dt>引擎</dt><dd>{_e(engine)}</dd><dt>SHA-256</dt><dd class="mono">{_e(str(job.get("pdf_sha256") or "")[:32])}</dd></dl>
-<ul class="res"><li><b>{len(findings)}</b>处问题{f"<small>{aside}</small>" if aside else ""}</li>{tiles}</ul>
+<ul class="res"><li><b>{len(findings)}</b>{"处待处理" if aside else "处问题"}{f"<small>{aside}</small>" if aside else ""}</li>{tiles}</ul>
 {_distribution(findings, pages)}
-<h2>核查清单</h2><div class="list">{_checklist(checks, findings)}</div>
+<h2>核查清单</h2><div class="list">{_checklist(checks, findings, fixed)}</div>
 <h2 class="new">问题明细</h2>{hint}{body or "<p>未发现问题。</p>"}
 {f'<h2>已标为误报<small>未计入问题数</small></h2><ul class="rest fp">{_simple(rejected)}</ul>' if rejected else ''}
 {f'<h2>待核实<small>现有材料不足以判断</small></h2><ul class="rest">{_simple(verify)}</ul>' if verify else ''}

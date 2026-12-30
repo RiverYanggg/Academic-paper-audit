@@ -6,12 +6,12 @@ const Env = {
   loadedAt: 0,
 };
 
-export function toast(msg, isError = false) {
+export function toast(msg, isError = false, action = null) {
   const root = document.getElementById('toasts');
   if (!root) return;
-  const el = h('div.toast' + (isError ? '.bad' : ''), msg);
-  root.append(el);
-  setTimeout(() => el.remove(), isError ? 5500 : 2800);
+  const el = h('div.toast' + (isError ? '.bad' : ''), msg, action && h('button', { type: 'button', onclick: () => { el.remove(); action[1](); } }, action[0]));
+  root.replaceChildren(el);          // one at a time: the latest
+  setTimeout(() => el.remove(), isError || action ? 5500 : 2800);
 }
 
 export async function api(path, body = undefined, method = undefined) {

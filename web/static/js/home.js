@@ -91,7 +91,7 @@ export async function homeView() {
     if (j.state === 'cancelled') return h('span.sub', '已取消');
     const c = levelCounts(j.counts);
     const parts = Object.keys(LEVELS).filter(k => c[k]).map(k => h('span.count', h('i.dot.' + k, { title: LEVELS[k] }), c[k]));
-    return parts.length ? h('span.counts', parts) : h('span.sub', '无问题');
+    return parts.length ? h('span.counts', parts) : h('span.sub', j.counts?.total ? '已处理完' : '无问题');
   }
 
   function paintHistory() {

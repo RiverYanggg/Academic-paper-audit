@@ -72,7 +72,7 @@ export const GROUPS = [['参考文献', ['citation.']], ['表格与统计', ['nu
 export const LEVELS = { high: '严重', mid: '一般', low: '轻微' };
 const LEVEL_OF = { BLOCKER: 'high', HIGH: 'high', MEDIUM: 'mid' };
 export const levelOf = f => LEVEL_OF[f.severity] || 'low';
-export const levelCounts = (c = {}) => ({ high: (c.BLOCKER || 0) + (c.HIGH || 0), mid: c.MEDIUM || 0, low: (c.LOW || 0) + (c.INFO || 0) });
+export const levelCounts = ({ open: c = {} } = {}) => ({ high: (c.BLOCKER || 0) + (c.HIGH || 0), mid: c.MEDIUM || 0, low: (c.LOW || 0) + (c.INFO || 0) });
 export const SEV_ORDER = { BLOCKER: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 };
 
 export const CHECK_ZH = {

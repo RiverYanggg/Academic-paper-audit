@@ -15,6 +15,8 @@ export function createResult(id, { reload }) {
   let lv = '';             // level filter
   let check = '';          // check filter, set from 核查明细
   const cards = new Map(); // fingerprint -> { el, f }
+  const drafts = new Map(); // fingerprint -> { mode: 'note' | 'reason', text }: an editor left open
+  const unfolded = new Set(); // groups the reader opened
   let order = [];
 
   const viewer = createViewer(id, {
@@ -26,7 +28,7 @@ export function createResult(id, { reload }) {
   const title = h('h1');
   const exportBtn = h('button.btn.pri.sm', {
     type: 'button',
-    onclick: () => busy(exportBtn, async () => { await saving; await openExport({ path, state: () => D.sign_state, onState: x => { D.sign_state = x; } }); }),
+    onclick: () => busy(exportBtn, async () => { await keepDrafts(); await openExport({ path, state: () => D.sign_state, onState: x => { D.sign_state = x; } }); }),
   }, '导出');
   const mobile = h('div.seg.only-narrow');
   const head = h('header.bar-top', h('a.icon-btn', { href: '#/', 'aria-label': '返回' }, '‹'), title, mobile, exportBtn);
@@ -55,12 +57,12 @@ export function createResult(id, { reload }) {
     type: 'button', onclick: () => { body.dataset.m = m; paintMobile(); },
   }, zh)));
 
-  function show(next) {
+  function show(next = tab) {
     tab = next;
     issues.hidden = tab !== 'issues';
     checks.hidden = tab !== 'checks';
     chat.el.hidden = tab !== 'chat';
-    set(tabs, [['issues', '问题清单', D.findings.length], ['checks', '核查明细', 0], ['chat', '问问 AI', 0]].map(([k, zh, n]) => h('button', {
+    set(tabs, [['issues', '问题清单', D.findings.filter(isOpen).length], ['checks', '核查明细', 0], ['chat', '问问 AI', 0]].map(([k, zh, n]) => h('button', {
       type: 'button', role: 'tab', 'aria-selected': String(tab === k), onclick: () => { show(k); if (k === 'chat') chat.open(); },
     }, zh, n > 0 && h('span', n))));
   }
@@ -69,6 +71,7 @@ export function createResult(id, { reload }) {
   const statusOf = f => D.triage?.[f.fingerprint]?.status || f.triage?.status || 'open';
 
   const noteOf = f => D.triage?.[f.fingerprint]?.note || '';
+  const isOpen = f => statusOf(f) === 'open';
   let saving = Promise.resolve();      // saves run one after another, in the order they were made
 
   function save(f, status, note) {
@@ -76,50 +79,101 @@ export function createResult(id, { reload }) {
       if (status === statusOf(f) && note === noteOf(f)) return;
       D.triage = (await api(path + '/triage', { fingerprint: f.fingerprint, status, note })).triage;
       if (D.sign_state === 'valid') D.sign_state = 'stale';
-      const c = cards.get(f.fingerprint);
-      if (c) c.el.dataset.st = status;
     });
     saving = next.catch(() => {});
     return next;
   }
 
-  // 已处理 / 误报 and the note. 误报 needs a reason: without one the button only asks for it.
+  // Every number on the page counts what is still open, so one decision updates all of them together.
+  function refresh() {
+    viewer.setHandled(D.findings.filter(f => !isOpen(f)).map(f => f.fingerprint));
+    paintIssues();
+    paintChecks();
+    show();
+  }
+
+  async function mark(f, status, note = noteOf(f)) {
+    const was = [statusOf(f), noteOf(f)];
+    const next = order[order.indexOf(f.fingerprint) + 1];
+    await save(f, status, note);
+    drafts.delete(f.fingerprint);
+    const node = cards.get(f.fingerprint)?.el;
+    if (node?.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      node.style.overflow = 'hidden';
+      await node.animate([{ height: node.offsetHeight + 'px', opacity: 1 }, { height: 0, opacity: 0 }], { duration: 220, easing: 'ease' }).finished.catch(() => {});
+    }
+    if (sel === f.fingerprint) select(null);
+    refresh();
+    if (tab === 'issues') cards.get(next)?.el.firstChild.focus({ preventScroll: true });
+    if (status !== 'open') toast(status === 'dismissed' ? '已标为误报' : f.kind === 'verify' ? '已核实' : '已处理', false, ['撤销', () => save(f, ...was).then(refresh).catch(e => toast(e.message, true))]);
+  }
+
+  // Notes still being written go into the report too.
+  async function keepDrafts() {
+    let kept = false;
+    for (const [fp, d] of [...drafts]) {
+      const f = [...D.findings, ...(D.verify_items || [])].find(x => x.fingerprint === fp);
+      if (!f || d.mode !== 'note') continue;
+      await save(f, statusOf(f), d.text.trim());
+      drafts.delete(fp);
+      kept = true;
+    }
+    await saving;
+    if (kept) paintIssues();
+  }
+
+  // Foot of a card: a row of actions, or in its place one small editor, for a note or for why it is a false alarm.
   function handling(f) {
-    const verify = f.kind === 'verify';
-    const ta = h('textarea.note', { rows: 1, maxLength: 2000, 'aria-label': '备注', value: noteOf(f) });
-    const row = h('div.acts');
-    let asking = false;
-    const fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 2 + 'px'; };
-    const paint = () => {
-      const cur = statusOf(f);
-      ta.placeholder = asking ? '为什么是误报（必填）' : '备注，会写进报告';
-      ta.classList.toggle('need', asking);
-      const act = (k, zh) => {
-        const b = h('button' + (cur === k ? '.on' : ''), { type: 'button', 'aria-pressed': String(cur === k), onclick: () => busy(b, () => set1(cur === k ? 'open' : k)) }, zh);
-        return b;
-      };
-      const yes = asking && h('button.on', { type: 'button', disabled: !ta.value.trim(), onclick: () => busy(yes, () => set1('dismissed')) }, '确认误报');
-      set(row, asking ? [yes, h('button', { type: 'button', onclick: () => { asking = false; paint(); } }, '取消')]
-        : [act('resolved', verify ? '已核实' : '已处理'), !verify && act('dismissed', '误报')],
-      h('span.grow'), D.chat_available !== false && h('button', { type: 'button', onclick: () => { show('chat'); chat.open(f); } }, '问 AI'));
-    };
-    const set1 = async status => {
-      const note = ta.value.trim();
-      if (status === 'dismissed' && !note) { asking = true; paint(); ta.focus(); return; }
-      await save(f, status, note);
-      asking = false;
-      paint();
-    };
-    ta.oninput = () => { fit(); if (asking) row.firstChild.disabled = !ta.value.trim(); };
-    ta.onchange = () => busy(null, async () => {
-      if (asking) return;                                 // saved together with 确认误报
-      const note = ta.value.trim();
-      if (!note && statusOf(f) === 'dismissed') { ta.value = noteOf(f); fit(); throw new Error('误报需要写明理由'); }
-      await save(f, statusOf(f), note);
-    }).catch(e => toast(e.message, true));
-    paint();
-    requestAnimationFrame(fit);
-    return [ta, row];
+    const box = h('div.handle');
+    const btn = (cls, zh, fn) => { const b = h('button' + cls, { type: 'button', onclick: () => busy(b, async () => fn()) }, zh); return b; };
+
+    function editor(mode, text) {
+      const reason = mode === 'reason';
+      const rejected = statusOf(f) === 'dismissed';
+      const keep = () => { drafts.set(f.fingerprint, { mode, text: ta.value }); ok.disabled = reason && !ta.value.trim(); fit(); };
+      const fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
+      const done = () => { drafts.delete(f.fingerprint); paint(); };
+      const ok = btn('.on', reason && !rejected ? '标为误报' : '保存', async () => {
+        const note = ta.value.trim();
+        if (reason && !rejected) return mark(f, 'dismissed', note);
+        await save(f, statusOf(f), note);
+        return done();
+      });
+      const ta = h('textarea', {
+        rows: 2, maxLength: 2000, value: text, 'aria-label': reason ? '误报理由' : '备注',
+        placeholder: reason ? '为什么不是问题？' : '例如：已请合作者核对原始数据', oninput: keep,
+        onkeydown: e => {
+          if (e.key === 'Escape') { e.stopPropagation(); done(); }
+          if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); if (!ok.disabled) ok.click(); }
+        },
+      });
+      const hints = reason && !text && h('div.hints', ['原文无误', '文中已有说明', '识别有误'].map(t => h('button', {
+        type: 'button', onclick: () => { ta.value = t; keep(); ta.focus(); },
+      }, t)));
+      set(box, h('div.editor', ta, hints, h('div.acts', h('span.grow'), btn('', '取消', done), ok)));
+      keep();
+      requestAnimationFrame(() => { fit(); ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); });
+    }
+
+    function paint() {
+      const st = statusOf(f);
+      const note = noteOf(f);
+      const mode = st === 'dismissed' ? 'reason' : 'note';
+      const write = () => editor(mode, note);
+      set(box,
+        note && h('div.fix', h('b', mode === 'reason' ? '误报理由' : '备注'), h('button.note', { type: 'button', title: '修改', onclick: write }, note)),
+        h('div.acts',
+          st !== 'open' ? btn('', '移回清单', () => mark(f, 'open'))
+            : [btn('', f.kind === 'verify' ? '已核实' : '已处理', () => mark(f, 'resolved')), f.kind !== 'verify' && btn('', '误报', () => editor('reason', note))],
+          h('span.grow'),
+          !note && btn('.plain', '备注', write),
+          D.chat_available !== false && btn('.plain', '问 AI', () => { show('chat'); chat.open(f); })));
+    }
+
+    const d = drafts.get(f.fingerprint);
+    if (d) editor(d.mode, d.text);
+    else paint();
+    return box;
   }
 
   function detail(f) {
@@ -163,26 +217,38 @@ export function createResult(id, { reload }) {
     cur.el.classList.add('sel');
     cur.el.firstChild.setAttribute('aria-expanded', 'true');
     if (!cur.el.querySelector('.card-body')) cur.el.append(detail(cur.f));
-    const fold = cur.el.closest('details');
-    if (fold) fold.open = true;
+    const group = cur.el.closest('details');
+    if (group) group.open = true;
     if (scrollCard) cur.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     if (scrollPdf) viewer.locateFinding(cur.f, 0, { stay: matchMedia('(max-width:900px)').matches });
   }
 
+  function fold(name, items, count = items.length, open = false) {
+    if (!items.length) return null;
+    const d = h('details.fold', { open: open || unfolded.has(name) }, h('summary', { onclick: () => unfolded[d.open ? 'delete' : 'add'](name) }, name, h('span', count || '✓')), items);
+    return d;
+  }
+
   function paintIssues() {
     cards.clear();
-    const all = D.findings;
-    const list = all.filter(f => (!lv || levelOf(f) === lv) && (!check || f.check === check));
-    const present = Object.keys(LEVELS).filter(k => all.some(f => levelOf(f) === k));
+    const live = D.findings.filter(isOpen);
+    const count = k => live.filter(f => levelOf(f) === k).length;
+    if (lv && !count(lv)) lv = '';
+    const mine = f => (!lv || levelOf(f) === lv) && (!check || f.check === check);
+    const list = live.filter(mine);
+    const by = st => D.findings.filter(f => statusOf(f) === st && mine(f));
+    const present = Object.keys(LEVELS).filter(count);
     const chip = (on, label, fn) => h('button' + (on ? '.on' : ''), { type: 'button', 'aria-pressed': String(on), onclick: fn }, label);
     const filters = (present.length > 1 || check) && h('div.filters',
       check ? chip(true, [CHECK_ZH[check] || check, ' ×'], () => { check = ''; paintIssues(); })
-        : present.map(k => chip(lv === k, [h('i.dot.' + k), LEVELS[k], ' ', all.filter(f => levelOf(f) === k).length], () => { lv = lv === k ? '' : k; paintIssues(); })));
+        : present.map(k => chip(lv === k, [h('i.dot.' + k), LEVELS[k], ' ', count(k)], () => { lv = lv === k ? '' : k; paintIssues(); })));
     const verify = !lv && !check ? D.verify_items || [] : [];
     set(issues, filters,
-      list.length ? list.map(card) : h('p.empty', '未发现问题'),
-      verify.length > 0 && h('details.fold', h('summary', '待核实', h('span', verify.length)), verify.map(card)));
-    order = [...list, ...verify].map(f => f.fingerprint);
+      list.length ? list.map(card) : D.findings.length ? h('div.all-done', h('i.mark.ok'), '都处理完了') : h('p.empty', '未发现问题'),
+      fold('待核实', verify.map(card), verify.filter(isOpen).length),
+      fold('已处理', by('resolved').map(card), undefined, Boolean(check)),
+      fold('误报', by('dismissed').map(card), undefined, Boolean(check)));
+    order = [...list, ...verify.filter(isOpen)].map(f => f.fingerprint);
     const keep = cards.has(sel) ? sel : null;
     sel = null;
     select(keep);
@@ -191,12 +257,14 @@ export function createResult(id, { reload }) {
   // ---------------------------------------------------------------- 核查明细
   function paintChecks() {
     const row = c => {
-      const n = D.findings.filter(f => f.check === c.check).length;
-      const ok = c.status === 'ok';
-      const worst = ['high', 'mid', 'low'].find(k => D.findings.some(f => f.check === c.check && levelOf(f) === k));
+      const mine = D.findings.filter(f => f.check === c.check);
+      const live = mine.filter(isOpen);
+      const fixed = !live.length && mine.some(f => statusOf(f) === 'resolved');
+      const ok = c.status === 'ok' || fixed;
+      const worst = ['high', 'mid', 'low'].find(k => live.some(f => levelOf(f) === k));
       const note = !ok && c.check !== 'logic.agent' ? clean(c.note) : '';
       const line = [h('i.mark.' + (worst ? 'hit.' + worst : ok ? 'ok' : 'part')), h('span.grow', CHECK_ZH[c.check] || c.name),
-        n ? h('button.link.num', { type: 'button', onclick: e => { e.preventDefault(); select(null); check = c.check; lv = ''; paintIssues(); show('issues'); issues.scrollTop = 0; } }, `${n} 处`)
+        live.length || fixed ? h('button.link.num' + (fixed ? '.sub' : ''), { type: 'button', onclick: e => { e.preventDefault(); select(null); check = c.check; lv = ''; paintIssues(); show('issues'); issues.scrollTop = 0; } }, fixed ? '已处理' : `${live.length} 处`)
           : !ok && h('span.sub', '未完成')];
       return note ? h('details.check', h('summary', line), h('p.sub', note)) : h('div.check', line);
     };
@@ -215,7 +283,6 @@ export function createResult(id, { reload }) {
       return h('details.check', h('summary', h('span.grow', f.title)), f.ai_reason && h('p.sub', clean(f.ai_reason)), back);
     });
     const limits = splitPoints(D.limitations);
-    const fold = (name, items) => items.length > 0 && h('details.fold', h('summary', name, h('span', items.length)), items);
     const again = D.checks.some(c => c.status !== 'ok' && c.check !== 'logic.agent') && h('button.btn.quiet', {
       type: 'button',
       onclick: async () => {
@@ -254,9 +321,7 @@ export function createResult(id, { reload }) {
       title.textContent = D.job.title || D.job.filename;
       viewer.setPages(D.progress?.pages || []);
       viewer.setFindings(D.findings, sel, D.verify_items || []);
-      paintIssues();
-      paintChecks();
-      show(tab);
+      refresh();
     },
     destroy() { document.removeEventListener('keydown', onKey); chat.destroy(); viewer.destroy(); },
   };

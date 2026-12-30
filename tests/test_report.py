@@ -74,7 +74,7 @@ def test_finding_layout_and_unfinished_text():
          "evidence": "正文写作XX.X%。原文「an increase of XX.X% relative to <i>baseline</i> (see Section ??)」 对照「Viability (%)」 对照「Intensity」"}
     out = report._finding(1, f)
     assert out.count("<mark>") == 3 and "<mark>XX.X%</mark>" in out and "<mark>??</mark>" in out
-    assert "&lt;i&gt;baseline" in out and "<i>" not in out and "已补 &lt;数据&gt;" in out and "已处理" in out
+    assert "&lt;i&gt;baseline" in out and "<i>" not in out and "已补 &lt;数据&gt;" in out and '<span class="tag">严重</span>' in out
     assert "<span>Viability (%)</span><span>Intensity</span>" in out         # table cells share one line
     for ordinary in ("Exxon and the XX chromosome", "why? because", "a TODOlist"):
         assert "<mark>" not in report._t(ordinary)
@@ -98,6 +98,28 @@ def test_false_alarm_needs_a_reason_and_is_listed_apart(done_job):
     code = lambda t: t.split("报告校验码 ")[1][:16]
     assert code(before) != code(after)                     # the printed code covers notes and handling
     assert "已标为误报" in after and "图 2 是示意图 &lt;x&gt;" in after
+
+
+def test_handling_moves_every_count(done_job):
+    """List, history and report agree: numbers are what is still open."""
+    import re
+
+    tc, jid = done_job
+    job = lambda: next(j for j in tc.get("/api/jobs").json() if j["id"] == jid)["counts"]
+    page = lambda: tc.get(f"/api/jobs/{jid}/export?format=html").text
+    headline = lambda: int(re.search(r'class="res"><li><b>(\d+)<', page())[1])
+    findings = tc.get(f"/api/jobs/{jid}").json()["findings"]
+    n = len(findings)
+    assert n and headline() == sum(job()["open"].values()) == n
+    set_ = lambda f, st, note="": tc.post(f"/api/jobs/{jid}/triage", json={"fingerprint": f["fingerprint"], "status": st, "note": note})
+    set_(findings[0], "resolved", "已改")
+    assert headline() == sum(job()["open"].values()) == n - 1 and "处待处理" in page() and "已改" in page()
+    for f in findings:
+        set_(f, "dismissed", "原文无误")
+    assert headline() == sum(job()["open"].values()) == 0 and job()["total"] == n
+    assert not re.search(r"\d+ 处</b>", page())                # nothing left to point at in the checklist
+    set_(findings[0], "open")
+    assert headline() == 1
 
 
 def test_saved_signature_can_be_read_back(done_job):
