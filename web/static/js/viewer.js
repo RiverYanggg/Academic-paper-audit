@@ -513,6 +513,7 @@ export function createViewer(jobId, { onPickFinding, onModeChange } = {}) {
     markActive,
     locateFinding,
     openFind,
+    page: () => activePage,
     findOpen: () => !findBar.hidden,
     findFocused: () => document.activeElement === findIn,
     destroy() {

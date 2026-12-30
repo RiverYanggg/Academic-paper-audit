@@ -15,7 +15,6 @@ export async function homeView() {
   let mode = store.get('mode', 'full');
   let engine = store.get('engine', '');
   let model = store.get('model', '');
-  let online = true;
   let timer = 0;
   let dead = false;
 
@@ -40,8 +39,6 @@ export async function homeView() {
           onclick: () => { engine = x.id; model = m; store.set('engine', engine); store.set('model', model); close(); paint(); },
         }, m || '默认模型')));
     }),
-    h('label.pop-check', h('input', { type: 'checkbox', checked: online, onchange: e => { online = e.target.checked; } }),
-      h('span', '联网核验参考文献')),
   ], { up: true });
   const start = h('button.btn.pri', { type: 'button', onclick: () => busy(start, submit) }, '开始');
   const composer = h('section.composer', drop, h('div.composer-bar', seg, engineMenu.wrap, h('span.grow'), start));
@@ -83,7 +80,6 @@ export async function homeView() {
     fd.append('mode', mode);
     fd.append('harness', mode === 'full' ? engine : 'program_only');
     if (mode === 'full' && model) fd.append('model', model);
-    fd.append('online', mode === 'citation_only' || online ? '1' : '0');
     location.hash = '#/jobs/' + (await api('/jobs', fd)).id;
   }
 

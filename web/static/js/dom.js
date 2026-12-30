@@ -149,3 +149,17 @@ export function splitPoints(text) {
   return clean(text).split(/\n+|(?:^|\s|(?<=[；;。：:]))(?=\d{1,2}(?:[、)）]|\.(?!\d)))/)
     .map(x => x.replace(/^\s*\d{1,2}(?:[、)）]|\.(?!\d))\s*/, '').trim()).filter(Boolean);
 }
+
+// Passages the authors left unfinished (XX.X%, Section ??, [TODO …]) are quoted as they stand, and marked.
+const UNFINISHED = /X{2,}\.X+\s?%?|X{2,}\s?%|(?<![A-Za-z])X{3,}(?![A-Za-z])|\?{2,}|\[(?:TODO|TBD|FIXME|CITE|cite|REF|ref)\b[^\]]*\]|\b(?:TODO|TBD|FIXME)\b|[Ll]orem ipsum/g;
+export function quoted(text) {
+  const s = String(text).normalize('NFC').replace(/[\u2f00-\u2fdf\ufb00-\ufb06\u{1d400}-\u{1d7ff}]/gu, c => c.normalize('NFKC'))
+    .replace(/[\u200b-\u200f\u2060-\u2064\ufeff\u00ad]/g, '').replace(/(?:[\ue000-\uf8ff\ufffd]|\(cid:\d+\))+/g, '[符号]');
+  const out = [];
+  let at = 0;
+  for (const m of s.matchAll(UNFINISHED)) {
+    out.push(s.slice(at, m.index), h('mark', { title: '论文原稿中未写完的内容' }, m[0]));
+    at = m.index + m[0].length;
+  }
+  return [...out, s.slice(at)];
+}

@@ -1,9 +1,10 @@
-// Result page: the PDF on the left; 问题清单 and 核查明细 on the right.
+// Result page: the PDF on the left; 问题清单, 核查明细 and 问问 AI on the right.
 import { api, busy, confirmBox, toast } from './api.js';
 import {
-  CHECK_ZH, GROUPS, LEVELS, clean, evidenceParts, h, levelOf, pageOf, popMenu, renderMarkdown, set, splitPoints,
+  CHECK_ZH, GROUPS, LEVELS, clean, evidenceParts, h, levelOf, pageOf, quoted, renderMarkdown, set, splitPoints,
 } from './dom.js';
-import { openSign } from './sign.js';
+import { createChat } from './chat.js';
+import { openExport } from './export.js';
 import { createViewer } from './viewer.js';
 
 export function createResult(id, { reload }) {
@@ -23,43 +24,25 @@ export function createResult(id, { reload }) {
 
   // ---------------------------------------------------------------- Header
   const title = h('h1');
-  const exportBtn = h('button.btn.pri.sm', { type: 'button' }, '导出');
-  const menu = popMenu(exportBtn, close => {
-    const url = q => `/api${path}/export?${q}`;
-    return [
-      h('button.pop-item', { type: 'button', onclick: () => { close(); sign(); } }, D.sign_state === 'valid' ? '已签字' : D.sign_state === 'stale' ? '重新签字' : '签字'),
-      h('div.pop-line'),
-      h('button.pop-item', { type: 'button', onclick: () => { close(); pdf(url('format=pdf'), url('format=html&inline=1&print=1')); } }, 'PDF'),
-      h('a.pop-item', { href: url('format=html'), download: '', onclick: close }, 'HTML'),
-    ];
-  });
+  const exportBtn = h('button.btn.pri.sm', {
+    type: 'button',
+    onclick: () => busy(exportBtn, async () => { await saving; await openExport({ path, state: () => D.sign_state, onState: x => { D.sign_state = x; } }); }),
+  }, '导出');
   const mobile = h('div.seg.only-narrow');
-  const head = h('header.bar-top', h('a.icon-btn', { href: '#/', 'aria-label': '返回' }, '‹'), title, mobile, menu.wrap);
-
-  const pdf = (href, fallback) => busy(exportBtn, async () => {
-    const res = await fetch(href);
-    if (res.status === 501) { window.open(fallback, '_blank', 'noopener'); return; }   // no browser to print with: use this one
-    if (!res.ok) throw new Error('导出失败');
-    const name = decodeURIComponent((res.headers.get('content-disposition') || '').split("''")[1] || '核查报告.pdf');
-    const a = h('a', { href: URL.createObjectURL(await res.blob()), download: name });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  });
-
-  const sign = () => openSign({
-    signed: D.sign_state === 'valid',
-    save: async image => { D.sign_state = (await api(path + '/sign', { image })).sign_state; toast('已签字'); },
-    clear: async () => { D.sign_state = (await api(path + '/sign', undefined, 'DELETE')).sign_state; toast('已撤销签字'); },
-  });
+  const head = h('header.bar-top', h('a.icon-btn', { href: '#/', 'aria-label': '返回' }, '‹'), title, mobile, exportBtn);
 
   // ---------------------------------------------------------------- Layout
   const tabs = h('div.tabs', { role: 'tablist' });
   const issues = h('div.pane', { role: 'tabpanel' });
   const checks = h('div.pane', { role: 'tabpanel', hidden: true });
+  const chat = createChat(id, {
+    getData: () => D,
+    getPage: () => viewer.page(),
+    goPage: p => viewer.goToPage(p, true),
+    goFinding: fp => { show('issues'); select(fp, { scrollPdf: true, scrollCard: true }); },
+  });
   const split = h('div.split', { role: 'separator', 'aria-orientation': 'vertical' });
-  const body = h('div.cols', { dataset: { m: 'side' } }, viewer.el, split, h('aside.side', tabs, issues, checks));
+  const body = h('div.cols', { dataset: { m: 'side' } }, viewer.el, split, h('aside.side', tabs, issues, checks, chat.el));
   const el = h('div.work', head, body);
 
   split.onpointerdown = e => {
@@ -76,48 +59,82 @@ export function createResult(id, { reload }) {
     tab = next;
     issues.hidden = tab !== 'issues';
     checks.hidden = tab !== 'checks';
-    set(tabs, [['issues', '问题清单', D.findings.length], ['checks', '核查明细', 0]].map(([k, zh, n]) => h('button', {
-      type: 'button', role: 'tab', 'aria-selected': String(tab === k), onclick: () => show(k),
+    chat.el.hidden = tab !== 'chat';
+    set(tabs, [['issues', '问题清单', D.findings.length], ['checks', '核查明细', 0], ['chat', '问问 AI', 0]].map(([k, zh, n]) => h('button', {
+      type: 'button', role: 'tab', 'aria-selected': String(tab === k), onclick: () => { show(k); if (k === 'chat') chat.open(); },
     }, zh, n > 0 && h('span', n))));
   }
 
   // ---------------------------------------------------------------- 问题清单
   const statusOf = f => D.triage?.[f.fingerprint]?.status || f.triage?.status || 'open';
 
-  async function mark(f, status) {
-    const res = await api(path + '/triage', { fingerprint: f.fingerprint, status, note: D.triage?.[f.fingerprint]?.note || '' });
-    D.triage = res.triage;
-    if (D.sign_state === 'valid') D.sign_state = 'stale';
-    const c = cards.get(f.fingerprint);
-    c.el.dataset.st = status;
-    paintActions(c.el.querySelector('.acts'), f);
+  const noteOf = f => D.triage?.[f.fingerprint]?.note || '';
+  let saving = Promise.resolve();      // saves run one after another, in the order they were made
+
+  function save(f, status, note) {
+    const next = saving.then(async () => {
+      if (status === statusOf(f) && note === noteOf(f)) return;
+      D.triage = (await api(path + '/triage', { fingerprint: f.fingerprint, status, note })).triage;
+      if (D.sign_state === 'valid') D.sign_state = 'stale';
+      const c = cards.get(f.fingerprint);
+      if (c) c.el.dataset.st = status;
+    });
+    saving = next.catch(() => {});
+    return next;
   }
 
-  function paintActions(box, f) {
-    const cur = statusOf(f);
-    set(box, [['resolved', f.kind === 'verify' ? '已核实' : '已处理'], ['dismissed', '误报']]
-      .filter(([k]) => !(f.kind === 'verify' && k === 'dismissed'))
-      .map(([k, zh]) => {
-        const b = h('button' + (cur === k ? '.on' : ''), { type: 'button', 'aria-pressed': String(cur === k), onclick: () => busy(b, () => mark(f, cur === k ? 'open' : k)) }, zh);
+  // 已处理 / 误报 and the note. 误报 needs a reason: without one the button only asks for it.
+  function handling(f) {
+    const verify = f.kind === 'verify';
+    const ta = h('textarea.note', { rows: 1, maxLength: 2000, 'aria-label': '备注', value: noteOf(f) });
+    const row = h('div.acts');
+    let asking = false;
+    const fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 2 + 'px'; };
+    const paint = () => {
+      const cur = statusOf(f);
+      ta.placeholder = asking ? '为什么是误报（必填）' : '备注，会写进报告';
+      ta.classList.toggle('need', asking);
+      const act = (k, zh) => {
+        const b = h('button' + (cur === k ? '.on' : ''), { type: 'button', 'aria-pressed': String(cur === k), onclick: () => busy(b, () => set1(cur === k ? 'open' : k)) }, zh);
         return b;
-      }));
+      };
+      const yes = asking && h('button.on', { type: 'button', disabled: !ta.value.trim(), onclick: () => busy(yes, () => set1('dismissed')) }, '确认误报');
+      set(row, asking ? [yes, h('button', { type: 'button', onclick: () => { asking = false; paint(); } }, '取消')]
+        : [act('resolved', verify ? '已核实' : '已处理'), !verify && act('dismissed', '误报')],
+      h('span.grow'), D.chat_available !== false && h('button', { type: 'button', onclick: () => { show('chat'); chat.open(f); } }, '问 AI'));
+    };
+    const set1 = async status => {
+      const note = ta.value.trim();
+      if (status === 'dismissed' && !note) { asking = true; paint(); ta.focus(); return; }
+      await save(f, status, note);
+      asking = false;
+      paint();
+    };
+    ta.oninput = () => { fit(); if (asking) row.firstChild.disabled = !ta.value.trim(); };
+    ta.onchange = () => busy(null, async () => {
+      if (asking) return;                                 // saved together with 确认误报
+      const note = ta.value.trim();
+      if (!note && statusOf(f) === 'dismissed') { ta.value = noteOf(f); fit(); throw new Error('误报需要写明理由'); }
+      await save(f, statusOf(f), note);
+    }).catch(e => toast(e.message, true));
+    paint();
+    requestAnimationFrame(fit);
+    return [ta, row];
   }
 
   function detail(f) {
     const onPage = p => viewer.goToPage(p, true);
     const locs = f.locate || [];
     const squash = t => String(t || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-    const acts = h('div.acts');
-    paintActions(acts, f);
     return h('div.card-body',
       evidenceParts(f.evidence).map(p => {
         if (!p.quote) return renderMarkdown(clean(p.text), { onPage, compact: true });
         const q = squash(p.text);
         const li = locs.findIndex(l => l.text && !l.cont && (squash(l.text).startsWith(q.slice(0, 60)) || q.startsWith(squash(l.text).slice(0, 60))));
-        return li < 0 ? h('blockquote', p.text) : h('blockquote.jump', { role: 'button', tabIndex: 0, onclick: () => viewer.locateFinding(f, li) }, p.text);
+        return li < 0 ? h('blockquote', quoted(p.text)) : h('blockquote.jump', { role: 'button', tabIndex: 0, onclick: () => viewer.locateFinding(f, li) }, quoted(p.text));
       }),
       f.action && h('div.fix', h('b', '建议'), renderMarkdown(clean(f.action), { onPage, compact: true })),
-      acts);
+      handling(f));
   }
 
   function card(f) {
@@ -176,8 +193,9 @@ export function createResult(id, { reload }) {
     const row = c => {
       const n = D.findings.filter(f => f.check === c.check).length;
       const ok = c.status === 'ok';
+      const worst = ['high', 'mid', 'low'].find(k => D.findings.some(f => f.check === c.check && levelOf(f) === k));
       const note = !ok && c.check !== 'logic.agent' ? clean(c.note) : '';
-      const line = [h('i.mark.' + (ok ? 'ok' : 'part')), h('span.grow', CHECK_ZH[c.check] || c.name),
+      const line = [h('i.mark.' + (worst ? 'hit.' + worst : ok ? 'ok' : 'part')), h('span.grow', CHECK_ZH[c.check] || c.name),
         n ? h('button.link.num', { type: 'button', onclick: e => { e.preventDefault(); select(null); check = c.check; lv = ''; paintIssues(); show('issues'); issues.scrollTop = 0; } }, `${n} 处`)
           : !ok && h('span.sub', '未完成')];
       return note ? h('details.check', h('summary', line), h('p.sub', note)) : h('div.check', line);
@@ -240,6 +258,6 @@ export function createResult(id, { reload }) {
       paintChecks();
       show(tab);
     },
-    destroy() { document.removeEventListener('keydown', onKey); menu.destroy(); viewer.destroy(); },
+    destroy() { document.removeEventListener('keydown', onKey); chat.destroy(); viewer.destroy(); },
   };
 }
