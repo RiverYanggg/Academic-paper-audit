@@ -575,6 +575,21 @@ def _path_outside(target: Path, root: Path) -> bool:
         return True
 
 
+def deepseek_claude_env(env: Mapping[str, str], token: str, model: str, timeout_sec: float) -> dict[str, str]:
+    """Environment for Claude Code on DeepSeek; inherited CLAUDE* / ANTHROPIC* vars are dropped so a user shell never leaks in."""
+    return {k: v for k, v in env.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))} | {
+        "ANTHROPIC_BASE_URL": DEEPSEEK_ANTHROPIC_BASE,
+        "ANTHROPIC_AUTH_TOKEN": token,
+        "ANTHROPIC_MODEL": model,
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": model,
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": DEFAULT_DEEPSEEK_MODEL,
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek-v4-pro",
+        "CLAUDE_CODE_SUBAGENT_MODEL": model,
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+        "API_TIMEOUT_MS": str(max(60000, int(timeout_sec) * 1000)),
+    }
+
+
 def build_harness_command(
     harness_id: str,
     prompt: str,
@@ -667,23 +682,7 @@ def build_harness_command(
             if not token:
                 raise RuntimeError("DEEPSEEK_API_KEY is required to run Claude Code via DeepSeek API")
             eff_model = model or DEFAULT_DEEPSEEK_MODEL
-            # Strip inherited CLAUDE* / ANTHROPIC* vars so user shell / nested session vars never leak
-            for k in list(child_env):
-                if k.startswith("CLAUDE") or k.startswith("ANTHROPIC"):
-                    del child_env[k]
-            child_env.update(
-                {
-                    "ANTHROPIC_BASE_URL": DEEPSEEK_ANTHROPIC_BASE,
-                    "ANTHROPIC_AUTH_TOKEN": token,
-                    "ANTHROPIC_MODEL": eff_model,
-                    "ANTHROPIC_DEFAULT_SONNET_MODEL": eff_model,
-                    "ANTHROPIC_DEFAULT_HAIKU_MODEL": DEFAULT_DEEPSEEK_MODEL,
-                    "ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek-v4-pro",
-                    "CLAUDE_CODE_SUBAGENT_MODEL": eff_model,
-                    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-                    "API_TIMEOUT_MS": str(max(60000, int(timeout_sec) * 1000)),
-                }
-            )
+            child_env = deepseek_claude_env(child_env, token, eff_model, timeout_sec)
             setting_sources = "project,local"
         else:
             if not native_ok:
@@ -1356,6 +1355,19 @@ def run_harness_audit(
                 "duration_sec": round(time.monotonic() - t0, 2),
                 "error": None if ok else f"export.py failed (exit {rc})",
             }
+
+        # 3b. References no database has: search the web before the engine reads the results
+        try:
+            from . import websearch
+
+            signals = json.loads(sig_path.read_text(encoding="utf-8"))
+            if online and websearch.update_signals(signals, harness_id, root, merged_env, cancel=cancel_event, on_log=emit):
+                sig_path = out_abs / "signals.json"  # a file passed with --signals is left as it is
+                tmp = sig_path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(signals, ensure_ascii=False, indent=1), encoding="utf-8")
+                tmp.replace(sig_path)
+        except Exception as exc:  # an extra lookup must not cost the audit
+            log_fh.write(f"[warn] web lookup of references failed: {redact_secrets(str(exc), secrets)}\n")
 
         # 4. Invoke CLI harness, with the line-numbered text its anchors refer to
         lines_path = out_abs / "paper_lines.txt"

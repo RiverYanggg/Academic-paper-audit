@@ -12,6 +12,7 @@ import json
 import sys
 from pathlib import Path
 
+from . import websearch
 from .adapters import HARNESS_IDS, probe_harnesses, run_harness_audit
 
 
@@ -26,6 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     p_probe = sub.add_parser("probe", help="Inspect available harnesses and configuration (secret-safe)")
     p_probe.add_argument("--repo-root", type=Path, default=_repo_root())
     p_probe.add_argument("--json", action="store_true", dest="as_json", help="Print JSON output")
+    p_probe.add_argument("--web", action="store_true", help="Also try one real web search with each engine")
 
     p_run = sub.add_parser("run", help="Run a paper audit through a selected harness")
     p_run.add_argument("--harness", required=True, choices=HARNESS_IDS)
@@ -50,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
                 ver = r["version"] or "-"
                 model = r["default_model"] or "-"
                 print(f"{r['id']:13s} [{status:11s}] model={model:22s} ver={ver}  -- {r['note']}")
+        if args.web:
+            websearch.probe()
         return 0
 
     if args.command == "run":

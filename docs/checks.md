@@ -20,10 +20,14 @@ Source: [`citations.py`](../.agents/skills/academic-paper-audit/scripts/auditcor
 | Check | What it does | When it can be wrong |
 |---|---|---|
 | `citation.placeholder` | Finds unfinished entries: John Doe, `arXiv:2401.XXXXX`, TODO, example.com. | A dataset or challenge can have XXXX in its name. |
-| `citation.verify` | Looks up each entry in public databases. Reports entries that cannot be found, identifiers that belong to another paper, wrong authors, altered titles, misspelled names and years that are far off. Needs the network. | Books, theses, reports, translated titles and very new papers may not be indexed. Preprints change title and authors. A line break can spoil the title that was searched. Open the publisher's page before you call a reference fake. |
+| `citation.verify` | Looks up each entry in public databases. Reports entries that cannot be found, identifiers that belong to another paper, wrong authors, altered titles, misspelled names, and a venue, year or author list that differs from the record, with the BibTeX of the right record. Smaller things are grouped at a low level: preprints that have since been published, conference years off by one, duplicates. Needs the network. | Books, theses, reports, translated titles and very new papers may not be indexed. Preprints change title and authors. A line break can spoil the title that was searched. Open the publisher's page before you call a reference fake. |
 | `citation.retracted` | Compares DOIs and titles with a copy of the Retraction Watch data (about 69,000 records). Online, it also looks for retraction notices. Works offline. | The copy ages. The paper may cite the work because it was retracted. |
 
 "Cannot be found" is reported only after at least three databases answered, including a general one (Crossref, OpenAlex or Semantic Scholar) and one of DBLP, arXiv and OpenReview. Otherwise the entry is listed as to verify. If that happens to more than 10% of the entries, the check ends as `error`.
+
+In a full check, entries that no database has are also searched on the web, up to 12 per paper. The search runs on the engine that reads the paper, or on another engine you have if that one cannot search. Its answer is not taken on trust: Preflight opens the page and compares title and authors. If they match, the alert drops to a low level and shows the link, for you to confirm. A page that only cites the entry does not count. `preflight probe --web` shows which engines can search; `PREFLIGHT_WEB_SEARCH=0` turns this off.
+
+Venue and year are compared mostly with the local DBLP index. Without it, only what the other databases return is compared.
 
 A reference that exists can still be cited for something it does not say. Only the AI reading looks at that, and only as far as the PDF allows.
 

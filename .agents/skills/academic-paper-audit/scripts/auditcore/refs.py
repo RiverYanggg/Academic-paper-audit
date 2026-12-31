@@ -34,6 +34,7 @@ class Ref:
     key: str = ""
     page: int = -1
     kind: str = "paper"  # paper | web | book | software
+    venue: str = ""  # 出处原文；.bib 取 journal/booktitle，PDF 取题名之后的部分，切不准时为空
 
     @property
     def label(self) -> str:
@@ -41,7 +42,8 @@ class Ref:
 
 
 def norm(s: str) -> str:
-    s = unicodedata.normalize("NFKD", s)
+    s = re.sub(r"\\(?:text\w*|mbox|math\w+|operatorname|rm|bf|it|em)\b", " ", s)  # 登记题名里的 LaTeX 排版命令：$\text{ID}^3$
+    s = unicodedata.normalize("NFKD", s.replace("ɛ", "ε").replace("∊", "ε"))
     s = "".join(c for c in s if not unicodedata.combining(c)).lower()
     for g, a in zip("αβγδεκλμω", ("alpha", "beta", "gamma", "delta", "epsilon", "kappa", "lambda", "mu", "omega")):
         s = s.replace(g, a)
@@ -173,6 +175,8 @@ def _ref_lines(paper):
             and sum(1 for l in lines if l[0] < W / 2 - 30 and l[2] > W / 2 + 30) < 0.15 * len(lines)
         )
         two = two or any(HEAD.match(l[4].strip()) and l[0] > W / 2 - 12 for l in lines)  # 标题在右侧栏
+        lab = [l[0] for l in lines if re.match(r"\[\d{1,3}\]\s*\S", l[4].strip())]  # 末页下半是附录表格时，看编号是否分列两栏
+        two = two or sum(x < W / 2 - 60 for x in lab) >= 2 and sum(W / 2 - 12 < x < W / 2 + 26 for x in lab) >= 2
         split = W / 2 - 12
         xs = [round(l[0] / 3) for l in right]
         if xs and not two:  # 双栏但中线不在页面正中（eLife 左侧留白）
@@ -254,22 +258,23 @@ def _ref_lines(paper):
 def _join_ref_parts(parts: list[str]) -> str:
     s = ""
     for p in parts:
-        if re.search(r"(https?://\S*|\b10\.\d{4,5}/\S*)-$", s) and re.match(r"^[\w.\-/]+", p):  # 编号里的连字符是真的，不是断词
+        end = s[-400:]  # 只看末尾：长条目每接一行都从头扫一遍会慢到卡住
+        if re.search(r"(https?://\S*|\b10\.\d{4,5}/\S*)-$", end) and re.match(r"^[\w.\-/]+", p):  # 编号里的连字符是真的，不是断词
             s += p
         elif s.endswith("-") and p[:1].islower():
             s = (
                 s[:-1] + p
-                if not re.search(r"\b(self|multi|pre|non|semi|co|cross|end|text|zero|few|long|large|fine|high|low)-$", s, re.I)
+                if not re.search(r"\b(self|multi|pre|non|semi|co|cross|end|text|zero|few|long|large|fine|high|low)-$", end, re.I)
                 else s + p
             )
         elif (
-            re.search(r"(https?://\S*|10\.\d{4,5}/\S*)$", s)
+            re.search(r"(https?://\S*|10\.\d{4,5}/\S*)$", end)
             and not s.endswith(",")
             and re.match(r"^[\w\-./%?=&#]+[.,]?(\s|$)", p)
-            and (re.search(r"[-/_=?&%]$", s) or re.match(r"^[a-z\-./%?=&#]*[\d\-./_%?=&#][\w\-./%?=&#]*[.,]?(\s|$)", p))
+            and (re.search(r"[-/_=?&%]$", end) or re.match(r"^[a-z\-./%?=&#]*[\d\-./_%?=&#][\w\-./%?=&#]*[.,]?(\s|$)", p))
         ):
             s += p
-        elif re.search(r"[a-z]-$", s) and p[:1].isupper():  # Warde-/Farley
+        elif re.search(r"[a-z]-$", end) and p[:1].isupper():  # Warde-/Farley
             s += p
         else:
             s += (" " if s else "") + p
@@ -354,12 +359,13 @@ def _fallback_text_refs(paper) -> list[tuple[int, str]]:
     out, cur, curp = [], [], 0
     for p, t in raw_lines:
         if cur:
-            joined = _join_ref_parts(cur)
-            has_id = bool(YEAR.search(re.sub(r"\d{4}\.\d{4,5}", "", joined)) or ARXIV.search(joined) or DOI.search(joined))
             ended = cur[-1].endswith((".", ")", "?", "!")) or bool(re.search(r"(?i)(?:arxiv:\S+|10\.\d{4,9}/\S+)[.,]?$", cur[-1]))
-            if has_id and ended and author_start.match(t) and len(joined) > 40:
-                out.append((curp, joined))
-                cur = []
+            if ended and author_start.match(t):  # 先看这两个便宜的条件，满足了才拼接
+                joined = _join_ref_parts(cur)
+                has_id = bool(YEAR.search(re.sub(r"\d{4}\.\d{4,5}", "", joined)) or ARXIV.search(joined) or DOI.search(joined))
+                if has_id and len(joined) > 40:
+                    out.append((curp, joined))
+                    cur = []
         if not cur:
             curp = p
         cur.append(t)
@@ -389,7 +395,7 @@ def _split_pdf_refs_layout(paper) -> list[tuple[int, str]]:
     # 编号式
     for pat, need in (
         (r"^\[(\d{1,3})\]\s*", 1),
-        (r"^\[([A-Za-z][\w+\-]{1,12}\d{2}[a-z]?)\]\s*", 2),
+        (r"^\[([A-Za-z¨´`ˆ˜¸ˇ˘][\w+\-¨´`ˆ˜¸ˇ˘]{1,14}\d{2}[a-z]?)\]\s*", 2),
         (r"^(\d{1,3})\.\s+(?=\S)", 2),
         (r"^(\d{1,3})\s+(?=[A-Z])", 5),
     ):
@@ -490,11 +496,18 @@ def _lead(L) -> float:
 _INIT = r"(?:[A-Z]\.[\s\-]?)+"
 
 
+def join_accents(t: str) -> str:
+    """PDF 里与字母分离的音标：H´enaff / G¨uler / Sa´nchez-Buso´ L。"""
+    # 音标在词尾时保留词间空格（Erdinc¸ Ya˘gmurlu / Buso´ L / Erdinc¸ and），在词内时把字母接回去（Bal´ azs）
+    t = re.sub(r"(?<=[a-zA-Z])[¨´`ˆ˜¸ˇ˚˘]\s+(?=[A-Z]|(?:and|et|de|van|von)\b)", " ", t)
+    return re.sub(r"([a-zA-Z]?)\s?[¨´`ˆ˜¸ˇ˚˘]\s?(?=[a-zA-Z])", r"\1", t)
+
+
 def _surnames(text: str) -> list[str]:
     """从作者串取姓氏。兼容 "Smith, J." / "J. Smith" / "John A. Smith" / "Smith J"。"""
-    t = re.sub(r"\(.*?\)", " ", text)
-    t = re.sub(r"(?<=[a-zA-Z])[¨´`ˆ˜¸ˇ˚˘](?=\s)", "", t)  # 词尾分离音标（Erdinc¸ Ya˘gmurlu / Buso´ L），保留词间空格
-    t = re.sub(r"([a-zA-Z]?)\s?[¨´`ˆ˜¸ˇ˚˘]\s?(?=[a-zA-Z])", r"\1", t)  # 词内 TeX 分离音标：H´enaff / G¨uler / ¨Omer
+    t = join_accents(re.sub(r"\(.*?\)", " ", text))
+    t = re.sub(r"(?<=[.,;\s])(and|&)(?=[A-Z][a-z])", r"\1 ", t)  # 排版丢了空格："Ö.andSharma, K."
+    t = re.sub(r"(?<=\.)and\s", " and ", t)
     t = re.sub(r"(?i)(?<=[a-z])et al\b\.?|\bet\.?\s+al\b\.?|\band (\d+ )?others\b|\betc\b\.?|[“”\"]", "", t)
     ch = [c.strip(" ,.") for c in re.split(r"\s+and\s+|;", t) if c.strip(" ,.")]
     if len(ch) >= 2 and all(c.count(",") == 1 for c in ch) and any(re.search(r",\s*[A-Z][a-z]{2,}", c) for c in ch):
@@ -573,9 +586,14 @@ def parse_ref(idx: int, raw: str, page: int = -1) -> Ref:
     a, t = _split_author_title(raw)
     r.author_text, r.title = a, t
     r.authors = _surnames(a)
+    k = raw.find(t) if len(t) >= 8 else -1
+    if k >= 0 and len(raw) < 900:  # 粘连的条目后面是别的文献，不能当成这条的出处
+        r.venue = re.sub(r"^[\s.,:;”\"’')\]]+", "", raw[k + len(t) :])[:300]
     low = raw.lower()
     if r.url and not (r.doi or r.arxiv) and re.search(r"(?i)\baccessed\b|\bretrieved\b|last visited|访问", raw):
         r.kind = "software" if ("github" in low or "huggingface" in low or "hugging face" in low) else "web"
+    elif not (r.doi or r.arxiv) and _LAW.search(raw):
+        r.kind = "web"
     elif (
         r.url
         and not (r.doi or r.arxiv)
@@ -607,11 +625,18 @@ def parse_ref(idx: int, raw: str, page: int = -1) -> Ref:
     return r
 
 
+# 法规和标准：学术库不收录，查不到不说明问题
+_LAW = re.compile(
+    r"\b(European Parliament|Council of the European Union|Regulation \(E[UC]\)|Directive \d+/\d+|Public Law \d|Executive Order \d|ISO(?:/IEC)? \d{3,5}|IEEE Std)\b"
+)
 _VENUE = re.compile(
     r"(?i)^(in[: ]|proceedings|proc\b|advances in|arxiv|corr\b|https?:|journal|ieee|acm|siam|springer|(mit|cambridge|oxford|academic) press|[A-Z][\w ]{2,40} university press|athena|nature\b|science\b|"
     r"(the )?(\w+ ){0,3}(international )?(conference|symposium|workshop|journal|transactions|letters|review)\b|machine learning, ?\d|physical review|neural computation|"
     r"technical report|tech\.? rep|ph\.?d|master|cour?sera|citeseer|(19|20)\d\d\b|\d+[\s,(:])"
 )
+_ABBR = re.compile(
+    r"(?:[A-Z][\w\-]* ){0,3}(?i:project|technical|course|research) (?i:report)\b|(?:[Tt]he )?[A-Z][\w&\-]*\.?\s+(?:(?:[A-Z][\w&\-]*\.?|&|of|the|and|on|in|for|de)\s+){0,7}\d+\s*\("
+)  # "Pattern Recognit. 12 (2012)"
 _PART = {
     "and",
     "van",
@@ -650,8 +675,28 @@ def _namelike(t: str) -> bool:
     return (" and " in f" {head} " or "," in head) and ":" not in t
 
 
+# 网址、DOI、访问日期这些套话，连同前面的引导词
+_LINK = re.compile(
+    r"(?:\b(?i:url|doi|available (?:at|from|online(?: at)?)|retrieved from):?\s*)?https?:\s?//\s?\S+|\b(?i:doi):?\s*10\.\s?\d{4,9}/\s?\S+"
+)
+_TAIL = re.compile(
+    r"(?i)[\s(\[,;]*(?:\b(?:last )?(?:accessed|retrieved|visited)\b[^.]{0,40}|\barxiv:\S+(?:\s*\[[^\]]*\])?|\bpublisher:.*)\.?(?:\s*\d{1,3})?\s*$"
+)
+_NOT_TITLE = re.compile(r"(?i)(?:url|doi|available (?:at|from|online)|(?:last )?(?:accessed|retrieved))\b(?!\s+(?:[a-z]+\s+){3})")
+
+
 def _split_author_title(raw: str) -> tuple[str, str]:
-    s = re.sub(r"https?://\S+", "", raw).strip()
+    a, t = _split(raw)
+    if not _NOT_TITLE.match(t):
+        return a, t
+    a, t = _split(_TAIL.sub("", _TAIL.sub("", _LINK.sub("", raw).strip())))  # 切出来的是套话：去掉它们再切一次
+    return ("", "") if _NOT_TITLE.match(t) else (a, t)
+
+
+def _split(raw: str) -> tuple[str, str]:
+    s = re.sub(r"https?:\s?//\s?\S+", "", raw).strip()
+    if "“" not in s:  # 有的排版把左引号也印成 ”
+        s = re.sub(r"(?<=[\s,.:])”(?=[\w‘'’])", "“", s, count=1)
     m = re.search(r"[“\"«„](.{8,300}?)[,.]?[”\"»]", s) or re.search(r"(?<=[.,:)] )[‘’'](.{20,300}?)[,.]?[’'](?=[,.]\s)", s)
     if m and (m.start() == 0 or s[: m.start()].rstrip()[-1:] in ".,:;)" or re.search(r"\bal\.?\s*$", s[: m.start()])):
         return s[: m.start()], m.group(1).strip()
@@ -663,7 +708,7 @@ def _split_author_title(raw: str) -> tuple[str, str]:
         m
         and len(re.findall(r"[a-z]{3,} [a-z]{3,} [a-z]{3,}", m.group(1))) == 0
         and not re.search(
-            r"(?i)[.?!] In[: ]|proceedings|conference|journal|arxiv|transactions|advances in|press|[a-z]{3,}\. [A-Z][a-z]+ [a-z]{3,}",
+            r"(?i)[.?!] In[: ]|proceedings|conference|journal|arxiv|transactions|advances in|press|[a-z]{3,}\. [A-Z][a-z]+ [a-z]{3,}|\bet al\.?,?\s+\S+\s+\S+\s+\S",
             m.group(1),
         )
     ):
@@ -692,6 +737,19 @@ def _split_author_title(raw: str) -> tuple[str, str]:
         k = seg[0].rfind("∘")
         if k > 0:
             tail = re.sub(r"^[,&;\s]*(and\s+)?(et al•?[,;.\s]*)?", "", seg[0][k + 1 :])
+            # "J. Smith, K. Lee, Title"：名在前时，最后一个缩写后面先是姓，再是题名
+            m = re.match(r"^((?:(?:van|von|de|der|den|di|la|le|el|al) )*[A-Z][\w'’\-]+(?:,? et al•?)?),\s+(?=\S)", tail)
+            if m and re.match(r"[A-Z]\w?∘", seg[0]) and len(tail[m.end() :].split()) >= 3 and not _namelike(tail[m.end() :]):
+                t = un(tail[m.end() :])
+                cut = next(
+                    (
+                        c.start()
+                        for c in re.finditer(r",\s+", t)
+                        if len(t[: c.start()].split()) >= 3 and (_VENUE.match(t[c.end() :]) or _ABBR.match(t[c.end() :]))
+                    ),
+                    len(t),
+                )
+                return un(seg[0][: k + 1] + " " + m.group(1)), _clean_title(t[:cut])
             nxt = seg[1] if len(seg) > 1 else ""
             venue = not nxt or bool(_VENUE.match(nxt))
             if len(tail) >= 4 and not _namelike(tail) and (len(tail) >= 16 and len(tail.split()) >= 4 or venue):
@@ -711,6 +769,7 @@ def _split_author_title(raw: str) -> tuple[str, str]:
 
 def _clean_title(t: str) -> str:
     t = re.sub(r"^\(?(?:19|20)\d\d[a-z]\)?[.,:]?\s+", "", t)  # 作者-年份消歧后缀 "2024b."
+    t = re.sub(r"[’'”\"]?,\s+in:?\s+[‘'“\"][A-Z0-9].*$", "", t)  # 哈佛格式："Title, in ‘Proceedings of …’"
     t = re.sub(r"[\s.,]+$", "", t)
     t = re.sub(r";\s*[A-Z][^;:]{2,60}(:\s*[^;]{2,60})?$", "", t)  # MDPI 书籍："Title; Publisher: City, Country"
     t = re.sub(r"(?i),?\s*(volume|vol\.?)\s*\d+$", "", t)
@@ -815,6 +874,7 @@ def refs_from_bib(bibs: dict, cited: set[str] | None) -> list[Ref]:
             am = ARXIV.search(raw) or re.search(r"\b(\d{4}\.\d{4,5})\b", f.get("eprint", ""))
             r.arxiv = am.group(1) if am else ""
             r.url = f.get("url", "")
+            r.venue = f.get("booktitle") or f.get("journal") or f.get("journaltitle") or ""
             t = f["_type"]
             if t in {"misc", "online", "software", "manual"} and not (r.doi or r.arxiv):
                 r.kind = "software" if "github" in raw.lower() else "web"

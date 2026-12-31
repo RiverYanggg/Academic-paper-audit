@@ -130,6 +130,8 @@ def markdown(v: dict) -> str:
                 f"  > {ev}" if ev else "",
                 f"  处理：{f['action']}" if f["action"] else "",
             ]
+            if bib := (f.get("data") or {}).get("bibtex"):
+                L += ["", "  ```bibtex", *("  " + x for x in bib.split("\n")), "  ```", ""]
         L += [
             "",
             "## 未执行或没有查全的检查",

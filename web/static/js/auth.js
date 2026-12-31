@@ -1,7 +1,7 @@
 // Multi-user login, invite registration, first-run admin bootstrap, password change & admin console.
 // Strictly pure DOM (ZERO innerHTML), styled for the neutral minimalist UI.
 import { api, busy, toast } from './api.js';
-import { h, popMenu, render, set, when } from './dom.js';
+import { copyText, h, popMenu, render, set, when } from './dom.js';
 
 export const Auth = {
   state: null, // { auth_enabled, authenticated, needs_bootstrap, user }
@@ -37,24 +37,6 @@ export async function doLogout() {
   toast('已退出登录');
   if (location.hash && location.hash !== '#/') location.hash = '#/';
   onAuthChange?.();
-}
-
-async function copyText(text) {
-  const val = String(text || '');
-  if (!val) return;
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(val);
-      return;
-    }
-  } catch {
-    // fall through to textarea fallback
-  }
-  const ta = h('textarea', { value: val, style: 'position:fixed;opacity:0' });
-  document.body.append(ta);
-  ta.select();
-  try { document.execCommand('copy'); } catch { /* ignore */ }
-  ta.remove();
 }
 
 function dialogModal(title, bodyEl, buildAction) {

@@ -76,6 +76,19 @@ Preflight 0.4.2 is the earlier tool from which the check modules were adapted. I
 
 The later scoring differs in two ways. A finding counts at any severity, and missed problems were judged again by [explicit rules](prompts/realign.txt). The two other methods were not judged again, so there is no comparison under the new scoring.
 
+## References on public data
+
+The reference check alone, without an AI engine or web search, on a sample of [HALLMARK](https://github.com/rpatrik96/hallmark) (`test_public`): up to 8 entries for each of 14 kinds of error, and correct entries. None of them was used to tune the rules. "Before" is version 1.0.0.
+
+| | Errors found | Found at MEDIUM or higher | False alarms |
+|---|---:|---:|---:|
+| Before, with the local DBLP index | 75/112 | 62/112 | 0/60 |
+| Now, with the local DBLP index | 108/112 | 95/112 | 0/60 |
+| Before, without it (smaller sample) | 37/56 | 31/56 | 0/30 |
+| Now, without it (smaller sample) | 41/56 | 35/56 | 0/30 |
+
+Almost all of the gain is in wrong venues, preprints cited as published, invented venues and incomplete author lists, and most of it [needs the index](../docs/deployment.md#environment-variables). The sample is drawn by kind of error, so these are not scores on the whole benchmark. [tools/hallmark.py](tools/hallmark.py) repeats the measurement.
+
 ## Engines
 
 A small test with an earlier version: two papers, 11 problems, the same results of the program checks given to each engine.
@@ -106,6 +119,7 @@ The prompts and the output labels are in Chinese.
 | [metrics.json](metrics.json) | All published counts. The current result is under `current`. |
 | [prompts/](prompts) | Instructions for reading, scoring and checking findings |
 | [tools/summary.py](tools/summary.py) | Adds up the counts of the earlier scoring (207, 161 and 235 of 279) |
+| [tools/hallmark.py](tools/hallmark.py) | Measures the reference check on public data. Asks the databases, needs no private data |
 | [tools/ab.py](tools/ab.py) | Compares one pass with two. Needs the private data |
 | Other scripts in [tools/](tools) | The rest of the evaluation. Need the private data |
 
