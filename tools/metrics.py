@@ -53,6 +53,6 @@ snapshot = dict(
                for k in sorted({x['类型'] for x in targets})},
     ref_status=dict(Counter(x['状态'] for x in refs)))
 path = ROOT/'docs/metrics.json'
-if path.exists() and 'calibrated' in (old := json.loads(path.read_text(encoding='utf-8'))):
-    snapshot['calibrated'] = old['calibrated']      # written by benchmark/tools/rescore.py
+old = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+snapshot |= {k: old[k] for k in ('calibrated', 'current') if k in old}      # written by benchmark/tools/rescore.py and ab.py
 path.write_text(json.dumps(snapshot, indent=2, ensure_ascii=False,sort_keys=True)+'\n')

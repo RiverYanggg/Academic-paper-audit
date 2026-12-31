@@ -64,13 +64,18 @@ def summary():
     yield table(['组别', '误报 / 可判定提醒', '无法判定'], rows)
 
 
-def calibrated():
-    c = data['calibrated']
+def calibrated(c):
     rows = [[k, n, ratio(x, n), n - x] for k, (x, n) in c['groups'].items()]
     rows.append(['合计', c['known'], ratio(c['detected'], c['known']), c['known'] - c['detected']])
     yield table(['组别', '已知问题', '检出', '未检出'], rows)
     rows = [[k, n, ratio(x, n), n - x] for k, (x, n) in sorted(c['types'].items(), key=lambda t: t[1][0] - t[1][1])]
     yield table(['类别', '已知问题', '检出', '未检出'], rows)
+
+
+def alerts():
+    rows = [[k, mode, n, f'{total / n:.1f}', ratio(bad, total - unknown), unknown]
+            for k, modes in data['current']['alerts'].items() for mode, (n, total, bad, unknown) in modes.items()]
+    yield table(['组别', '做法', '篇数', '每篇提醒', '误报 / 可判定提醒', '无法判定'], rows)
 
 
 def check_misses():
@@ -110,6 +115,7 @@ flowchart TD
     PDF --> A["路径 A · Agent 独立通读<br/>Codex / AntiGravity / Claude / DSH"]
     PDF --> B["路径 B · 确定性程序核验 (scan.py)<br/>21 项检查 → signals.json"]
     B -->|"复核程序候选 + 补查缺口"| A
+    A -->|"Codex：第二个会话只查漏"| A
     A -->|"review.json (schema 校验)"| E["export.py + locate.py<br/>report / live / locate / progress"]
     B -->|"纯程序模式 (免模型密钥)"| E
     E --> W["Web 工作台 (SSE / PDF 高亮 / Triage / Q&A)"]
@@ -120,7 +126,8 @@ check_misses()
 replacements = [
     ('ARCH', arch_md),
     ('FLOW', flow_md),
-    ('CALIBRATED', '\n\n'.join(calibrated())),
+    ('CURRENT', '\n\n'.join([*calibrated(data['current']), *alerts()])),
+    ('CALIBRATED', '\n\n'.join(calibrated(data['calibrated']))),
     ('METRICS', '\n\n'.join(summary())),
 ]
 for key, val in replacements:
@@ -134,6 +141,7 @@ doc = md.split('\n', 1)[1]
 doc = re.sub(r'<!-- ARCH -->.*?<!-- /ARCH -->', '<!-- DIAGRAM_ARCH -->', doc, flags=re.S)
 doc = re.sub(r'<!-- FLOW -->.*?<!-- /FLOW -->', '<!-- DIAGRAM_FLOW -->', doc, flags=re.S)
 doc = re.sub(r'<!-- E2E_VIZ -->.*?<!-- /E2E_VIZ -->', '<!-- DIAGRAM_E2E -->', doc, flags=re.S)
+doc = re.sub(r'<!-- CURRENT -->(.*?)<!-- /CURRENT -->', r'<div class="metrics-wrap">\n\1\n</div>', doc, flags=re.S)
 doc = re.sub(r'<!-- CALIBRATED -->(.*?)<!-- /CALIBRATED -->', r'<div class="metrics-wrap">\n\1\n</div>', doc, flags=re.S)
 doc = re.sub(r'<!-- METRICS -->(.*?)<!-- /METRICS -->', r'<div class="metrics-wrap">\n\1\n</div>', doc, flags=re.S)
 

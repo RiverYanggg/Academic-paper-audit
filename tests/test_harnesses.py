@@ -278,7 +278,7 @@ def test_timeout_recovers_valid_review_json(monkeypatch, tmp_path):
         SAMPLE_PDF,
         tmp_path,
         repo_root=REPO_ROOT,
-        timeout_sec=10,
+        timeout_sec=120,
     )
     assert res["ok"] is True
     assert Path(res["report_path"]).is_file()
@@ -375,3 +375,75 @@ def test_claude_native_auth_probe_and_dual_routing(monkeypatch, tmp_path):
     cl_both = {r["id"]: r for r in rows_both}["claude"]
     assert cl_both["models"] == ["sonnet", "opus", "deepseek-flash", "deepseek-v4-pro"]
     assert cl_both["default_model"] == "sonnet"
+
+
+def _review(*titles, calcs=(), **extra):
+    issue = dict(location="Table 1", page=1, severity="MEDIUM", evidence="原文", check="logic.agent", action="", benign="",
+                 certainty="confirmed", impact="MEDIUM", requires_correction=True)
+    return dict(summary="第一遍摘要", limitations="范围说明", fallback="", status="ok", calculations=list(calcs),
+                issues=[{**issue, "title": t} for t in titles]) | extra
+
+
+def _run_passes(monkeypatch, tmp_path, replies, harness="codex"):
+    """Run the audit with scripted sessions; each reply is a review to write, or an exit code to fail with."""
+    prompts, passes = [], []
+    monkeypatch.setattr(adapters, "build_harness_command", lambda h, prompt, **kw: (["fake", prompt], {}, [], "m"))
+    real_run = adapters._run_subprocess_streaming
+
+    def fake_run(cmd, **kwargs):
+        if cmd[0] != "fake":
+            return real_run(cmd, **kwargs)
+        assert not (tmp_path / "review.json").exists(), "a session must not see the previous one's file"
+        reply = replies[len(prompts)]
+        prompts.append(cmd[1])
+        if isinstance(reply, int):
+            return reply, "", "", reply == 130, reply == 124
+        (tmp_path / "review.json").write_text(json.dumps(reply, ensure_ascii=False), encoding="utf-8")
+        return 0, "", "", False, False
+
+    monkeypatch.setattr(adapters, "_run_subprocess_streaming", fake_run)
+    res = adapters.run_harness_audit(harness, SAMPLE_PDF, tmp_path, repo_root=REPO_ROOT, timeout_sec=120, on_pass=passes.append)
+    agent = {}
+    if res["report_path"]:
+        rep = json.loads(Path(res["report_path"]).read_text(encoding="utf-8"))
+        agent = next(c for c in rep["checks"] if c["check"] == "logic.agent")
+    return res, agent, prompts, passes
+
+
+def test_second_pass_adds_only_new_findings(monkeypatch, tmp_path):
+    calc = lambda target, status: dict(target=target, status=status, detail=target)
+    res, agent, prompts, passes = _run_passes(monkeypatch, tmp_path, [
+        _review("合计错误", "引用错位", calcs=[calc("表 1", "consistent")]),
+        _review("合计 错误", "图注矛盾", calcs=[calc("表 1", "mismatch"), calc("表 2", "consistent"), calc("表 3", "mismatch")],
+                summary="第二遍摘要", limitations="另一份说明"),
+    ])
+    assert res["ok"] and passes == [2] and len(prompts) == 2
+    assert [f["title"] for f in agent["findings"]] == ["合计错误", "引用错位", "图注矛盾"]
+    assert [c["target"] for c in agent["stats"]["calculations"]] == ["表 1", "表 3"]
+    assert agent["stats"]["summary"] == "第一遍摘要" and agent["note"] == "范围说明" and agent["status"] == "ok"
+    assert prompts[1].startswith(prompts[0]) and "第二遍查漏" not in prompts[0]
+    seen = json.loads(prompts[1].split("第一遍已报：\n")[1])
+    assert seen == [{"page": 1, "location": "Table 1", "title": t} for t in ("合计错误", "引用错位")]
+
+
+@pytest.mark.parametrize("code", [1, 124])
+def test_failed_second_pass_keeps_the_first_review(monkeypatch, tmp_path, code):
+    res, agent, _, _ = _run_passes(monkeypatch, tmp_path, [_review("合计错误"), code])
+    assert res["ok"] and [f["title"] for f in agent["findings"]] == ["合计错误"]
+    assert agent["status"] == "partial" and "第二遍查漏未完成" in agent["note"]
+
+
+def test_second_pass_may_find_nothing(monkeypatch, tmp_path):
+    res, agent, _, _ = _run_passes(monkeypatch, tmp_path, [_review("合计错误"), _review()])
+    assert res["ok"] and agent["status"] == "ok" and len(agent["findings"]) == 1
+
+
+def test_second_pass_cancel_and_other_harnesses(monkeypatch, tmp_path):
+    for d in "ab":
+        (tmp_path / d).mkdir()
+    with monkeypatch.context() as m:
+        res, _, prompts, _ = _run_passes(m, tmp_path / "a", [_review("合计错误"), 130])
+    assert not res["ok"] and res["exit_code"] == 130 and len(prompts) == 2
+    with monkeypatch.context() as m:
+        res, _, prompts, passes = _run_passes(m, tmp_path / "b", [_review("合计错误")], harness="deepseek")
+    assert res["ok"] and len(prompts) == 1 and passes == []

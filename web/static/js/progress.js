@@ -59,7 +59,10 @@ export function createProgress(id, { cancel }) {
       });
     }
     if (D.job.mode === 'full' && D.job.harness !== 'program_only') {
-      out.push({ name: 'AI 通读全文', state: stage === 'agent_review' ? 'run' : past(2) ? (pg.agent?.state === 'ok' ? 'ok' : 'part') : 'wait' });
+      const end = pg.agent?.state === 'ok' ? 'ok' : 'part';
+      const second = pg.agent?.pass === 2;
+      out.push({ name: 'AI 通读全文', state: second ? 'ok' : stage === 'agent_review' ? 'run' : past(2) ? end : 'wait' });
+      if (D.job.harness === 'codex') out.push({ name: 'AI 查漏', state: past(2) ? end : second ? 'run' : 'wait' });
     }
     out.push({ name: '生成报告', state: stage === 'done' ? 'ok' : stage === 'export' ? 'run' : 'wait' });
     return out;

@@ -38,6 +38,11 @@ _CLAUDE_SKILL_REL = Path(".claude/skills/academic-paper-audit")
 
 _VERSION_CACHE: dict[tuple[str, float], str] = {}
 _CLAUDE_AUTH_CACHE: dict[str, tuple[float, tuple[bool, str]]] = {}
+# A second, separate session that looks only for what the first one missed. Measured with Codex, so only Codex runs it.
+SECOND_PASS_HARNESSES = ("codex",)
+SECOND_PASS_PROMPT = """本次是第二遍查漏。第一遍已报的问题列在下面，视为已经处理，不要重复或改写。它们可能停在某处的一个缺陷上，也可能把论文里的数字、公式当成了正确前提，不能据此认为该处已经查完。
+请独立地从头逐段走完正文、公式、图表和附录，只报第一遍没有说出的具体缺陷。按技能的证据标准判断，没有新问题就返回空列表，不要为凑数而报。第一遍已报：
+"""
 _SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9_-]{8,}"),
     re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._-]{12,}"),
@@ -529,6 +534,29 @@ def build_audit_prompt(
         "- `check` 字段请填标准检查 ID（独立通读发现填 `logic.agent`，对应程序线索填 `citation.verify` / `randomness.shared_noise` / `numeric.partition_sum` / `numeric.table_mean` / `figure.duplicate` / `text.crossref` 等），不要把整段说明写进 `check`。",
     ]
     return "\n".join(lines)
+
+
+def build_second_pass_prompt(prompt: str, issues: list[dict[str, Any]]) -> str:
+    """The first-pass prompt plus the titles already reported; evidence is left out so it cannot anchor the reader."""
+    seen = [{k: x.get(k) for k in ("page", "location", "title")} for x in issues]
+    return f"{prompt}\n\n{SECOND_PASS_PROMPT}{json.dumps(seen, ensure_ascii=False)}"
+
+
+def merge_reviews(first: dict[str, Any], second: dict[str, Any]) -> dict[str, Any]:
+    """Add what the second pass found to the first review; the first one keeps its summary and limitations."""
+    def key(x: dict[str, Any]) -> tuple:
+        return x["page"], "".join(x["location"].split()), "".join(x["title"].split())
+
+    seen = {key(x) for x in first["issues"]}
+    issues = list(first["issues"])
+    for x in second["issues"]:
+        if key(x) not in seen:
+            seen.add(key(x))
+            issues.append(x)
+    # Recomputations that agree were already listed by the first pass, so only new discrepancies are added.
+    targets = {c["target"] for c in first["calculations"] if isinstance(c, dict)}
+    extra = [c for c in second["calculations"] if isinstance(c, dict) and c["status"] != "consistent" and c["target"] not in targets]
+    return {**first, "issues": issues, "calculations": first["calculations"] + extra}
 
 
 def _path_outside(target: Path, root: Path) -> bool:
@@ -1157,8 +1185,9 @@ def run_harness_audit(
     timeout_sec: int = 900,
     on_log: Callable[[str], None] | None = None,
     cancel_event=None,
+    on_pass: Callable[[int], None] | None = None,
 ) -> dict[str, Any]:
-    """Run full audit pipeline (pre-render -> scan.py -> harness -> validate review.json -> export.py)."""
+    """Run full audit pipeline (pre-render -> scan.py -> harness -> second pass -> validate review.json -> export.py)."""
     t0 = time.monotonic()
     root = Path(repo_root).resolve()
     pdf_abs = Path(pdf_path).resolve()
@@ -1209,7 +1238,6 @@ def run_harness_audit(
             on_log(safe)
 
     sig_path = Path(signals_path).resolve() if signals_path else (out_abs / "signals.json")
-    temp_files: list[Path] = []
     effective_model = model
 
     with log_path.open("a", encoding="utf-8") as log_fh:
@@ -1324,118 +1352,74 @@ def run_harness_audit(
             page_images=page_images,
             lines_path=lines_path,
         )
-        try:
-            cmd, child_env, temp_files, effective_model = build_harness_command(
-                harness_id,
-                prompt,
-                repo_root=root,
-                pdf_path=pdf_abs,
-                out_dir=out_abs,
-                model=model,
-                timeout_sec=timeout_sec,
-            )
-        except Exception as exc:
-            err = redact_secrets(str(exc), secrets)
-            log_fh.write(f"[error] {err}\n")
-            return {
-                "ok": False,
-                "harness": harness_id,
-                "model": effective_model,
-                "signals_path": str(sig_path) if sig_path.is_file() else None,
-                "review_path": None,
-                "report_path": None,
-                "log_path": str(log_path),
-                "exit_code": 2,
-                "duration_sec": round(time.monotonic() - t0, 2),
-                "error": err,
-            }
 
-        emit(f"[stage] launching {harness_id} (model={effective_model})")
-        try:
-            rc, raw_stdout, final_text, cancelled, timed_out = _run_subprocess_streaming(
-                cmd,
-                cwd=root,
-                env=child_env,
-                timeout_sec=timeout_sec,
-                log_fh=log_fh,
-                on_log=on_log,
-                cancel_event=cancel_event,
-                harness_id=harness_id,
-                secrets=secrets,
-            )
-        finally:
-            for tf in temp_files:
+        def review_pass(text: str) -> tuple[dict[str, Any] | None, int, str]:
+            """One harness session: `(validated review or None, exit code, error)`."""
+            nonlocal effective_model
+            temp_files: list[Path] = []
+            last_msg_file = out_abs / "last_message.txt"
+            last_msg_file.unlink(missing_ok=True)
+            try:
+                cmd, child_env, temp_files, effective_model = build_harness_command(
+                    harness_id,
+                    text,
+                    repo_root=root,
+                    pdf_path=pdf_abs,
+                    out_dir=out_abs,
+                    model=model,
+                    timeout_sec=timeout_sec,
+                )
+            except Exception as exc:
+                return None, 2, redact_secrets(str(exc), secrets)
+
+            emit(f"[stage] launching {harness_id} (model={effective_model})")
+            try:
+                rc, raw_stdout, final_text, cancelled, timed_out = _run_subprocess_streaming(
+                    cmd,
+                    cwd=root,
+                    env=child_env,
+                    timeout_sec=timeout_sec,
+                    log_fh=log_fh,
+                    on_log=on_log,
+                    cancel_event=cancel_event,
+                    harness_id=harness_id,
+                    secrets=secrets,
+                )
+            finally:
+                for tf in temp_files:
+                    try:
+                        tf.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+            if cancelled:
+                return None, 130, "Audit cancelled by user"
+            if timed_out:
+                # If the harness already finished writing a valid review.json before timing out
+                # (e.g. while printing its closing prose summary), recover and export it cleanly.
+                if extract_review_json(review_path) is None:
+                    return None, 124, f"Harness {harness_id} timed out after {timeout_sec}s"
+                log_fh.write(f"[warn] Harness {harness_id} timed out after {timeout_sec}s, but valid review.json was already written; recovering.\n")
+                log_fh.flush()
+                emit(f"[warn] {harness_id} timed out after writing review.json; recovering and exporting")
+                rc = 0
+
+            # Check Codex last_message.txt fallback if final_text empty
+            if not final_text and last_msg_file.is_file():
                 try:
-                    tf.unlink(missing_ok=True)
+                    final_text = last_msg_file.read_text(encoding="utf-8", errors="ignore")
                 except OSError:
                     pass
 
-        if cancelled:
-            return {
-                "ok": False,
-                "harness": harness_id,
-                "model": effective_model,
-                "signals_path": str(sig_path) if sig_path.is_file() else None,
-                "review_path": str(review_path) if review_path.is_file() else None,
-                "report_path": None,
-                "log_path": str(log_path),
-                "exit_code": 130,
-                "duration_sec": round(time.monotonic() - t0, 2),
-                "error": "Audit cancelled by user",
-            }
-        if timed_out:
-            # If the harness already finished writing a valid review.json before timing out
-            # (e.g. while printing its closing prose summary), recover and export it cleanly.
-            recovered_raw = extract_review_json(review_path)
-            if recovered_raw is None:
-                return {
-                    "ok": False,
-                    "harness": harness_id,
-                    "model": effective_model,
-                    "signals_path": str(sig_path) if sig_path.is_file() else None,
-                    "review_path": str(review_path) if review_path.is_file() else None,
-                    "report_path": None,
-                    "log_path": str(log_path),
-                    "exit_code": 124,
-                    "duration_sec": round(time.monotonic() - t0, 2),
-                    "error": f"Harness {harness_id} timed out after {timeout_sec}s",
-                }
-            log_fh.write(f"[warn] Harness {harness_id} timed out after {timeout_sec}s, but valid review.json was already written; recovering.\n")
-            log_fh.flush()
-            emit(f"[warn] {harness_id} timed out after writing review.json; recovering and exporting")
-            rc = 0
-
-        # Check Codex last_message.txt fallback if final_text empty
-        last_msg_file = out_abs / "last_message.txt"
-        if not final_text and last_msg_file.is_file():
+            raw_review = extract_review_json(review_path, final_text=final_text, raw_stdout=raw_stdout)
+            if raw_review is None:
+                return None, rc or 1, f"Harness {harness_id} exited ({rc}) without producing a valid review.json"
             try:
-                final_text = last_msg_file.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
-                pass
+                return validate_review_payload(raw_review, schema_path=schema_path), rc, ""
+            except Exception as exc:
+                return None, rc or 1, f"review.json schema validation failed: {exc}"
 
-        # 5. Extract & validate review.json
-        raw_review = extract_review_json(review_path, final_text=final_text, raw_stdout=raw_stdout)
-        if raw_review is None:
-            err = f"Harness {harness_id} exited ({rc}) without producing a valid review.json"
-            log_fh.write(f"[error] {err}\n")
-            return {
-                "ok": False,
-                "harness": harness_id,
-                "model": effective_model,
-                "signals_path": str(sig_path) if sig_path.is_file() else None,
-                "review_path": None,
-                "report_path": None,
-                "log_path": str(log_path),
-                "exit_code": rc or 1,
-                "duration_sec": round(time.monotonic() - t0, 2),
-                "error": err,
-            }
-
-        try:
-            clean_review = validate_review_payload(raw_review, schema_path=schema_path)
-            review_path.write_text(json.dumps(clean_review, ensure_ascii=False, indent=2), encoding="utf-8")
-        except Exception as exc:
-            err = f"review.json schema validation failed: {exc}"
+        def failed(rc: int, err: str) -> dict[str, Any]:
             log_fh.write(f"[error] {err}\n")
             return {
                 "ok": False,
@@ -1445,10 +1429,31 @@ def run_harness_audit(
                 "review_path": str(review_path) if review_path.is_file() else None,
                 "report_path": None,
                 "log_path": str(log_path),
-                "exit_code": rc or 1,
+                "exit_code": rc,
                 "duration_sec": round(time.monotonic() - t0, 2),
                 "error": err,
             }
+
+        clean_review, rc, err = review_pass(prompt)
+        if clean_review is None:
+            return failed(rc, err)
+
+        # 5. Second pass. Losing it must not lose the first review, only mark the reading as incomplete.
+        if harness_id in SECOND_PASS_HARNESSES:
+            if on_pass:
+                on_pass(2)
+            review_path.unlink(missing_ok=True)     # the new session writes its own file and does not see the first
+            second, rc2, err = review_pass(build_second_pass_prompt(prompt, clean_review["issues"]))
+            if rc2 == 130:
+                return failed(rc2, err)
+            if second is None:
+                log_fh.write(f"[warn] second pass failed: {err}\n")
+                emit(f"[warn] 第二遍查漏未完成：{err}")
+                note = "第二遍查漏未完成，以下仅为第一遍通读的结果。"
+                clean_review.update(status="partial", limitations=f"{note}{clean_review['limitations']}")
+            else:
+                clean_review = merge_reviews(clean_review, second)
+        review_path.write_text(json.dumps(clean_review, ensure_ascii=False, indent=2), encoding="utf-8")
 
         # 6. Run export.py --pages with explicit harness & llm metadata
         llm_label = f"{harness_id}/{effective_model}" if effective_model else harness_id

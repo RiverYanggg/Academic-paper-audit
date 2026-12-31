@@ -339,9 +339,19 @@ def run_job(job_dir: Path) -> int:
         atomic_write_json(progress_path, pg)
         append_log(log_path, f"阶段 3/4：启动 {harness} Agent 通读与复核…")
 
-        from harnesses.adapters import run_harness_audit
+        from harnesses.adapters import SECOND_PASS_HARNESSES, run_harness_audit
 
         agent_t0 = time.time()
+        # Share of the progress bar for the current reading pass: start time, from, to.
+        span = [agent_t0, 50, 70 if harness in SECOND_PASS_HARNESSES else 88]
+
+        def _on_pass(n: int):
+            append_log(log_path, "第一遍通读完成，开始第二遍查漏…")
+            span[:] = [time.time(), 70, 88]
+            pg["agent"].update({"pass": n, "act": "第二遍查漏"})
+            pg["percent"] = 70
+            atomic_write_json(progress_path, pg)
+
         last_pg_flush = [0.0]
 
         def _on_harness_log(line: str):
@@ -354,9 +364,9 @@ def run_job(job_dir: Path) -> int:
                 last_pg_flush[0] = now
                 pg["agent"]["act"] = clean[:140]
                 pg["agent"]["seconds"] = round(now - agent_t0, 1)
-                # Gentle asymptotic progress between 50% and 88% during agent review
-                elapsed = now - agent_t0
-                pg["percent"] = min(88, 50 + int(38 * (1.0 - 1.0 / (1.0 + elapsed / 90.0))))
+                # Gentle asymptotic progress within the current pass
+                t0, lo, hi = span
+                pg["percent"] = min(hi, lo + int((hi - lo) * (1.0 - 1.0 / (1.0 + (now - t0) / 90.0))))
                 atomic_write_json(progress_path, pg)
 
         res = run_harness_audit(
@@ -370,6 +380,7 @@ def run_job(job_dir: Path) -> int:
             timeout_sec=int(cfg.get("timeout_sec") or 1200),
             on_log=_on_harness_log,
             cancel_event=cancel_event,
+            on_pass=_on_pass,
         )
         pg["agent"]["seconds"] = round(time.time() - agent_t0, 1)
 
