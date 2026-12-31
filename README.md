@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
-    <img alt="Preflight: check the whole paper before you submit" src="docs/assets/banner-light.png" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.webp">
+    <img alt="Preflight: check the whole paper before you submit" src="docs/assets/banner-light.webp" width="100%">
   </picture>
 </p>
 
@@ -24,7 +24,7 @@
 Preflight reads a research paper the way a careful reviewer would. Give it a PDF: it recomputes the tables, looks up the references, inspects the figures and reads the whole text for contradictions. Every finding takes you to the exact place in the paper.
 
 <p align="center">
-  <img alt="A paper is dropped in, the checklist ticks off, findings jump to their place in the PDF, and a report is exported" src="docs/assets/demo.gif" width="100%">
+  <img alt="A paper is dropped in, the checklist ticks off, findings jump to their place in the PDF, and a report is exported" src="docs/assets/demo.webp" width="100%">
   <br><sub>A made-up example paper. Waiting time is shortened.</sub>
 </p>
 
@@ -88,7 +88,7 @@ The checks are also a standard [agent skill](.agents/skills/academic-paper-audit
 How each check works, and when it can be wrong: [docs/checks.md](docs/checks.md).
 
 <p align="center">
-  <img alt="The result page: the paper on the left with a table row highlighted, the finding that explains the wrong average on the right" src="docs/assets/result.png" width="100%">
+  <img alt="The result page: the paper on the left with a table row highlighted, the finding that explains the wrong average on the right" src="docs/assets/result.webp" width="100%">
 </p>
 
 ## Benchmark

@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
-    <img alt="Preflight：投稿前，检查整篇论文" src="docs/assets/banner-light.png" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.webp">
+    <img alt="Preflight：投稿前，检查整篇论文" src="docs/assets/banner-light.webp" width="100%">
   </picture>
 </p>
 
@@ -24,7 +24,7 @@
 Preflight 像一位细心的审稿人那样读论文。给它一份 PDF，它会重算表格、核对参考文献、检查图片，再通读全文找出前后矛盾。每个问题都能点回论文里的原处。
 
 <p align="center">
-  <img alt="拖入论文，清单逐项完成，点击问题跳到原文，最后导出报告" src="docs/assets/demo.gif" width="100%">
+  <img alt="拖入论文，清单逐项完成，点击问题跳到原文，最后导出报告" src="docs/assets/demo.webp" width="100%">
   <br><sub>示例论文为合成内容，等待过程已加速。</sub>
 </p>
 
@@ -85,7 +85,7 @@ uv run preflight run --harness program_only --pdf paper.pdf --out out/paper   # 
 每项检查的原理和可能出错的情况见 [docs/checks.md](docs/checks.md)（英文）。
 
 <p align="center">
-  <img alt="结果页：左侧论文高亮了表格的一行，右侧解释均值为什么不对" src="docs/assets/result.png" width="100%">
+  <img alt="结果页：左侧论文高亮了表格的一行，右侧解释均值为什么不对" src="docs/assets/result.webp" width="100%">
 </p>
 
 ## 评测
