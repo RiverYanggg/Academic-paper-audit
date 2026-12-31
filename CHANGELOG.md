@@ -4,6 +4,7 @@
 
 ### Added
 
+- The web page carries the lettering and the paper plane of the README banner. The plane takes off when an audit starts, and progress is painted as runway bars. A faint plane marks the empty 问问 AI pane and an audit without findings.
 - References that exist are also compared with their record: venue, year and full author list. The finding shows the right entry as BibTeX, with a button to copy it.
 - One grouped, low-level suggestion each for preprints that have since been published, conference years off by one, and duplicate entries. Withdrawn arXiv papers are reported.
 - Europe PMC and Open Library as further sources.
@@ -13,6 +14,7 @@
 
 - Bibliographies in Elsevier, Harvard and two-column layouts, with LaTeX in titles, or with URLs split over two lines are parsed more reliably. "URL", "doi:" and "Accessed" are no longer taken for the title.
 - Splitting the bibliography could take minutes on papers with a long appendix. It now takes seconds.
+- Numbered lists in answers of 问问 AI kept starting again at 1.
 - The DOI of a whole book on one of its chapters is no longer reported as the DOI of another paper.
 
 ## 1.0.0 (2026-12-31)

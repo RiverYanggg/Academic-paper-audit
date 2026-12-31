@@ -62,6 +62,7 @@ export function createChat(id, { getData, getPage, goPage, goFinding }) {
     current.textContent = cur?.title || '新对话';
     fresh.disabled = running() || !messages.length;
     ta.disabled = !available;
+    el.classList.toggle('talking', messages.length > 0);
     set(chip, about && h('div.chat-about', h('span.grow', about.title), h('button.icon-btn', { type: 'button', 'aria-label': '取消关联', onclick: () => { about = null; paint(); } }, '×')));
     set(log, !available ? h('p.empty', '没有可用的引擎')
       : messages.length ? messages.map(bubble)

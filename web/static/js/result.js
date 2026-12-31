@@ -251,7 +251,7 @@ export function createResult(id, { reload }) {
     });
     const by = st => mine.filter(f => statusOf(f) === st).map(card);
     set(issues, chips.length > 0 && h('div.filters', chips),
-      list.length ? list.map(card) : items.length ? h('div.all-done', h('i.mark.ok'), '都处理完了') : h('p.empty', '未发现问题'),
+      list.length ? list.map(card) : items.length ? h('div.all-done', h('i.mark.ok'), '都处理完了') : h('p.empty.clear', '未发现问题'),
       fold('已处理', by('resolved'), Boolean(lv) && !list.length),
       fold('误报', by('dismissed'), Boolean(lv) && !list.length));
     order = list.map(f => f.fingerprint);
