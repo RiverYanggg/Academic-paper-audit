@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: If Preflight helps your work, please cite it.
+title: "Preflight: check the whole paper before you submit"
+type: software
+authors:
+  - alias: RiverYanggg
+repository-code: https://github.com/RiverYanggg/Preflight
+license: AGPL-3.0-only
+version: 1.0.0
+date-released: "2026-12-31"

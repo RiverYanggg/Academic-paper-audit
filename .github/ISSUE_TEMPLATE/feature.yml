@@ -1,0 +1,11 @@
+name: Idea · 建议
+description: Suggest a check or an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What problem would it solve? · 要解决什么问题
+      description: For a new check, a real public example helps the most. 新检查项最好附一个公开的真实例子。
+    validations:
+      required: true

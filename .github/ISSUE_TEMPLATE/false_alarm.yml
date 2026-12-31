@@ -1,0 +1,27 @@
+name: False alarm · 误报
+description: Preflight reported a problem that is not one
+labels: [false alarm]
+body:
+  - type: textarea
+    id: finding
+    attributes:
+      label: The finding · 问题内容
+      description: Copy its title and text. 复制问题的标题和说明。
+    validations:
+      required: true
+  - type: textarea
+    id: truth
+    attributes:
+      label: Why it is wrong · 为什么是误报
+    validations:
+      required: true
+  - type: input
+    id: paper
+    attributes:
+      label: Paper · 论文
+      description: Link to a public paper, with the page. Please do not upload unpublished work. 请勿上传未发表的论文。
+  - type: input
+    id: engine
+    attributes:
+      label: Engine and version · 引擎和版本
+      placeholder: Codex gpt-6.3-astra, Preflight 1.0.0

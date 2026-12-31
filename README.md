@@ -1,198 +1,155 @@
-# 论文可信度核查 · Academic Paper Audit
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.png">
+    <img alt="Preflight: check the whole paper before you submit" src="docs/assets/banner-light.png" width="100%">
+  </picture>
+</p>
 
-面向科研投稿前自查的**多宿主 Agent 技能 + 确定性取证内核 + 本地 Web 审稿工作台**。  
-Python 引擎负责 21 项可重复的程序取证（表格复算、伪随机曲线指纹、图像复用、书目多源核验、撤稿检索、隐藏提示注入等），AI Agent 独立通读全文、复核候选并补查遗漏，统一输出带**原文证据、PDF 坐标定位与覆盖缺口**的可审计报告。
+<p align="center">
+  <b>English</b> ·
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/checks.md">Checks</a> ·
+  <a href="#benchmark">Benchmark</a> ·
+  <a href="docs/architecture.md">Architecture</a>
+</p>
 
-**[开发与架构文档](docs/开发文档.md)**　·　[离线 HTML 汇报稿](docs/开发文档.html)　·　[技能入口](.agents/skills/academic-paper-audit/SKILL.md)　·　[多宿主适配说明](harnesses/README.md)　·　[评测说明](benchmark/README.md)
+<p align="center">
+  <a href="https://github.com/RiverYanggg/Preflight/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/RiverYanggg/Preflight/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="pyproject.toml"><img alt="Python 3.11 and 3.12" src="https://img.shields.io/badge/python-3.11%20%7C%203.12-0B6B4F"></a>
+  <a href="LICENSE"><img alt="AGPL-3.0 license" src="https://img.shields.io/badge/license-AGPL--3.0-0B6B4F"></a>
+  <a href="CONTRIBUTING.md"><img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-0B6B4F"></a>
+</p>
 
-## 核心特性
+Preflight reads a research paper the way a careful reviewer would. Give it a PDF: it recomputes the tables, looks up the references, inspects the figures and reads the whole text for contradictions. Every finding takes you to the exact place in the paper.
 
-- **双轨核查引擎**：21 项 PDF 确定性检查 + Agent 独立通读（`logic.agent`，共 22 个状态槽位）；单项失败、离线或未覆盖范围显式记为 `partial` / `skipped` / `error`，绝不将“未查到”静默算作“通过”。
-- **四大 Agent 宿主原生适配**：以 `.agents/skills/academic-paper-audit/` 为唯一技能源，统一支持 **Codex (`codex`)**、**AntiGravity (`agy`)**、**Claude Code（免订阅直连 DeepSeek API）** 与 **DeepSeek Harness (`dsh`)**，同时保留零密钥的纯程序模式（`program_only`）。
-- **Web 审稿工作台**：FastAPI + 零构建 ES Module 前端。拖入 PDF，等清单逐项打勾，然后左侧看原文、右侧看问题，最后导出可签字的 HTML / PDF 报告。
-- **开箱即安全**：所有 API 密钥仅通过环境变量或未跟踪的 `.local/.env` / `.env` 注入，接口响应与日志自动脱敏；CLI 扫描默认离线（需显式加 `--online`），Web 工作台始终联网核验参考文献（只发送书目元数据，从不外传论文全文）。
+<p align="center">
+  <img alt="A paper is dropped in, the checklist ticks off, findings jump to their place in the PDF, and a report is exported" src="docs/assets/demo.gif" width="100%">
+  <br><sub>A made-up example paper. Waiting time is shortened.</sub>
+</p>
 
----
+## Highlights
 
-## 快速开始
+- **The whole paper, not just the references.** Numbers, formulas, tables, figures, curves, citations, hidden text and claims that contradict each other.
+- **Programs and AI, together.** 21 deterministic checks produce evidence you can recompute. An AI agent then reads the full text, verifies those leads and looks for what programs cannot see.
+- **Every finding shows its source.** Click one and the PDF scrolls to the sentence, table cell or figure behind it.
+- **"Not checked" never reads as "passed".** Anything skipped, offline or unfinished is listed as such, in the app and in the report.
+- **A report you can sign.** Mark findings as handled or as false alarms, add notes, sign, and export a PDF or HTML file.
+- **Runs on your machine.** Use the AI tool you already have: Codex, AntiGravity, Claude Code or DeepSeek. The programs also work without any AI.
 
-先确保本机已安装 Git 与 [uv](https://docs.astral.sh/uv/)，克隆仓库后可按以下任一方式启动（推荐 Python 3.12，适用于 macOS / Linux）：
+## Quick start
 
-### 方式 A：让 AI Agent 帮你一键部署（推荐）
-
-在仓库根目录打开 **Codex / AntiGravity / Claude Code / DeepSeek Harness** 任一客户端，直接粘贴下面这段提示词：
-
-```text
-请帮我部署并启动当前仓库（academic-paper-audit）的完整运行环境与 Web 审稿工作台：
-1. 使用 `uv venv --python 3.12 .venv` 创建虚拟环境，并安装 `.agents/skills/academic-paper-audit/requirements.txt`、`requirements-web.txt` 和 `pytest`。
-2. 运行 `.venv/bin/python -m harnesses probe` 检查本机可用宿主（Codex / AntiGravity / Claude Code / DeepSeek Harness）并向我汇报状态。
-3. 运行 `PYTHONPATH=".agents/skills/academic-paper-audit/scripts:." .venv/bin/python -m pytest -q tests/test_contract.py tests/test_upgrade.py tests/test_harnesses.py tests/test_web_api.py` 确认环境与接口自检通过。
-4. 启动 Web 工作台：`.venv/bin/python -m web --host 127.0.0.1 --port 8800`，然后告诉我访问地址 `http://127.0.0.1:8800`。
-注意：不要把任何真实 API Key 写入 Git 跟踪文件；如需配置 DeepSeek API，提示我在终端 `export DEEPSEEK_API_KEY=...` 或写入未跟踪的 `.local/.env`。
-```
-
-### 方式 B：手动 3 步部署
-
-```sh
-# 1. 克隆并创建 Python 3.12 环境，安装取证核心与 Web 工作台依赖
-git clone https://github.com/RiverYanggg/Academic-paper-audit.git
-cd Academic-paper-audit
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python -r .agents/skills/academic-paper-audit/requirements.txt -r requirements-web.txt pytest
-
-# 2. （可选）配置 DeepSeek API Key（环境变量或复制 .env.example 为 .local/.env）
-cp .env.example .local/.env   # 按需填入 DEEPSEEK_API_KEY，.local/ 已列入 .gitignore
-.venv/bin/python -m harnesses probe
-
-# 3. 启动 Web 审稿工作台（或直接运行 CLI 演练）
-.venv/bin/python -m web --host 127.0.0.1 --port 8800
-```
-
-### 开箱体验内置演示样例（`examples/`）
-
-仓库自带 4 份原创、无版权风险的合成演示论文（无需自备测试 PDF，详见 [examples/README.md](examples/README.md)）：
-
-- [`examples/01_fabricated_curves_and_citations.pdf`](examples/01_fabricated_curves_and_citations.pdf)：覆盖伪随机曲线指纹、双曲线共享噪声、假作者/错编号/虚构书目、表格均值/百分比算错与公式逻辑矛盾。
-- [`examples/02_image_duplication_and_llm_residue.pdf`](examples/02_image_duplication_and_llm_residue.pdf)：覆盖跨图水平翻转图像复用、白底白字审稿提示注入、LLM 对话残留、未填占位符与悬空图表引用。
-- [`examples/03_clean_control_paper.pdf`](examples/03_clean_control_paper.pdf)：干净对照组，验证零误报基线（0 BLOCKER / 0 HIGH / 0 MEDIUM / 0 LOW）。
-- [`examples/04_citation_integrity_and_retraction.pdf`](examples/04_citation_integrity_and_retraction.pdf)：参考文献失实与撤稿引用专项演示（覆盖不存在的虚构文献、真题假作者/错年份、arXiv/DOI 编号错配、真实已撤稿文献与正文引用占位符）。
-
-在 Web 工作台首页的 **一键体验典型样例** 卡片中可直接一键发起核查，或命令行运行：
+You need [Git](https://git-scm.com) and [uv](https://docs.astral.sh/uv/), on macOS or Linux.
 
 ```sh
-S=.agents/skills/academic-paper-audit
-.venv/bin/python "$S/scripts/scan.py" examples/01_fabricated_curves_and_citations.pdf out/demo01/signals.json --online --cache out/demo_cache.sqlite
-.venv/bin/python "$S/scripts/export.py" examples/01_fabricated_curves_and_citations.pdf out/demo01/signals.json - out/demo01 --pages
+git clone https://github.com/RiverYanggg/Preflight.git
+cd Preflight
+uv run preflight
 ```
 
-**仅运行命令行演练（离线合成样例，无需模型密钥）：**
+Open <http://127.0.0.1:8800> and drop in a PDF. No paper at hand? Try one of the [four example papers](examples/README.md), written with mistakes planted in them.
 
-```sh
-S=.agents/skills/academic-paper-audit
-.venv/bin/python "$S/scripts/scan.py" tests/sample.pdf out/sample/signals.json
-.venv/bin/python "$S/scripts/export.py" tests/sample.pdf out/sample/signals.json - out/sample --pages
-```
+> [!NOTE]
+> The app, its reports and the reviewer's instructions are in Chinese for now. Papers can be in English. [Help with an English interface](CONTRIBUTING.md) is very welcome.
 
-**仅运行纯程序书目核验（需允许向学术库发送书目元数据）：**
+### Choose an engine
 
-```sh
-# 可选：PAPER_AUDIT_HOME 指向存放 dblp.sqlite 的目录
-.venv/bin/python "$S/scripts/scan.py" paper.pdf out/refs/signals.json --only citation --online --cache out/lookups.sqlite
-.venv/bin/python "$S/scripts/export.py" paper.pdf out/refs/signals.json - out/refs
-```
+Preflight finds the engines installed on your machine. You need one of them for the full check; checking references needs none.
 
----
-
-## 多 Harness 接入指南
-
-项目以 `.agents/skills/academic-paper-audit/` 作为唯一技能源，通过 `harnesses/` 提供统一的探测与非交互运行接口（详见 [harnesses/README.md](harnesses/README.md)）：
-
-| 宿主 ID | 运行时 | 技能发现机制 | 推荐模型与认证方式 |
-|---|---|---|---|
-| `codex` | OpenAI Codex CLI (`codex exec`) | 原生扫描 `.agents/skills/` | ChatGPT / OpenAI 登录（默认 `gpt-6.3-astra`） |
-| `antigravity` | Google AntiGravity CLI (`agy -p`) | 原生扫描 `.agents/skills/` | AntiGravity CLI 登录（默认 `gemini-4-neon-high`） |
-| `claude` | Claude Code CLI (`claude -p`) | `.claude/skills/academic-paper-audit` 相对软链接指向 `.agents/skills/academic-paper-audit` | **免订阅直连 DeepSeek Anthropic 接口**（`https://api.deepseek.com/anthropic`，默认 `deepseek-flash`），需 `$DEEPSEEK_API_KEY`；适配器自动加 `--setting-sources project,local` 并清洗继承环境变量，避免 `~/.claude/settings.json` 覆盖 |
-| `deepseek` | DeepSeek Harness (`dsh headless --json`) | 原生扫描 `.agents/skills/` | DeepSeek 官方接口（默认 `deepseek-flash`，可选 `deepseek-v4-pro`），需 `$DEEPSEEK_API_KEY` |
-| `program_only` | Python (`scan.py` + `export.py`) | 无需 Agent 宿主 | 21 项本地确定性程序检查，零 API 成本 |
-
-```sh
-# 探测本机宿主状态（不输出任何密钥明文或前缀）
-.venv/bin/python -m harnesses probe
-
-# 通过任意宿主运行单篇 PDF 完整核查（输出 report.json / live.json / locate.json / p*.jpg）
-.venv/bin/python -m harnesses run --harness codex       --pdf paper.pdf --out out/run_codex  --online
-.venv/bin/python -m harnesses run --harness antigravity --pdf paper.pdf --out out/run_agy    --online
-
-export DEEPSEEK_API_KEY="your-deepseek-api-key-here"
-.venv/bin/python -m harnesses run --harness claude      --pdf paper.pdf --out out/run_claude --online
-.venv/bin/python -m harnesses run --harness deepseek    --pdf paper.pdf --out out/run_dsh    --online
-
-# 纯程序离线扫描
-.venv/bin/python -m harnesses run --harness program_only --pdf tests/sample.pdf --out out/run_prog
-```
-
-### 四宿主端到端实测成绩（双标杆论文）
-
-在相同在线程序基线（`signals.json`）上，选取开发集紧凑论文 `P057`（7 页，4 项标注，含 2× KV Cache 推导、MLA 公式、流水线前后矛盾与 PCIe 带宽设置冲突）与植入错误综合论文 `P083`（11 页，7 项标注，覆盖数字、公式、前后矛盾、共享噪声曲线造假与假作者引用）进行 4 宿主端到端实测，合计命中 **43/44（97.7%）**：
-
-| 宿主 | 模型 | `P057`（4 GT） | `P083`（7 GT） | 合计 GT 召回 | 定位高亮率 |
-|---|---|---:|---:|---:|---:|
-| *仅程序基线 (`program_only`)* | *无 LLM* | *0/4* | *3/7* | *3/11 (27.3%)* | *—* |
-| **Codex** (`codex`) | `gpt-6.3-astra` | **4/4 (100%)** | **7/7 (100%)** | **11/11 (100%)** | 40/40 (100%) |
-| **AntiGravity** (`antigravity`) | `gemini-4-neon-high` | **4/4 (100%)** | **7/7 (100%)** | **11/11 (100%)** | 24/24 (100%) |
-| **Claude Code** (`claude`) | `deepseek-flash` (DeepSeek API) | **4/4 (100%)** | **6/7 (85.7%)** | **10/11 (90.9%)** | 29/35 (82.9%) |
-| **DeepSeek Harness** (`deepseek`) | `deepseek-flash` | **4/4 (100%)** | **7/7 (100%)** | **11/11 (100%)** | 25/25 (100%) |
-
----
-
-## Web 审稿工作台使用指南
-
-启动 `.venv/bin/python -m web --host 127.0.0.1 --port 8800`（可选 `--data .local/web_data`、`--workers 2`）并访问 `http://127.0.0.1:8800`：
-
-- **提交**：拖入 PDF，选「全文核查」或「参考文献核查」。参考文献始终联网核验。引擎和模型在同一个菜单里。历史记录可以收起。
-- **等待**：核查清单逐项打勾，可以随时取消。使用 Codex 时，通读全文后会再单独查漏一遍。
-- **结果**：左侧是 PDF，右侧是「问题清单」「核查明细」和「问问 AI」。点开问题，原文自动跳转并高亮。拿不准的列为「待核实」，和问题放在同一张清单里。处理完的标为已处理或误报（误报要写理由），清单、核查明细、首页和报告里的数字随之更新。需要时可以加备注。「问问 AI」了解论文原文、全部问题和你的备注，可以开多个对话。
-- **报告**：点「导出」，在弹窗里手写签字或导入签名图片，也可以不签字直接导出。格式为 PDF 或 HTML，备注和误报理由会写进报告。签字后如果结果有变动，签字自动失效。生成 PDF 需要本机装有 Chrome、Edge 或 Chromium，否则改用浏览器打印。
-
-服务只监听本机地址，页面不显示密钥。
-
----
-
-## 历史 132 篇基准评测快照
-
-| 口径 | 已知问题检出 | 解释 |
-|---|---:|---|
-| 加第二遍之前，原口径 | 235/279 · 84.23% | 7 篇重新通读、10 篇纯程序核验、115 篇沿用 |
-| 当前方案 | **247/253 · 97.63%** | Codex 两遍通读。开发集和留出集用现行技能重跑，各计一次，其余两组沿用。局限见[开发文档](docs/开发文档.md)第 08 节 |
-| 加第二遍之前，校准后 | 237/253 · 93.68% | 低等级提醒也算检出，重判漏检条目，移出只看 PDF 定不了的 26 条（[说明](docs/开发文档.md)第 08 节） |
-| 全部按 Agent 通读结果 | 226/279 · 81.00% | 专项保留 Agent 通读的 31/40 |
-| 假引用专项 | 40/40 | 只查书目，切出 460/464 条，另有 8 条中高等级额外提醒 |
-| 植入错误 | 75/75 | 定向重审命中 48/48，沿用其余 27 处 |
-
-排除假引用专项，其余 122 篇通读的可判定提醒中有 9/1,554（0.58%）为误读或无须处理，另有 84 条无法判断。完整指标见[开发文档](docs/开发文档.md)、[匿名汇总](docs/metrics.json)与[评测说明](benchmark/README.md)。
-
----
-
-## 项目目录结构
-
-| 目录 / 文件 | 说明 |
+| Engine | Set up |
 |---|---|
-| `.agents/skills/academic-paper-audit/` | 可独立分发的原生技能、依赖、Schema（`review.schema.json`）、取证脚本与内置数据 |
-| `.claude/skills/academic-paper-audit` | 指向 `.agents/skills/academic-paper-audit` 的相对软链接，供 Claude Code 原生发现 |
-| `harnesses/` | 多宿主统一探测、非交互运行、超时恢复与追问适配层（`adapters.py`, `__main__.py`, `README.md`） |
-| `web/` 与 `requirements-web.txt` | 本地 Web 审稿工作台（FastAPI REST/SSE 后端、SQLite 台账、多格式导出与零构建 SPA 前端） |
-| `.env.example` | 可选环境变量模板（仅占位符，使用前复制到未跟踪的 `.local/.env` 或 `.env`） |
-| `examples/` | 4 份开箱即用的原创合成演示论文（曲线造假/假引用、图像复用/隐藏注入、干净对照、参考文献失实与撤稿专项）及生成脚本与对照清单 |
-| `docs/` | 离线 HTML 汇报稿、Markdown 开发与架构文档、基准汇总快照（`metrics.json`） |
-| `tools/` | 文档构建（`build_docs.py`）、指标汇总（`metrics.py`）与独立技能包打包（`package.py`） |
-| `tests/` | 合成 PDF、旧版输入样例，以及核心契约、PRNG、多宿主与 Web API 自动化测试 |
-| `benchmark/` | 公开评测脚本与提示词；论文原件、标注答案、缓存、日志及逐篇报告仅保留在本地 |
+| [Codex](https://github.com/openai/codex) (most tested) | Sign in with `codex login` |
+| AntiGravity | Sign in with `agy login` |
+| Claude Code | Sign in, or set `DEEPSEEK_API_KEY` to use DeepSeek models |
+| DeepSeek Harness | Set `DEEPSEEK_API_KEY` |
 
-## 测试与打包发布
+`uv run preflight probe` shows what was found. Keys can go in `.local/.env`, which Git ignores; see [.env.example](.env.example).
+
+### Use it without the app
 
 ```sh
-S=.agents/skills/academic-paper-audit
-
-# 快速回归测试（契约、升级逻辑、多宿主适配与 Web API）
-PYTHONPATH="$S/scripts:." .venv/bin/python -m pytest -q tests/test_contract.py tests/test_upgrade.py tests/test_harnesses.py tests/test_web_api.py
-
-# 全量测试（含 PRNG 曲线搜索测试，耗时约 1-2 分钟）
-PYTHONPATH="$S/scripts:." .venv/bin/python -m pytest -q tests
-
-# 重新构建离线 HTML 文档（需要 Pandoc）与独立技能 ZIP 包
-.venv/bin/python tools/build_docs.py
-.venv/bin/python tools/package.py
+uv run preflight run --harness codex --pdf paper.pdf --out out/paper --online
+uv run preflight run --harness program_only --pdf paper.pdf --out out/paper   # no AI, no network
 ```
 
-安装包 `academic-paper-audit.zip` 为本地生成产物，只包含 `.agents/skills/academic-paper-audit/`（41 个文件），不会混入 `web/`、`harnesses/` 或本地评测数据。安装到其他项目时在目标仓库根目录解压并保留隐藏目录 `.agents`（若使用 Claude Code，建议同时保留或建立 `.claude/skills/academic-paper-audit` 软链接）。
+The checks are also a standard [agent skill](.agents/skills/academic-paper-audit/SKILL.md). Open this repository in Codex, AntiGravity or Claude Code and ask it to audit a PDF.
 
-## 文档导航
+## What it checks
 
-- **[docs/开发文档.md](docs/开发文档.md)** / **[docs/开发文档.html](docs/开发文档.html)**：系统架构、端到端数据流、21 项检测原理、数据契约与评测详情（HTML 支持离线演示与打印汇报）。
-- **[harnesses/README.md](harnesses/README.md)**：Codex / AntiGravity / Claude Code (DeepSeek API) / DeepSeek Harness (`dsh`) 的命令行用法与安全隔离细节。
-- **[.agents/skills/academic-paper-audit/SKILL.md](.agents/skills/academic-paper-audit/SKILL.md)**：Agent 通读原则、派生量复算标准与覆盖缺口要求。
-- **[benchmark/README.md](benchmark/README.md)**：132 篇论文分组评测设计与本地复现方法。
+| Area | Examples |
+|---|---|
+| **References** | Papers that do not exist, wrong authors or identifiers, retracted work, placeholders |
+| **Tables and statistics** | Averages that do not match their rows, shares that do not add up to 100%, impossible p-values, wrong bold "best" results |
+| **Curves** | Lines that match a seeded random generator, two "independent" runs with the same noise |
+| **Images** | Panels reused after cropping, mirroring or rotation; garbled text inside figures |
+| **Text** | Leftover chatbot replies, hidden instructions to reviewers, unfilled placeholders, references to missing figures |
+| **Reasoning** (AI) | Abstract against results, formulas against their description, claims stronger than their evidence |
 
----
+How each check works, and when it can be wrong: [docs/checks.md](docs/checks.md).
 
-检查模块移植自 Preflight，沿用 [AGPL-3.0-only](LICENSE)。数据及第三方依赖按各自使用条件管理。
+<p align="center">
+  <img alt="The result page: the paper on the left with a table row highlighted, the finding that explains the wrong average on the right" src="docs/assets/result.png" width="100%">
+</p>
+
+## Benchmark
+
+On 132 papers with 253 known problems that a reader can verify from the PDF alone, Preflight finds **247 (97.6%)**.
+
+| Problem type | Found | | Problem type | Found |
+|---|---:|---|---|---:|
+| Numbers | 54 / 54 | | Fabricated curves | 13 / 13 |
+| References | 51 / 51 | | Experiment settings | 7 / 7 |
+| Contradictions | 40 / 40 | | Duplicated images | 5 / 5 |
+| Formulas | 37 / 37 | | Claims | 19 / 21 |
+| | | | **Figures** | **21 / 25** |
+
+On the 59 held-out papers it found 76 of 80, and 1.7% of the findings that could be judged were wrong.
+
+**Read these numbers with care.** They come from Codex reading each paper twice, and the held-out papers were run this way only once. Models judged the results against written rules, 115 of the 253 results were carried over from an earlier version, and the papers themselves are not public. The weakest area is reading details inside figures. Method, comparisons and all limits: [benchmark/README.md](benchmark/README.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[PDF] --> B[21 program checks]
+    B --> C[AI reads the full paper]
+    C --> D[Second pass:<br>only what was missed]
+    D --> E[Findings linked<br>to the source text]
+    E --> F[Review and sign]
+```
+
+The second pass currently runs with Codex only. If a step fails, the result says so and keeps what was already found. More in [docs/architecture.md](docs/architecture.md).
+
+## Privacy
+
+- The app listens on `127.0.0.1` only, and papers, results and signatures stay on your disk.
+- A full check gives the paper to the AI engine you choose, under that provider's terms.
+- Looking up references sends titles, authors and identifiers to public scholarly databases, never the paper itself.
+
+A PDF is untrusted input for an AI agent. Read [SECURITY.md](SECURITY.md) before you open Preflight to other people, and [docs/deployment.md](docs/deployment.md) for running it on a server with accounts and quotas.
+
+> [!IMPORTANT]
+> A finding is a lead, not a verdict on the authors. Check it against the source text before you act on it.
+
+## Documentation
+
+| | |
+|---|---|
+| [Checks](docs/checks.md) | What each check does and when it can be wrong |
+| [Architecture](docs/architecture.md) | How a PDF becomes a report, and how to extend it |
+| [Deployment](docs/deployment.md) | Settings, accounts, quotas, running on a server |
+| [Engines](harnesses/README.md) | How the AI tools are driven |
+| [Benchmark](benchmark/README.md) | Method, results, limits |
+| [Changelog](CHANGELOG.md) | What changed |
+
+## Contributing
+
+False alarms and missed problems are the most useful reports: [open an issue](https://github.com/RiverYanggg/Preflight/issues/new/choose). To work on the code, start with [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Acknowledgments
+
+The check modules are adapted from Preflight 0.4.2. References are looked up in Crossref, arXiv, OpenReview, OpenAlex, Semantic Scholar and Hugging Face, and in a local copy of DBLP if you have one. This project is not related to the reference checker [paper-preflight](https://github.com/Fanglei-Liu/paper-preflight), which is well worth using for LaTeX and Word manuscripts.
+
+## License
+
+[AGPL-3.0](LICENSE). If you run a modified version as a service, you must offer its source code to the users.

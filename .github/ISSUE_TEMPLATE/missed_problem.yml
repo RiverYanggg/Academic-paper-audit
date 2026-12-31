@@ -1,0 +1,27 @@
+name: Missed problem · 漏检
+description: A real problem in a paper was not reported
+labels: [missed problem]
+body:
+  - type: textarea
+    id: finding
+    attributes:
+      label: The problem · 漏掉的问题
+      description: What is wrong, and where. 哪里错了，在第几页。
+    validations:
+      required: true
+  - type: textarea
+    id: truth
+    attributes:
+      label: How a reader can tell from the PDF · 从 PDF 怎么看出来
+    validations:
+      required: true
+  - type: input
+    id: paper
+    attributes:
+      label: Paper · 论文
+      description: Link to a public paper, with the page. Please do not upload unpublished work. 请勿上传未发表的论文。
+  - type: input
+    id: engine
+    attributes:
+      label: Engine and version · 引擎和版本
+      placeholder: Codex gpt-6.3-astra, Preflight 1.0.0

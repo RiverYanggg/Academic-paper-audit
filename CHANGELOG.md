@@ -1,0 +1,32 @@
+# Changelog
+
+## 1.0.0 (2026-12-31)
+
+The project is now called **Preflight**. The agent skill keeps its name, `academic-paper-audit`.
+
+### Added
+
+- A second reading pass with Codex that looks only for what the first one missed.
+- A shorter app: drop in a PDF, watch the checklist, review findings next to the paper, export a signed report.
+- A redesigned report: conclusion, list of findings, details, how each was handled, what was checked, signature.
+- Conversations about a result, with the paper, the findings and your notes as context.
+- Accounts, invitations and daily quotas for a shared server.
+- One command, `preflight`, to start the app, run a check, list engines and manage accounts.
+- Continuous integration, contribution guide, security policy and English documentation.
+
+### Changed
+
+- Benchmark result: 247 of 253 known problems found, 237 before. See [benchmark/README.md](benchmark/README.md) for the limits of this number.
+- Dependencies moved from `requirements-web.txt` to `pyproject.toml` with a lock file. `python -m web` still works.
+
+### Fixed
+
+- A web page open in the same browser could submit papers to the local app. Such requests are now refused.
+- `PAPER_AUDIT_AUTH` and the quota settings were ignored when set in `.env`.
+- The login rate limit could be avoided with a forged `X-Forwarded-For` header.
+- Checks that stop at a size limit were shown as passed. They are now shown as unfinished, with the reason.
+- `preflight run` could take a result left in the output folder by an earlier run for a new one.
+
+### Removed
+
+- Generated HTML manuals and one-off benchmark scripts.
