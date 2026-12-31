@@ -207,3 +207,6 @@ export async function copyText(text) {
   try { document.execCommand('copy'); } catch { /* ignore */ }
   ta.remove();
 }
+
+// The lettering of the README banner, as outlines.
+export const wordmark = () => h('img.word', { src: 'img/wordmark.svg', alt: 'Preflight', width: 592, height: 100 });

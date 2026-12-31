@@ -1,7 +1,7 @@
 // Multi-user login, invite registration, first-run admin bootstrap, password change & admin console.
 // Strictly pure DOM (ZERO innerHTML), styled for the neutral minimalist UI.
 import { api, busy, toast } from './api.js';
-import { copyText, h, popMenu, render, set, when } from './dom.js';
+import { copyText, h, popMenu, render, set, when, wordmark } from './dom.js';
 
 export const Auth = {
   state: null, // { auth_enabled, authenticated, needs_bootstrap, user }
@@ -148,7 +148,7 @@ export function loginView(onAuthed) {
 
       set(card,
         h('div.auth-head',
-          h('h1', 'Preflight'),
+          h('h1', wordmark()),
           h('p.sub', '初始化管理员账号')),
         form);
       setTimeout(() => uIn.focus(), 0);
@@ -196,7 +196,7 @@ export function loginView(onAuthed) {
 
       set(card,
         h('div.auth-head',
-          h('h1', 'Preflight'),
+          h('h1', wordmark()),
           h('p.sub', '论文核查')),
         tabs,
         form);
@@ -247,7 +247,7 @@ export function loginView(onAuthed) {
 
     set(card,
       h('div.auth-head',
-        h('h1', 'Preflight'),
+        h('h1', wordmark()),
         h('p.sub', '使用课题组邀请码注册')),
       tabs,
       form);

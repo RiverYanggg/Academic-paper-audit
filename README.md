@@ -21,7 +21,7 @@
 Preflight reads a research paper the way a careful reviewer would. Give it a PDF: it recomputes the tables, looks up the references, inspects the figures and reads the whole text for contradictions. Every finding takes you to the exact place in the paper.
 
 <p align="center">
-  <img alt="A paper is dropped in, the checklist ticks off, findings jump to their place in the PDF, and a report is exported" src="docs/assets/demo-en.webp" width="100%">
+  <img alt="A paper is dropped in and a paper plane takes off, the checklist ticks off, findings jump to their place in the PDF, a question about one of them is answered, and a report is signed and exported" src="docs/assets/demo-en.webp" width="100%">
   <br><sub>A made-up example paper. Waiting time is shortened.</sub>
 </p>
 

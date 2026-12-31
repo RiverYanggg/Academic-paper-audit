@@ -341,7 +341,7 @@ function parseBlocks(lines, container, onPage) {
         if (lm) {
           const indent = lm[1].replace(/\t/g, '  ').length;
           const ordered = lm[3] !== undefined;
-          items.push({ indent, ordered, lines: [lm[4]] });
+          items.push({ indent, ordered, start: parseInt(lm[3], 10) || 1, lines: [lm[4]] });
           i++;
         } else if (items.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*```/.test(lines[i])) {
           items[items.length - 1].lines.push(lines[i].trim());
@@ -356,20 +356,24 @@ function parseBlocks(lines, container, onPage) {
       let rootList = null;
       for (const it of items) {
         const tag = it.ordered ? 'ol' : 'ul';
-        const cls = it.ordered ? 'md-ol' : 'md-ul';
+        const list = () => {
+          const node = el(tag, it.ordered ? 'md-ol' : 'md-ul');
+          if (it.ordered && it.start > 1) node.start = it.start; // items set apart by blank lines keep their numbers
+          return node;
+        };
         while (stack.length > 1 && it.indent < stack[stack.length - 1].indent) {
           stack.pop();
         }
         if (!stack.length) {
-          rootList = el(tag, cls);
+          rootList = list();
           stack.push({ indent: it.indent, list: rootList, lastLi: null });
         } else if (it.indent > stack[stack.length - 1].indent + 1 && stack[stack.length - 1].lastLi) {
-          const sub = el(tag, cls);
+          const sub = list();
           stack[stack.length - 1].lastLi.appendChild(sub);
           stack.push({ indent: it.indent, list: sub, lastLi: null });
         } else if (stack[stack.length - 1].list.tagName.toLowerCase() !== tag && stack.length === 1) {
           container.appendChild(rootList);
-          rootList = el(tag, cls);
+          rootList = list();
           stack[0] = { indent: it.indent, list: rootList, lastLi: null };
         }
         const li = el('li');

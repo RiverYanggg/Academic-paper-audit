@@ -1,7 +1,7 @@
 // Home: one composer (PDF → mode → engine → start) and a collapsible history.
 import { api, busy, confirmBox, loadEnv, toast } from './api.js';
 import { Auth, userMenuControl } from './auth.js';
-import { ENGINE, LEVELS, MODES, h, levelCounts, popMenu, render, set, when } from './dom.js';
+import { ENGINE, LEVELS, MODES, h, levelCounts, popMenu, render, set, when, wordmark } from './dom.js';
 
 const MAX_BYTES = 80 * 1024 * 1024;
 const store = {
@@ -47,6 +47,10 @@ export async function homeView() {
   const start = h('button.btn.pri', { type: 'button', onclick: () => busy(start, submit) }, '开始');
   const composer = h('section.composer', drop, h('div.composer-bar', seg, engineMenu.wrap, h('span.grow'), start));
 
+  const plane = h('span.plane', { 'aria-hidden': 'true' },
+    h('img.plane-shadow', { src: 'img/plane-shadow.webp', alt: '' }),
+    h('img.plane-body', { src: 'img/plane.webp', alt: '' }));
+
   // ---------------------------------------------------------------- History
   const histScope = isAdmin ? h('div.seg.hist-scope') : null;
   const histList = h('div.hist-list');
@@ -58,7 +62,7 @@ export async function homeView() {
 
   render(
     userMenu && h('header.home-top', userMenu.el),
-    h('main.home', h('h1', 'Preflight'), composer, hist));
+    h('main.home', h('h1.brand', wordmark(), plane), composer, hist));
 
   const current = () => engines.find(x => x.id === engine);
 
@@ -90,7 +94,16 @@ export async function homeView() {
     fd.append('mode', mode);
     fd.append('harness', mode === 'full' ? engine : 'program_only');
     if (mode === 'full' && model) fd.append('model', model);
-    location.hash = '#/jobs/' + (await api('/jobs', fd)).id;
+    // The plane takes off while the paper uploads, and comes back if that fails.
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    plane.classList.add('go');
+    try {
+      const [job] = await Promise.all([api('/jobs', fd), new Promise(done => setTimeout(done, still ? 0 : 600))]);
+      location.hash = '#/jobs/' + job.id;
+    } catch (e) {
+      plane.classList.remove('go');
+      throw e;
+    }
   }
 
   // ---------------------------------------------------------------- History rows

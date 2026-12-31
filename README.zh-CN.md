@@ -23,7 +23,7 @@
 Preflight 像一位细心的审稿人那样读论文。给它一份 PDF，它会重算表格、核对参考文献、检查图片，再通读全文找出前后矛盾。每个问题都能点回论文里的原处。
 
 <p align="center">
-  <img alt="拖入论文，清单逐项完成，点击问题跳到原文，最后导出报告" src="docs/assets/demo-zh.webp" width="100%">
+  <img alt="拖入论文，纸飞机起飞，清单逐项完成，点击问题跳到原文，就其中一条向 AI 提问，最后签字导出报告" src="docs/assets/demo-zh.webp" width="100%">
   <br><sub>示例论文为合成内容，等待过程已加速。</sub>
 </p>
 

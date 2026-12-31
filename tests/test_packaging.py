@@ -40,3 +40,10 @@ def test_a_check_that_stops_at_a_limit_is_not_ok():
     assert res.status == "ok" and not res.note
     res.capped(151, 150, "张图片")
     assert res.status == "partial" and "共 151 张图片，只检查了 150 张" in res.note
+
+
+def test_pictures_named_in_the_front_end_exist():
+    static = Path(__file__).resolve().parents[1] / "web" / "static"
+    files = [*static.glob("js/*.js"), *static.glob("css/*.css")]
+    named = {m for f in files for m in re.findall(r"\bimg/[\w-]+\.\w+", f.read_text(encoding="utf-8"))}
+    assert named and all((static / m).is_file() for m in named)
