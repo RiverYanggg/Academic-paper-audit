@@ -16,6 +16,24 @@ SKILL_SCRIPTS = SKILL_DIR / "scripts"
 DEFAULT_DATA_DIR = REPO_ROOT / ".local" / "web_data"
 MAX_PDF_BYTES = 80 << 20  # 80 MB
 MAX_PDF_PAGES = 300
+DEFAULT_DAILY_FULL_QUOTA = max(0, int(os.environ.get("PAPER_AUDIT_DAILY_FULL_QUOTA") or "10"))
+MAX_USER_ACTIVE_JOBS = max(0, int(os.environ.get("PAPER_AUDIT_MAX_USER_ACTIVE") or "2"))
+
+
+def auth_enabled_from_env() -> bool:
+    return (os.environ.get("PAPER_AUDIT_AUTH") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def enabled_harnesses_from_env() -> frozenset[str] | None:
+    """Return allowed harness IDs when `PAPER_AUDIT_ENABLED_HARNESSES` is set, else None (all)."""
+    raw = (os.environ.get("PAPER_AUDIT_ENABLED_HARNESSES") or "").strip()
+    if not raw:
+        return None
+    items = {x.strip().lower() for x in re.split(r"[\s,;]+", raw) if x.strip()}
+    if not items:
+        return None
+    items.add("program_only")
+    return frozenset(items)
 
 # Ensure skill scripts (auditcore, decisions, etc.) are importable when needed.
 if str(SKILL_SCRIPTS) not in sys.path:
@@ -223,16 +241,26 @@ def _fallback_probe_harnesses(repo_root: Path) -> list[dict[str, Any]]:
     ]
 
 
-_HARNESS_PROBE_CACHE: dict[tuple[str, str, str], tuple[float, dict[str, Any]]] = {}
+_HARNESS_PROBE_CACHE: dict[tuple[str, ...], tuple[float, dict[str, Any]]] = {}
 
 
-def get_harnesses_info(repo_root: Path = REPO_ROOT, *, force: bool = False) -> dict[str, Any]:
+def get_harnesses_info(
+    repo_root: Path = REPO_ROOT,
+    *,
+    force: bool = False,
+    allowed_harnesses: frozenset[str] | None = None,
+) -> dict[str, Any]:
     """Return secret-safe harness & environment status for /api/harnesses (cached 30s unless force=True)."""
     load_local_env(repo_root)
+    eff_allowed = allowed_harnesses
+    allowed_key = ",".join(sorted(eff_allowed)) if eff_allowed is not None else "*"
     cache_key = (
         str(Path(repo_root).resolve()),
         os.environ.get("DEEPSEEK_API_KEY", ""),
         os.environ.get("PAPER_AUDIT_HARNESS", ""),
+        os.environ.get("CODEX_HOME", ""),
+        os.environ.get("CODEX_BIN", ""),
+        allowed_key,
     )
     now = time.time()
     if not force and cache_key in _HARNESS_PROBE_CACHE:
@@ -249,10 +277,13 @@ def get_harnesses_info(repo_root: Path = REPO_ROOT, *, force: bool = False) -> d
 
     cleaned: list[dict[str, Any]] = []
     for h in raw:
+        hid = str(h.get("id", ""))
+        if eff_allowed is not None and hid not in eff_allowed:
+            continue
         cleaned.append(
             {
-                "id": str(h.get("id", "")),
-                "name": str(h.get("name", h.get("id", ""))),
+                "id": hid,
+                "name": str(h.get("name", hid)),
                 "available": bool(h.get("available", False)),
                 "binary": str(h.get("binary", "")),
                 "version": str(h.get("version", "")),
@@ -273,7 +304,8 @@ def get_harnesses_info(repo_root: Path = REPO_ROOT, *, force: bool = False) -> d
         (hid for hid in preferred if hid and any(h["id"] == hid and h["available"] for h in cleaned)),
         "program_only",
     )
-    chat_ok = bool(ai_harnesses) or bool(os.environ.get("DEEPSEEK_API_KEY"))
+    allow_ds_fallback = eff_allowed is None or "deepseek" in eff_allowed or "claude" in eff_allowed
+    chat_ok = bool(ai_harnesses) or (allow_ds_fallback and bool(os.environ.get("DEEPSEEK_API_KEY")))
 
     from . import __version__
 

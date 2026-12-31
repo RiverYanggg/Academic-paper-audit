@@ -6,6 +6,11 @@ const Env = {
   loadedAt: 0,
 };
 
+let onUnauthorized = null;
+export function setUnauthorizedHandler(fn) {
+  onUnauthorized = fn;
+}
+
 export function toast(msg, isError = false, action = null) {
   const root = document.getElementById('toasts');
   if (!root) return;
@@ -18,6 +23,7 @@ export async function api(path, body = undefined, method = undefined) {
   const opts = {
     method: method || (body !== undefined ? 'POST' : 'GET'),
     headers: {},
+    credentials: 'same-origin',
   };
   if (body instanceof FormData) {
     opts.body = body;
@@ -37,6 +43,9 @@ export async function api(path, body = undefined, method = undefined) {
     try { data = JSON.parse(text); } catch { data = { detail: text }; }
   }
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/auth/')) {
+      onUnauthorized?.();
+    }
     let msg = `请求失败 (${res.status})`;
     if (typeof data.detail === 'string') msg = data.detail;
     else if (Array.isArray(data.detail) && data.detail.length) {

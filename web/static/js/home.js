@@ -1,5 +1,6 @@
 // Home: one composer (PDF → mode → engine → start) and a collapsible history.
 import { api, busy, confirmBox, loadEnv, toast } from './api.js';
+import { Auth, userMenuControl } from './auth.js';
 import { ENGINE, LEVELS, MODES, h, levelCounts, popMenu, render, set, when } from './dom.js';
 
 const MAX_BYTES = 80 * 1024 * 1024;
@@ -17,6 +18,9 @@ export async function homeView() {
   let model = store.get('model', '');
   let timer = 0;
   let dead = false;
+  const isAdmin = Boolean(Auth.state?.auth_enabled && Auth.state?.user?.role === 'admin');
+  let scope = isAdmin ? store.get('scope', 'mine') : 'mine';
+  const userMenu = userMenuControl();
 
   // ---------------------------------------------------------------- Composer
   const input = h('input', { type: 'file', accept: 'application/pdf,.pdf', onchange: () => accept(input.files?.[0]) });
@@ -44,11 +48,17 @@ export async function homeView() {
   const composer = h('section.composer', drop, h('div.composer-bar', seg, engineMenu.wrap, h('span.grow'), start));
 
   // ---------------------------------------------------------------- History
+  const histScope = isAdmin ? h('div.seg.hist-scope') : null;
   const histList = h('div.hist-list');
-  const hist = h('details.hist', { open: store.get('history', true), hidden: true }, h('summary', '历史记录'), histList);
+  const hist = h('details.hist', { open: store.get('history', true), hidden: !isAdmin },
+    h('summary', '历史记录'),
+    histScope,
+    histList);
   hist.addEventListener('toggle', () => store.set('history', hist.open));
 
-  render(h('main.home', h('h1', '论文核查'), composer, hist));
+  render(
+    userMenu && h('header.home-top', userMenu.el),
+    h('main.home', h('h1', '论文核查'), composer, hist));
 
   const current = () => engines.find(x => x.id === engine);
 
@@ -95,10 +105,20 @@ export async function homeView() {
   }
 
   function paintHistory() {
-    hist.hidden = !jobs.length;
+    hist.hidden = !isAdmin && !jobs.length;
+    if (histScope) {
+      set(histScope, [['mine', '我的'], ['all', '全部成员']].map(([k, zh]) => h('button' + (scope === k ? '.on' : ''), {
+        type: 'button',
+        onclick: () => { if (scope !== k) { scope = k; store.set('scope', k); loadJobs(); } },
+      }, zh)));
+    }
+    if (!jobs.length) {
+      set(histList, isAdmin ? h('p.sub.xs.hist-empty', '暂无核查记录') : null);
+      return;
+    }
     set(histList, jobs.map(j => h('div.hist-row',
       h('a', { href: '#/jobs/' + j.id },
-        h('span.hist-title', j.title || j.filename),
+        h('span.hist-title', j.title || j.filename, scope === 'all' && j.owner_name && h('span.hist-owner', j.owner_name)),
         status(j),
         h('time', when(j.created))),
       h('button.icon-btn', {
@@ -114,7 +134,8 @@ export async function homeView() {
   async function loadJobs() {
     clearTimeout(timer);
     try {
-      const res = await api('/jobs');
+      const url = isAdmin && scope === 'all' ? '/jobs?scope=all' : '/jobs';
+      const res = await api(url);
       if (dead) return;
       jobs = Array.isArray(res) ? res : res.jobs || [];
       paintHistory();
@@ -161,6 +182,7 @@ export async function homeView() {
     clearTimeout(timer);
     clearTimeout(hide);
     engineMenu.destroy();
+    userMenu?.destroy();
     window.removeEventListener('dragover', over);
     window.removeEventListener('drop', dropped);
   };

@@ -16,20 +16,24 @@ import time
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
-from urllib.parse import quote
+from typing import Any, Iterable
+from urllib.parse import quote, urlparse
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, report
+from . import __version__, auth as auth_mod, report
 from .config import (
     CATEGORIES_ZH,
+    DEFAULT_DAILY_FULL_QUOTA,
     DEFAULT_DATA_DIR,
     MAX_PDF_BYTES,
     MAX_PDF_PAGES,
+    MAX_USER_ACTIVE_JOBS,
     REPO_ROOT,
+    auth_enabled_from_env,
+    enabled_harnesses_from_env,
     get_harnesses_info,
     list_benchmarks,
     load_local_env,
@@ -57,6 +61,17 @@ SEV_RANK = {"BLOCKER": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "INFO": 4}
 SEV_ZH = {"BLOCKER": "底线", "HIGH": "需解释", "MEDIUM": "需核对", "LOW": "轻微", "INFO": "提示"}
 RETIRED_CHECKS = frozenset({"figure.gallery", "text.overlap"})
 MAX_CHATS = 4
+_TEXT_MAP_LOCK = threading.Lock()
+_PUBLIC_API_PATHS = frozenset(
+    {
+        "/api/health",
+        "/api/auth/me",
+        "/api/auth/bootstrap",
+        "/api/auth/login",
+        "/api/auth/register",
+        "/api/auth/logout",
+    }
+)
 
 
 def _bad(msg: str, code: int = 400) -> HTTPException:
@@ -465,7 +480,7 @@ def _build_findings_and_checks(
 
 
 @lru_cache(maxsize=4)
-def _text_map(path: str, mtime_ns: int, size: int) -> Any:
+def _text_map_uncached_impl(path: str, mtime_ns: int, size: int) -> Any:
     """Traceable text layer of a job's PDF; the search bar queries it on every keystroke."""
     from auditcore.context import Paper
     from auditcore.textmap import TextMap
@@ -473,14 +488,29 @@ def _text_map(path: str, mtime_ns: int, size: int) -> Any:
     return TextMap(Paper(pdf=Path(path)).doc)
 
 
+def _text_map(path: str, mtime_ns: int, size: int) -> Any:
+    """Serialize MuPDF opens across concurrent FastAPI worker threads."""
+    with _TEXT_MAP_LOCK:
+        return _text_map_uncached_impl(path, mtime_ns, size)
+
+
 def create_app(
     data_dir: Path | str | None = None,
     repo_root: Path | str | None = None,
     workers: int = 2,
     start_worker_loop: bool = True,
+    auth_enabled: bool = False,
+    enabled_harnesses: Iterable[str] | None = None,
 ) -> FastAPI:
     root_repo = Path(repo_root or REPO_ROOT).resolve()
     load_local_env(root_repo)
+    auth_on = bool(auth_enabled)
+    if enabled_harnesses is not None:
+        _items = {str(x).strip().lower() for x in enabled_harnesses if str(x).strip()}
+        _items.add("program_only")
+        allowed_harnesses: frozenset[str] | None = frozenset(_items)
+    else:
+        allowed_harnesses = None
     data = Path(data_dir or DEFAULT_DATA_DIR).expanduser().resolve()
     jobs_root = data / "jobs"
     jobs_root.mkdir(parents=True, exist_ok=True)
@@ -491,11 +521,90 @@ def create_app(
         pass
 
     db = DB(data / "studio.db")
+    login_limiter = auth_mod.LoginRateLimiter()
     procs: dict[str, subprocess.Popen] = {}
     chats: dict[tuple[str, int], subprocess.Popen] = {}
+    chat_owners: dict[tuple[str, int], str] = {}
     cancelled_jobs: set[str] = set()
     state_lock = threading.RLock()
     stop_ev = threading.Event()
+
+    # Optional initial admin bootstrap from environment variables when auth is enabled and no users exist yet.
+    if auth_on and db.count_users() == 0:
+        env_admin = (os.environ.get("PAPER_AUDIT_ADMIN_USER") or "").strip()
+        env_pass = (os.environ.get("PAPER_AUDIT_ADMIN_PASS") or "").strip()
+        if env_admin and env_pass:
+            try:
+                uname = auth_mod.normalize_username(env_admin)
+                pw_hash = auth_mod.hash_password(env_pass)
+                u = db.create_user(
+                    username=uname,
+                    display_name=auth_mod.normalize_display_name(os.environ.get("PAPER_AUDIT_ADMIN_NAME"), uname),
+                    password_hash=pw_hash,
+                    role="admin",
+                    daily_full_quota=0,
+                )
+                db.assign_orphan_jobs(u["id"])
+            except ValueError as exc:
+                print(f"[web.app] skipped env admin bootstrap: {exc}", file=sys.stderr, flush=True)
+
+    def harnesses_info(*, force: bool = False) -> dict[str, Any]:
+        return get_harnesses_info(root_repo, force=force, allowed_harnesses=allowed_harnesses)
+
+    def _effective_allowed_harnesses() -> tuple[str, ...]:
+        if allowed_harnesses is None:
+            return VALID_HARNESSES
+        return tuple(h for h in VALID_HARNESSES if h in allowed_harnesses)
+
+    def _cookie_secure(req: Request) -> bool:
+        proto = (req.headers.get("x-forwarded-proto") or req.url.scheme or "").split(",")[0].strip().lower()
+        return proto == "https"
+
+    def _set_session_cookie(resp: Response, req: Request, raw_token: str) -> None:
+        resp.set_cookie(
+            key=auth_mod.COOKIE_NAME,
+            value=raw_token,
+            max_age=auth_mod.SESSION_TTL_SEC,
+            httponly=True,
+            samesite="lax",
+            secure=_cookie_secure(req),
+            path="/",
+        )
+
+    def _clear_session_cookie(resp: Response, req: Request) -> None:
+        resp.delete_cookie(
+            key=auth_mod.COOKIE_NAME,
+            httponly=True,
+            samesite="lax",
+            secure=_cookie_secure(req),
+            path="/",
+        )
+
+    def _current_user(req: Request) -> dict[str, Any] | None:
+        return getattr(req.state, "user", None)
+
+    def require_job(job_id: str, req: Request) -> tuple[Path, dict[str, Any]]:
+        jdir = job_dir(job_id)
+        row = db.get_job(job_id)
+        if not row:
+            raise _bad("找不到该核查任务", 404)
+        if auth_on:
+            user = _current_user(req)
+            if not user:
+                raise _bad("请先登录", 401)
+            if user["role"] != "admin" and row.get("owner_id") != user["id"]:
+                raise _bad("找不到该核查任务", 404)
+        return jdir, row
+
+    def _check_user_job_limits(user: dict[str, Any] | None, *, mode: str, precomputed: bool = False) -> None:
+        if not auth_on or not user or precomputed or user.get("role") == "admin":
+            return
+        if MAX_USER_ACTIVE_JOBS > 0 and db.count_user_active_jobs(user["id"]) >= MAX_USER_ACTIVE_JOBS:
+            raise _bad(f"您当前已有 {MAX_USER_ACTIVE_JOBS} 个进行中或排队中的任务，请等待完成后再提交", 429)
+        if mode == "full":
+            quota = int(user.get("daily_full_quota") or 0)
+            if quota > 0 and db.count_user_recent_full_jobs(user["id"], time.time() - 86400) >= quota:
+                raise _bad(f"过去 24 小时深度审稿配额已用完（上限 {quota} 次），可先使用参考文献核查或联系管理员调整配额", 429)
 
     def job_dir(job_id: str) -> Path:
         if not re.fullmatch(r"[a-f0-9]{10,16}", job_id):
@@ -556,6 +665,7 @@ def create_app(
             for (jid, mid), proc in list(chats.items()):
                 if proc.poll() is not None:
                     chats.pop((jid, mid), None)
+                    chat_owners.pop((jid, mid), None)
                     settle_chat(jid, mid)
 
             # Sync current stage for running jobs from progress.json
@@ -619,7 +729,7 @@ def create_app(
     async def lifespan(_app: FastAPI):
         if start_worker_loop:
             threading.Thread(target=loop, daemon=True, name="audit-queue").start()
-            threading.Thread(target=lambda: get_harnesses_info(root_repo), daemon=True, name="harness-warmup").start()
+            threading.Thread(target=lambda: harnesses_info(), daemon=True, name="harness-warmup").start()
         yield
         stop_ev.set()
         with state_lock:
@@ -632,10 +742,9 @@ def create_app(
     app.state.data_dir = data
     app.state.repo_root = root_repo
     app.state.tick = tick
+    app.state.auth_enabled = auth_on
 
-    @app.middleware("http")
-    async def security_headers(req: Request, call_next):
-        resp = await call_next(req)
+    def _apply_security_headers(req: Request, resp: Response) -> Response:
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Referrer-Policy"] = "no-referrer"
@@ -645,7 +754,38 @@ def create_app(
         )
         if req.url.path.startswith("/api/") and "cache-control" not in resp.headers:
             resp.headers["Cache-Control"] = "no-store"
+        elif "cache-control" not in resp.headers and (
+            req.url.path in ("/", "") or req.url.path.endswith((".html", ".js", ".css"))
+        ):
+            resp.headers["Cache-Control"] = "no-cache"
         return resp
+
+    @app.middleware("http")
+    async def security_headers(req: Request, call_next):
+        req.state.user = None
+        req.state.session_hash = None
+        if auth_on and req.url.path.startswith("/api/"):
+            raw_tok = req.cookies.get(auth_mod.COOKIE_NAME) or ""
+            if raw_tok:
+                tok_hash = auth_mod.hash_session_token(raw_tok)
+                u = db.get_session_user(tok_hash)
+                if u:
+                    req.state.user = u
+                    req.state.session_hash = tok_hash
+            # Reject cross-origin mutating requests when an Origin header is supplied.
+            if req.method not in ("GET", "HEAD", "OPTIONS"):
+                origin = (req.headers.get("origin") or "").strip()
+                if origin:
+                    req_host = (req.headers.get("x-forwarded-host") or req.headers.get("host") or "").split(",")[0].strip().lower()
+                    origin_host = (urlparse(origin).netloc or "").strip().lower()
+                    if req_host and origin_host and origin_host != req_host:
+                        return _apply_security_headers(req, JSONResponse({"detail": "禁止跨站请求"}, status_code=403))
+            if req.url.path not in _PUBLIC_API_PATHS and req.state.user is None:
+                return _apply_security_headers(req, JSONResponse({"detail": "请先登录"}, status_code=401))
+            if req.url.path.startswith("/api/admin/") and (not req.state.user or req.state.user["role"] != "admin"):
+                return _apply_security_headers(req, JSONResponse({"detail": "仅管理员可访问"}, status_code=403))
+        resp = await call_next(req)
+        return _apply_security_headers(req, resp)
 
     def summarize_job(row: dict[str, Any]) -> dict[str, Any]:
         jid = row["id"]
@@ -756,7 +896,7 @@ def create_app(
         else:
             queue_ahead = 0
 
-        return {
+        out = {
             "id": jid,
             "title": row["title"].lstrip("\u200b"),
             "filename": row["filename"],
@@ -782,6 +922,12 @@ def create_app(
             "readiness": readiness,
             "counts": counts,
         }
+        if auth_on:
+            oid = str(row.get("owner_id") or "")
+            out["owner_id"] = oid
+            owner_row = db.get_user(oid) if oid else None
+            out["owner_name"] = (owner_row["display_name"] if owner_row else "") or (owner_row["username"] if owner_row else "")
+        return out
 
     def build_workspace(row: dict[str, Any]) -> dict[str, Any]:
         jid = row["id"]
@@ -839,7 +985,7 @@ def create_app(
                 }
             )
 
-        hinfo = get_harnesses_info(root_repo)
+        hinfo = harnesses_info()
         return {
             "job": summarize_job(row),
             "progress": pg,
@@ -861,22 +1007,295 @@ def create_app(
             "chat_available": bool(hinfo.get("chat_available")),
         }
 
-    # ------------------------------------------------------------ Health / Harnesses / Benchmarks
+    # ------------------------------------------------------------ Health / Auth / Admin / Harnesses / Benchmarks
     @app.get("/api/health")
-    def api_health():
+    def api_health(req: Request):
         running = len(db.all("SELECT 1 FROM jobs WHERE state='running'"))
         pending = len(db.all("SELECT 1 FROM jobs WHERE state='queued'"))
-        return {
+        res: dict[str, Any] = {
             "ok": True,
             "version": __version__,
-            "data_dir": str(data),
+            "auth_enabled": auth_on,
+            "has_users": db.count_users() > 0 if auth_on else False,
             "queue_running": running,
             "queue_pending": pending,
         }
+        if not auth_on or (_current_user(req) and _current_user(req)["role"] == "admin"):
+            res["data_dir"] = str(data)
+        return res
+
+    @app.get("/api/auth/me")
+    def api_auth_me(req: Request):
+        if not auth_on:
+            return {"auth_enabled": False, "authenticated": True, "needs_bootstrap": False, "user": None}
+        user = _current_user(req)
+        return {
+            "auth_enabled": True,
+            "authenticated": user is not None,
+            "needs_bootstrap": db.count_users() == 0,
+            "user": auth_mod.public_user(user),
+        }
+
+    @app.post("/api/auth/bootstrap")
+    def api_auth_bootstrap(req: Request, body: dict[str, Any] = Body()):
+        if not auth_on:
+            raise _bad("当前未启用用户认证", 400)
+        try:
+            uname = auth_mod.normalize_username(body.get("username"))
+            pw_hash = auth_mod.hash_password(str(body.get("password") or ""))
+            dname = auth_mod.normalize_display_name(body.get("display_name"), uname)
+        except ValueError as exc:
+            raise _bad(str(exc), 400) from None
+
+        with state_lock:
+            if db.count_users() > 0:
+                raise _bad("管理员已初始化，请直接登录", 409)
+            user = db.create_user(
+                username=uname,
+                display_name=dname,
+                password_hash=pw_hash,
+                role="admin",
+                daily_full_quota=0,
+            )
+            db.assign_orphan_jobs(user["id"])
+            db.update_user(user["id"], last_login=time.time())
+            raw_tok, tok_hash = auth_mod.new_session_token()
+            db.create_session(user["id"], tok_hash, auth_mod.SESSION_TTL_SEC, req.headers.get("user-agent", ""))
+            user = db.get_user(user["id"]) or user
+
+        resp = JSONResponse({"ok": True, "user": auth_mod.public_user(user)})
+        _set_session_cookie(resp, req, raw_tok)
+        return resp
+
+    @app.post("/api/auth/login")
+    def api_auth_login(req: Request, body: dict[str, Any] = Body()):
+        if not auth_on:
+            raise _bad("当前未启用用户认证", 400)
+        client_ip = (req.headers.get("x-forwarded-for") or (req.client.host if req.client else "") or "local").split(",")[0].strip()
+        raw_u = str(body.get("username") or "").strip().lower()
+        pw = str(body.get("password") or "")
+        rkey = f"{client_ip}:{raw_u}"
+        if login_limiter.is_limited(rkey) or login_limiter.is_limited(f"ip:{client_ip}"):
+            raise _bad("登录尝试过于频繁，请 5 分钟后再试", 429)
+
+        user = db.get_user_by_username(raw_u) if raw_u else None
+        if not user or not auth_mod.verify_password(pw, user["password_hash"]):
+            login_limiter.record_failure(rkey)
+            login_limiter.record_failure(f"ip:{client_ip}")
+            raise _bad("用户名或密码错误", 401)
+        if not user.get("enabled"):
+            raise _bad("该账号已被管理员停用", 403)
+
+        login_limiter.clear(rkey)
+        db.prune_sessions()
+        db.update_user(user["id"], last_login=time.time())
+        raw_tok, tok_hash = auth_mod.new_session_token()
+        db.create_session(user["id"], tok_hash, auth_mod.SESSION_TTL_SEC, req.headers.get("user-agent", ""))
+        user = db.get_user(user["id"]) or user
+
+        resp = JSONResponse({"ok": True, "user": auth_mod.public_user(user)})
+        _set_session_cookie(resp, req, raw_tok)
+        return resp
+
+    @app.post("/api/auth/register")
+    def api_auth_register(req: Request, body: dict[str, Any] = Body()):
+        if not auth_on:
+            raise _bad("当前未启用用户认证", 400)
+        client_ip = (req.headers.get("x-forwarded-for") or (req.client.host if req.client else "") or "local").split(",")[0].strip()
+        if login_limiter.is_limited(f"reg:{client_ip}"):
+            raise _bad("注册尝试过于频繁，请稍后再试", 429)
+
+        invite_code = str(body.get("invite_code") or "").strip().upper()
+        if not invite_code:
+            raise _bad("需要邀请码才能注册", 400)
+        try:
+            uname = auth_mod.normalize_username(body.get("username"))
+            pw_hash = auth_mod.hash_password(str(body.get("password") or ""))
+            dname = auth_mod.normalize_display_name(body.get("display_name"), uname)
+        except ValueError as exc:
+            raise _bad(str(exc), 400) from None
+
+        with state_lock:
+            if db.get_user_by_username(uname):
+                raise _bad("该用户名已被占用", 409)
+            inv = db.consume_invite(invite_code)
+            if not inv:
+                login_limiter.record_failure(f"reg:{client_ip}")
+                raise _bad("邀请码无效、已过期或已用完", 400)
+            user = db.create_user(
+                username=uname,
+                display_name=dname,
+                password_hash=pw_hash,
+                role=inv["role"] if inv["role"] in auth_mod.VALID_ROLES else "member",
+                daily_full_quota=int(inv.get("daily_full_quota", DEFAULT_DAILY_FULL_QUOTA)),
+            )
+            db.update_user(user["id"], last_login=time.time())
+            raw_tok, tok_hash = auth_mod.new_session_token()
+            db.create_session(user["id"], tok_hash, auth_mod.SESSION_TTL_SEC, req.headers.get("user-agent", ""))
+            user = db.get_user(user["id"]) or user
+
+        resp = JSONResponse({"ok": True, "user": auth_mod.public_user(user)})
+        _set_session_cookie(resp, req, raw_tok)
+        return resp
+
+    @app.post("/api/auth/logout")
+    def api_auth_logout(req: Request):
+        tok_hash = getattr(req.state, "session_hash", None)
+        if tok_hash:
+            db.delete_session(tok_hash)
+        resp = JSONResponse({"ok": True})
+        _clear_session_cookie(resp, req)
+        return resp
+
+    @app.post("/api/auth/password")
+    def api_auth_change_password(req: Request, body: dict[str, Any] = Body()):
+        if not auth_on:
+            raise _bad("当前未启用用户认证", 400)
+        user = _current_user(req)
+        if not user:
+            raise _bad("请先登录", 401)
+        old_pw = str(body.get("old_password") or "")
+        if not auth_mod.verify_password(old_pw, user["password_hash"]):
+            raise _bad("当前密码不正确", 400)
+        try:
+            new_hash = auth_mod.hash_password(str(body.get("new_password") or ""))
+        except ValueError as exc:
+            raise _bad(str(exc), 400) from None
+        db.update_user(user["id"], password_hash=new_hash)
+        cur_hash = getattr(req.state, "session_hash", None)
+        db.delete_user_sessions(user["id"], except_hash=cur_hash)
+        return {"ok": True}
+
+    @app.get("/api/admin/users")
+    def api_admin_list_users():
+        if not auth_on:
+            raise _bad("当前未启用用户认证", 400)
+        rows = db.list_users()
+        return {
+            "users": [
+                {**(auth_mod.public_user(r) or {}), "job_count": int(r.get("job_count") or 0)}
+                for r in rows
+            ]
+        }
+
+    @app.post("/api/admin/users")
+    def api_admin_create_user(body: dict[str, Any] = Body()):
+        if not auth_on:
+            raise _bad("当前未启用用户认证", 400)
+        try:
+            uname = auth_mod.normalize_username(body.get("username"))
+            pw_hash = auth_mod.hash_password(str(body.get("password") or ""))
+            dname = auth_mod.normalize_display_name(body.get("display_name"), uname)
+        except ValueError as exc:
+            raise _bad(str(exc), 400) from None
+        role = str(body.get("role") or "member").strip().lower()
+        if role not in auth_mod.VALID_ROLES:
+            raise _bad("角色只能是 admin 或 member", 400)
+        try:
+            quota = max(0, int(body.get("daily_full_quota", 0 if role == "admin" else DEFAULT_DAILY_FULL_QUOTA)))
+        except (TypeError, ValueError):
+            raise _bad("每日配额必须为非负整数", 400) from None
+        with state_lock:
+            if db.get_user_by_username(uname):
+                raise _bad("该用户名已存在", 409)
+            u = db.create_user(
+                username=uname,
+                display_name=dname,
+                password_hash=pw_hash,
+                role=role,
+                daily_full_quota=quota,
+            )
+        return {"ok": True, "user": auth_mod.public_user(u)}
+
+    @app.patch("/api/admin/users/{user_id}")
+    def api_admin_update_user(user_id: str, req: Request, body: dict[str, Any] = Body()):
+        if not auth_on:
+            raise _bad("当前未启用用户认证", 400)
+        target = db.get_user(user_id)
+        if not target:
+            raise _bad("找不到该用户", 404)
+        me = _current_user(req)
+        updates: dict[str, Any] = {}
+        revoke = False
+
+        if "display_name" in body:
+            updates["display_name"] = auth_mod.normalize_display_name(body.get("display_name"), target["username"])
+        if "enabled" in body:
+            en = bool(body.get("enabled"))
+            if me and me["id"] == user_id and not en:
+                raise _bad("不能停用当前正在使用的管理员账号", 400)
+            updates["enabled"] = int(en)
+            if not en:
+                revoke = True
+        if "role" in body:
+            role = str(body.get("role") or "").strip().lower()
+            if role not in auth_mod.VALID_ROLES:
+                raise _bad("角色只能是 admin 或 member", 400)
+            if me and me["id"] == user_id and role != "admin":
+                raise _bad("不能取消自己的管理员权限", 400)
+            updates["role"] = role
+        if "daily_full_quota" in body:
+            try:
+                updates["daily_full_quota"] = max(0, int(body["daily_full_quota"]))
+            except (TypeError, ValueError):
+                raise _bad("每日配额必须为非负整数", 400) from None
+        if body.get("password"):
+            try:
+                updates["password_hash"] = auth_mod.hash_password(str(body["password"]))
+            except ValueError as exc:
+                raise _bad(str(exc), 400) from None
+            revoke = True
+
+        if updates:
+            db.update_user(user_id, **updates)
+        if revoke:
+            db.delete_user_sessions(user_id)
+        return {"ok": True, "user": auth_mod.public_user(db.get_user(user_id))}
+
+    @app.get("/api/admin/invites")
+    def api_admin_list_invites():
+        if not auth_on:
+            raise _bad("当前未启用用户认证", 400)
+        return {"invites": db.list_invites()}
+
+    @app.post("/api/admin/invites")
+    def api_admin_create_invite(req: Request, body: dict[str, Any] = Body(default={})):
+        if not auth_on:
+            raise _bad("当前未启用用户认证", 400)
+        role = str(body.get("role") or "member").strip().lower()
+        if role not in auth_mod.VALID_ROLES:
+            raise _bad("角色只能是 admin 或 member", 400)
+        try:
+            max_uses = max(1, min(200, int(body.get("max_uses", 1))))
+            days = max(0, min(365, int(body.get("expires_days", 7))))
+            quota = max(0, int(body.get("daily_full_quota", DEFAULT_DAILY_FULL_QUOTA)))
+        except (TypeError, ValueError):
+            raise _bad("邀请码参数必须为有效整数", 400) from None
+        note = str(body.get("note") or "").strip()[:120]
+        expires = time.time() + days * 86400 if days > 0 else None
+        me = _current_user(req)
+        inv = db.create_invite(
+            code=auth_mod.new_invite_code(),
+            role=role,
+            daily_full_quota=quota,
+            max_uses=max_uses,
+            note=note,
+            created_by=me["username"] if me else "",
+            expires=expires,
+        )
+        return {"ok": True, "invite": inv}
+
+    @app.delete("/api/admin/invites/{code}")
+    def api_admin_delete_invite(code: str):
+        if not auth_on:
+            raise _bad("当前未启用用户认证", 400)
+        if not db.delete_invite(code):
+            raise _bad("找不到该邀请码", 404)
+        return {"ok": True}
 
     @app.get("/api/harnesses")
     def api_harnesses(refresh: bool = False):
-        return get_harnesses_info(root_repo, force=refresh)
+        return harnesses_info(force=refresh)
 
     @app.get("/api/benchmarks")
     def api_benchmarks():
@@ -884,11 +1303,20 @@ def create_app(
 
     # ------------------------------------------------------------ Jobs CRUD & Lifecycle
     @app.get("/api/jobs")
-    def api_list_jobs():
-        return [summarize_job(r) for r in db.list_jobs()]
+    def api_list_jobs(req: Request, scope: str = Query(default="mine")):
+        if auth_on:
+            user = _current_user(req)
+            if scope == "all" and user and user["role"] == "admin":
+                rows = db.list_jobs()
+            else:
+                rows = db.list_jobs(owner_id=user["id"] if user else "")
+        else:
+            rows = db.list_jobs()
+        return [summarize_job(r) for r in rows]
 
     @app.post("/api/jobs")
     async def api_create_job(req: Request):
+        user = _current_user(req)
         ctype = (req.headers.get("content-type") or "").lower()
         upload_file = None
         if "multipart/form-data" in ctype or "application/x-www-form-urlencoded" in ctype:
@@ -913,9 +1341,11 @@ def create_app(
         if mode != "full":
             harness = "program_only"
         elif not harness:
-            harness = get_harnesses_info(root_repo)["default_harness"]
+            harness = harnesses_info()["default_harness"]
         if harness not in VALID_HARNESSES:
             raise _bad(f"不支持的 Harness：{harness}")
+        if harness not in _effective_allowed_harnesses():
+            raise _bad(f"当前服务未开放该引擎：{harness}")
 
         model = str(fields.get("model") or "").strip()[:120]
         online = _as_bool(fields.get("online"), default=True)
@@ -925,6 +1355,10 @@ def create_app(
 
         if upload_file is None and not benchmark_id:
             raise _bad("请上传论文 PDF 或选择一个基准/样例论文")
+
+        _check_user_job_limits(user, mode=mode, precomputed=use_precomputed and bool(benchmark_id))
+
+        owner_id = user["id"] if (auth_on and user) else ""
 
         jid = secrets.token_hex(6)
         jdir = jobs_root / jid
@@ -1002,6 +1436,7 @@ def create_app(
                         "started": now,
                         "finished": now,
                         "error": "",
+                        "owner_id": owner_id,
                     }
                 )
             else:
@@ -1025,6 +1460,7 @@ def create_app(
                         "started": None,
                         "finished": None,
                         "error": "",
+                        "owner_id": owner_id,
                     }
                 )
         except Exception:
@@ -1035,16 +1471,13 @@ def create_app(
         return {"id": jid, "job": summarize_job(row)}
 
     @app.get("/api/jobs/{job_id}")
-    def api_get_job(job_id: str):
-        ws = _workspace_or_404(job_id)
+    def api_get_job(job_id: str, req: Request):
+        ws = _workspace_or_404(job_id, req)
         return {**ws, "sign_state": report.sign_state(ws, _signature(job_id))}
 
     @app.get("/api/jobs/{job_id}/events")
     async def api_job_events(job_id: str, req: Request):
-        jdir = job_dir(job_id)
-        row = db.get_job(job_id)
-        if not row:
-            raise _bad("找不到该核查任务", 404)
+        jdir, _ = require_job(job_id, req)
 
         def _fmt(event: str, data_obj: Any) -> str:
             return f"event: {event}\ndata: {json.dumps(data_obj, ensure_ascii=False)}\n\n"
@@ -1111,11 +1544,8 @@ def create_app(
         )
 
     @app.post("/api/jobs/{job_id}/cancel")
-    def api_cancel_job(job_id: str):
-        job_dir(job_id)
-        row = db.get_job(job_id)
-        if not row:
-            raise _bad("找不到该核查任务", 404)
+    def api_cancel_job(job_id: str, req: Request):
+        _, row = require_job(job_id, req)
         with state_lock:
             if row["state"] == "queued":
                 db.update_job(job_id, state="cancelled", stage="cancelled", finished=time.time(), error="任务已取消")
@@ -1128,11 +1558,8 @@ def create_app(
         return {"ok": True, "job": summarize_job(db.get_job(job_id))}
 
     @app.post("/api/jobs/{job_id}/retry")
-    def api_retry_job(job_id: str, body: dict[str, Any] | None = Body(default=None)):
-        jdir = job_dir(job_id)
-        row = db.get_job(job_id)
-        if not row:
-            raise _bad("找不到该核查任务", 404)
+    def api_retry_job(job_id: str, req: Request, body: dict[str, Any] | None = Body(default=None)):
+        jdir, row = require_job(job_id, req)
         if row["state"] in ("queued", "running"):
             raise _bad("任务正在队列或执行中，请先取消后再重试")
 
@@ -1144,7 +1571,10 @@ def create_app(
         if mode != "full":
             harness = "program_only"
         elif harness == "precomputed" or harness not in VALID_HARNESSES:
-            harness = get_harnesses_info(root_repo)["default_harness"]
+            harness = harnesses_info()["default_harness"]
+        if harness not in _effective_allowed_harnesses():
+            raise _bad(f"当前服务未开放该引擎：{harness}")
+        _check_user_job_limits(_current_user(req), mode=mode)
         model = str(b["model"]).strip()[:120] if "model" in b and b["model"] is not None else row["model"]
         online = _as_bool(b.get("online"), default=True)
 
@@ -1165,11 +1595,8 @@ def create_app(
         return {"ok": True, "job": summarize_job(db.get_job(job_id))}
 
     @app.post("/api/jobs/{job_id}/fallback-export")
-    def api_fallback_export(job_id: str):
-        jdir = job_dir(job_id)
-        row = db.get_job(job_id)
-        if not row:
-            raise _bad("找不到该核查任务", 404)
+    def api_fallback_export(job_id: str, req: Request):
+        jdir, row = require_job(job_id, req)
         if row["state"] in ("queued", "running"):
             raise _bad("任务尚未结束，请等待或先取消")
         sig_path = jdir / "signals.json"
@@ -1199,11 +1626,8 @@ def create_app(
         return {"ok": True, "job": summarize_job(db.get_job(job_id))}
 
     @app.delete("/api/jobs/{job_id}")
-    def api_delete_job(job_id: str):
-        jdir = job_dir(job_id)
-        row = db.get_job(job_id)
-        if not row:
-            raise _bad("找不到该核查任务", 404)
+    def api_delete_job(job_id: str, req: Request):
+        jdir, _ = require_job(job_id, req)
         with state_lock:
             cancelled_jobs.add(job_id)
             proc = procs.pop(job_id, None)
@@ -1212,6 +1636,7 @@ def create_app(
             for (jid, mid), cproc in list(chats.items()):
                 if jid == job_id:
                     chats.pop((jid, mid), None)
+                    chat_owners.pop((jid, mid), None)
                     _kill_proc_group(cproc)
         db.delete_job(job_id)
         shutil.rmtree(jdir, ignore_errors=True)
@@ -1219,10 +1644,8 @@ def create_app(
 
     # ------------------------------------------------------------ Triage
     @app.post("/api/jobs/{job_id}/triage")
-    def api_triage(job_id: str, body: dict[str, Any] = Body()):
-        job_dir(job_id)
-        if not db.get_job(job_id):
-            raise _bad("找不到该核查任务", 404)
+    def api_triage(job_id: str, req: Request, body: dict[str, Any] = Body()):
+        require_job(job_id, req)
         fp = str(body.get("fingerprint") or "").strip()
         if not fp or len(fp) > 64:
             raise _bad("缺少有效的问题 fingerprint")
@@ -1243,21 +1666,19 @@ def create_app(
     def _set_signature(job_id: str, sign: dict[str, Any] | None) -> None:
         db.set_attest(job_id, {**(db.get_attest(job_id) or {}), "report_sign": sign})
 
-    def _workspace_or_404(job_id: str) -> dict[str, Any]:
-        job_dir(job_id)
-        row = db.get_job(job_id)
-        if not row:
-            raise _bad("找不到该核查任务", 404)
+    def _workspace_or_404(job_id: str, req: Request) -> dict[str, Any]:
+        _, row = require_job(job_id, req)
         return build_workspace(row)
 
     @app.get("/api/jobs/{job_id}/sign")
-    def api_get_sign(job_id: str):
+    def api_get_sign(job_id: str, req: Request):
+        ws = _workspace_or_404(job_id, req)
         sign = _signature(job_id)
-        return {"sign_state": report.sign_state(_workspace_or_404(job_id), sign), "image": (sign or {}).get("image")}
+        return {"sign_state": report.sign_state(ws, sign), "image": (sign or {}).get("image")}
 
     @app.post("/api/jobs/{job_id}/sign")
-    def api_sign(job_id: str, body: dict[str, Any] = Body()):
-        ws = _workspace_or_404(job_id)
+    def api_sign(job_id: str, req: Request, body: dict[str, Any] = Body()):
+        ws = _workspace_or_404(job_id, req)
         try:
             sign = report.make_signature(ws, body.get("image"))
         except ValueError as e:
@@ -1266,29 +1687,27 @@ def create_app(
         return {"sign_state": "valid"}
 
     @app.delete("/api/jobs/{job_id}/sign")
-    def api_unsign(job_id: str):
-        _workspace_or_404(job_id)
+    def api_unsign(job_id: str, req: Request):
+        _workspace_or_404(job_id, req)
         _set_signature(job_id, None)
         return {"sign_state": "none"}
 
     # ------------------------------------------------------------ Assets & Exports
     @app.get("/api/jobs/{job_id}/pages/{page_num}.jpg")
-    def api_page_image(job_id: str, page_num: int):
+    def api_page_image(job_id: str, page_num: int, req: Request):
         if page_num < 1 or page_num > MAX_PDF_PAGES:
             raise _bad("页码超出范围", 404)
-        jdir = job_dir(job_id)
+        jdir, _ = require_job(job_id, req)
         img = jdir / f"p{page_num}.jpg"
         if not img.is_file():
             raise _bad("该页图像尚未生成或不存在", 404)
         return FileResponse(img, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
     @app.get("/api/jobs/{job_id}/search")
-    def api_search(job_id: str, q: str = ""):
+    def api_search(job_id: str, req: Request, q: str = ""):
         """Full-text search in the original PDF (the viewer shows page images, which the browser cannot search).
         Rects are normalized to the displayed (rotated) page, the same convention as locate.json."""
-        jdir = job_dir(job_id)
-        if not db.get_job(job_id):
-            raise _bad("找不到该核查任务", 404)
+        jdir, _ = require_job(job_id, req)
         q = re.sub(r"\s+", " ", q or "").strip()[:100]
         pdf = jdir / "paper.pdf"
         if not q or not pdf.is_file():
@@ -1307,11 +1726,8 @@ def create_app(
         return {"q": q, "hits": hits, "truncated": truncated}
 
     @app.get("/api/jobs/{job_id}/paper.pdf")
-    def api_paper_pdf(job_id: str):
-        jdir = job_dir(job_id)
-        row = db.get_job(job_id)
-        if not row:
-            raise _bad("找不到该核查任务", 404)
+    def api_paper_pdf(job_id: str, req: Request):
+        jdir, row = require_job(job_id, req)
         pdf = jdir / "paper.pdf"
         if not pdf.is_file():
             raise _bad("找不到 PDF 文件", 404)
@@ -1319,8 +1735,8 @@ def create_app(
         return FileResponse(pdf, media_type="application/pdf", filename=f"{safe_stem}.pdf")
 
     @app.get("/api/jobs/{job_id}/export")
-    def api_export(job_id: str, format: str = Query(default="html"), inline: bool = False, print: bool = False):
-        ws = _workspace_or_404(job_id)
+    def api_export(job_id: str, req: Request, format: str = Query(default="html"), inline: bool = False, print: bool = False):
+        ws = _workspace_or_404(job_id, req)
         if not ws.get("report"):
             raise _bad("报告尚未生成，无法导出", 409)
         fmt = format.strip().lower()
@@ -1388,30 +1804,24 @@ def create_app(
             "session_id": active_sid,
             "sessions": sessions,
             "messages": msgs,
-            "available": bool(get_harnesses_info(root_repo).get("chat_available")),
+            "available": bool(harnesses_info().get("chat_available")),
         }
 
     @app.get("/api/jobs/{job_id}/chat")
-    def api_chat_get(job_id: str, session_id: str | None = Query(default=None)):
-        job_dir(job_id)
-        if not db.get_job(job_id):
-            raise _bad("找不到该核查任务", 404)
+    def api_chat_get(job_id: str, req: Request, session_id: str | None = Query(default=None)):
+        require_job(job_id, req)
         return _chat_thread(job_id, session_id)
 
     @app.post("/api/jobs/{job_id}/chat/sessions")
-    def api_chat_create_session(job_id: str, body: dict[str, Any] | None = Body(default=None)):
-        job_dir(job_id)
-        if not db.get_job(job_id):
-            raise _bad("找不到该核查任务", 404)
+    def api_chat_create_session(job_id: str, req: Request, body: dict[str, Any] | None = Body(default=None)):
+        require_job(job_id, req)
         title = str((body or {}).get("title") or "").strip()[:60] or "新对话"
         sess = db.create_chat_session(job_id, title=title)
         return _chat_thread(job_id, sess["id"])
 
     @app.delete("/api/jobs/{job_id}/chat/sessions/{session_id}")
-    def api_chat_delete_session(job_id: str, session_id: str):
-        job_dir(job_id)
-        if not db.get_job(job_id):
-            raise _bad("找不到该核查任务", 404)
+    def api_chat_delete_session(job_id: str, session_id: str, req: Request):
+        require_job(job_id, req)
         if not db.get_chat_session(job_id, session_id):
             raise _bad("找不到该对话会话", 404)
         with state_lock:
@@ -1421,24 +1831,23 @@ def create_app(
                 session_id,
             ):
                 proc = chats.pop((job_id, m["id"]), None)
+                chat_owners.pop((job_id, m["id"]), None)
                 if proc is not None:
                     _kill_proc_group(proc)
             db.delete_chat_session(job_id, session_id)
         return _chat_thread(job_id)
 
     @app.post("/api/jobs/{job_id}/chat")
-    def api_chat_post(job_id: str, body: dict[str, Any] = Body()):
-        jdir = job_dir(job_id)
-        row = db.get_job(job_id)
-        if not row:
-            raise _bad("找不到该核查任务", 404)
+    def api_chat_post(job_id: str, req: Request, body: dict[str, Any] = Body()):
+        jdir, row = require_job(job_id, req)
+        user = _current_user(req)
         question = str(body.get("text") or "").strip()
         if not question or len(question) > 4000:
             raise _bad("请输入问题（1–4000 字）")
 
-        hinfo = get_harnesses_info(root_repo)
+        hinfo = harnesses_info()
         if not hinfo.get("chat_available"):
-            raise _bad("当前未配置可用的 AI Harness 或 DEEPSEEK_API_KEY，无法开启问问 AI 对话", 503)
+            raise _bad("当前未配置可用的 AI Harness，无法开启问问 AI 对话", 503)
 
         ws = build_workspace(row)
         if not ws.get("report"):
@@ -1459,6 +1868,8 @@ def create_app(
                 raise _bad("上一条提问正在回答中，请稍候或先点击停止", 409)
             if len(chats) >= MAX_CHATS:
                 raise _bad("当前并发提问数已满，请稍后再试", 429)
+            if auth_on and user and user["role"] != "admin" and any(oid == user["id"] for oid in chat_owners.values()):
+                raise _bad("您有一条提问正在回答中，请稍候完成后再继续提问", 429)
 
             fp = str(body.get("fingerprint") or "").strip() or None
             finding = next((f for f in ws["findings"] + ws.get("verify_items", []) + ws.get("ai_excluded", [])
@@ -1468,9 +1879,10 @@ def create_app(
             full_prompt = build_prompt(
                 ws, page_texts(jdir / "paper.pdf"), question, finding=finding,
                 page=int(page_hint) if str(page_hint or "").isdigit() else None, history=db.list_chat(job_id, sid))
+            allowed_ai = tuple(h for h in _effective_allowed_harnesses() if h != "program_only")
             req_harness = str(body.get("harness") or "").strip()
-            if not req_harness:
-                req_harness = row["harness"] if row["harness"] in ("codex", "antigravity", "claude", "deepseek") else hinfo["default_harness"]
+            if not req_harness or req_harness not in allowed_ai:
+                req_harness = row["harness"] if row["harness"] in allowed_ai else hinfo["default_harness"]
             req_model = str(body.get("model") or row["model"] or "").strip()
 
             auto_title = " ".join(question.split())[:24] if sess.get("title") == "新对话" else None
@@ -1530,14 +1942,14 @@ def create_app(
             finally:
                 log_fh.close()
             chats[(job_id, ai_mid)] = proc
+            if auth_on and user:
+                chat_owners[(job_id, ai_mid)] = user["id"]
 
         return _chat_thread(job_id, sid)
 
     @app.post("/api/jobs/{job_id}/chat/stop")
-    def api_chat_stop(job_id: str, body: dict[str, Any] | None = Body(default=None)):
-        job_dir(job_id)
-        if not db.get_job(job_id):
-            raise _bad("找不到该核查任务", 404)
+    def api_chat_stop(job_id: str, req: Request, body: dict[str, Any] | None = Body(default=None)):
+        require_job(job_id, req)
         req_sid = str((body or {}).get("session_id") or "").strip() or None
         with state_lock:
             if req_sid:
@@ -1553,6 +1965,7 @@ def create_app(
                 )
             for m in running_rows:
                 proc = chats.pop((job_id, m["id"]), None)
+                chat_owners.pop((job_id, m["id"]), None)
                 if proc is not None:
                     _kill_proc_group(proc)
                 db.run("UPDATE chat_messages SET state='stopped', text='已停止回答' WHERE id=?", m["id"])
@@ -1573,11 +1986,22 @@ def serve(
     host: str = "127.0.0.1",
     port: int = 8800,
     workers: int = 2,
+    auth_enabled: bool | None = None,
+    enabled_harnesses: Iterable[str] | None = None,
 ) -> None:
     import uvicorn
 
-    app = create_app(data_dir=data_dir, workers=workers)
+    load_local_env(REPO_ROOT)
+    eff_auth = auth_enabled_from_env() if auth_enabled is None else bool(auth_enabled)
+    eff_harnesses = enabled_harnesses if enabled_harnesses is not None else enabled_harnesses_from_env()
+    app = create_app(
+        data_dir=data_dir,
+        workers=workers,
+        auth_enabled=eff_auth,
+        enabled_harnesses=eff_harnesses,
+    )
     shown_host = "127.0.0.1" if host == "0.0.0.0" else host
-    print(f"Academic Paper Audit Studio: http://{shown_host}:{port}", flush=True)
+    print(f"Academic Paper Audit Studio: http://{shown_host}:{port} (bind={host})", flush=True)
     print(f"Data directory: {app.state.data_dir}", flush=True)
+    print(f"Auth mode: {'ENABLED (multi-user)' if app.state.auth_enabled else 'DISABLED (local single-user)'}", flush=True)
     uvicorn.run(app, host=host, port=port, log_level="warning")
