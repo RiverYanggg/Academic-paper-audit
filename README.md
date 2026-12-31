@@ -1,8 +1,5 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.webp">
-    <img alt="Preflight: check the whole paper before you submit" src="docs/assets/banner-light.webp" width="100%">
-  </picture>
+  <img alt="Preflight: check your paper before takeoff. A ground crew inspects a giant paper plane folded from a research paper: one circles a wrong average, one holds a magnifying glass over two suspiciously similar curves, one marks a row of shares that adds up to 106%." src="docs/assets/banner.webp" width="100%">
 </p>
 
 <p align="center">
@@ -24,9 +21,22 @@
 Preflight reads a research paper the way a careful reviewer would. Give it a PDF: it recomputes the tables, looks up the references, inspects the figures and reads the whole text for contradictions. Every finding takes you to the exact place in the paper.
 
 <p align="center">
-  <img alt="A paper is dropped in, the checklist ticks off, findings jump to their place in the PDF, and a report is exported" src="docs/assets/demo.webp" width="100%">
+  <img alt="A paper is dropped in, the checklist ticks off, findings jump to their place in the PDF, and a report is exported" src="docs/assets/demo-en.webp" width="100%">
   <br><sub>A made-up example paper. Waiting time is shortened.</sub>
 </p>
+
+## What it catches
+
+<p align="center">
+  <a href="docs/checks.md#tables-and-statistics"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/findings/average-en-dark.webp"><img alt="Averages that do not add up: a printed 86.4 that should be 81.6" src="docs/assets/findings/average-en-light.webp" width="405"></picture></a>
+  <a href="docs/checks.md#curves"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/findings/seed-en-dark.webp"><img alt="A training curve whose noise matches NumPy seed 42, r = 0.999996" src="docs/assets/findings/seed-en-light.webp" width="405"></picture></a>
+  <a href="docs/checks.md#images"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/findings/mirror-en-dark.webp"><img alt="Two samples that are the same image, mirrored" src="docs/assets/findings/mirror-en-light.webp" width="405"></picture></a>
+  <a href="docs/checks.md#text"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/findings/hidden-en-dark.webp"><img alt="White text on white paper that tells AI reviewers to accept the paper" src="docs/assets/findings/hidden-en-light.webp" width="405"></picture></a>
+  <a href="docs/checks.md#references"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/findings/reference-en-dark.webp"><img alt="An invented reference with the arXiv number of ResNet" src="docs/assets/findings/reference-en-light.webp" width="405"></picture></a>
+  <a href="docs/checks.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/findings/speedup-en-dark.webp"><img alt="An abstract that claims 3.2x while the text gives 1.84x" src="docs/assets/findings/speedup-en-light.webp" width="405"></picture></a>
+</p>
+
+All six are real findings from the [example papers](examples/README.md) in this repository, which were written with these mistakes planted in them.
 
 ## Highlights
 
@@ -87,13 +97,16 @@ The checks are also a standard [agent skill](.agents/skills/academic-paper-audit
 
 How each check works, and when it can be wrong: [docs/checks.md](docs/checks.md).
 
-<p align="center">
-  <img alt="The result page: the paper on the left with a table row highlighted, the finding that explains the wrong average on the right" src="docs/assets/result.webp" width="100%">
-</p>
-
 ## Benchmark
 
 On 132 papers with 253 known problems that a reader can verify from the PDF alone, Preflight finds **247 (97.6%)**.
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-en-dark.webp"><img alt="Problems found by type: numbers 54 of 54, references 51 of 51, contradictions 40 of 40, formulas 37 of 37, details in figures 21 of 25, claims 19 of 21, fabricated curves 13 of 13, experiment settings 7 of 7, duplicated images 5 of 5" src="docs/assets/benchmark-en-light.webp" width="100%"></picture>
+</p>
+
+<details>
+<summary>The same numbers as a table</summary>
 
 | Problem type | Found | | Problem type | Found |
 |---|---:|---|---|---:|
@@ -103,20 +116,17 @@ On 132 papers with 253 known problems that a reader can verify from the PDF alon
 | Formulas | 37 / 37 | | Claims | 19 / 21 |
 | | | | **Figures** | **21 / 25** |
 
+</details>
+
 On the 59 held-out papers it found 76 of 80, and 1.7% of the findings that could be judged were wrong.
 
 **Read these numbers with care.** They come from Codex reading each paper twice, and the held-out papers were run this way only once. Models judged the results against written rules, 115 of the 253 results were carried over from an earlier version, and the papers themselves are not public. The weakest area is reading details inside figures. Method, comparisons and all limits: [benchmark/README.md](benchmark/README.md).
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A[PDF] --> B[21 program checks]
-    B --> C[AI reads the full paper]
-    C --> D[Second pass:<br>only what was missed]
-    D --> E[Findings linked<br>to the source text]
-    E --> F[Review and sign]
-```
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/flow-en-dark.webp"><img alt="PDF, 21 program checks, AI reads the full paper, a second pass looks only for what was missed, findings linked to the source text, review and sign" src="docs/assets/flow-en-light.webp" width="100%"></picture>
+</p>
 
 The second pass currently runs with Codex only. If a step fails, the result says so and keeps what was already found. More in [docs/architecture.md](docs/architecture.md).
 

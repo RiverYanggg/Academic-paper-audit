@@ -1,9 +1,8 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.webp">
-    <img alt="Preflight：投稿前，检查整篇论文" src="docs/assets/banner-light.webp" width="100%">
-  </picture>
+  <img alt="Preflight：投稿前，先给论文做一次起飞检查。地勤人员正在检查一架用论文折成的巨大纸飞机：有人圈出算错的均值，有人用放大镜对照两条过于相似的曲线，有人标出加起来等于 106% 的一行。" src="docs/assets/banner.webp" width="100%">
 </p>
+
+<p align="center"><b>投稿前，先给论文做一次起飞检查。</b></p>
 
 <p align="center">
   <a href="README.md">English</a> ·
@@ -24,9 +23,22 @@
 Preflight 像一位细心的审稿人那样读论文。给它一份 PDF，它会重算表格、核对参考文献、检查图片，再通读全文找出前后矛盾。每个问题都能点回论文里的原处。
 
 <p align="center">
-  <img alt="拖入论文，清单逐项完成，点击问题跳到原文，最后导出报告" src="docs/assets/demo.webp" width="100%">
+  <img alt="拖入论文，清单逐项完成，点击问题跳到原文，最后导出报告" src="docs/assets/demo-zh.webp" width="100%">
   <br><sub>示例论文为合成内容，等待过程已加速。</sub>
 </p>
+
+## 能抓到什么
+
+<p align="center">
+  <a href="docs/checks.md#tables-and-statistics"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/findings/average-zh-dark.webp"><img alt="均值算错：写的是 86.4，应为 81.6" src="docs/assets/findings/average-zh-light.webp" width="405"></picture></a>
+  <a href="docs/checks.md#curves"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/findings/seed-zh-dark.webp"><img alt="训练曲线的噪声与 NumPy 种子 42 吻合，r = 0.999996" src="docs/assets/findings/seed-zh-light.webp" width="405"></picture></a>
+  <a href="docs/checks.md#images"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/findings/mirror-zh-dark.webp"><img alt="两个样本其实是同一张图的镜像" src="docs/assets/findings/mirror-zh-light.webp" width="405"></picture></a>
+  <a href="docs/checks.md#text"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/findings/hidden-zh-dark.webp"><img alt="白纸上的白字，要求 AI 审稿人给好评" src="docs/assets/findings/hidden-zh-light.webp" width="405"></picture></a>
+  <a href="docs/checks.md#references"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/findings/reference-zh-dark.webp"><img alt="编造的参考文献，用了 ResNet 的 arXiv 编号" src="docs/assets/findings/reference-zh-light.webp" width="405"></picture></a>
+  <a href="docs/checks.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/findings/speedup-zh-dark.webp"><img alt="摘要称 3.2 倍，正文只有 1.84 倍" src="docs/assets/findings/speedup-zh-light.webp" width="405"></picture></a>
+</p>
+
+这 6 个都是 Preflight 在本仓库[示例论文](examples/README.md)里实际找到的问题，论文是合成的，错误是预先埋好的。
 
 ## 特点
 
@@ -84,13 +96,16 @@ uv run preflight run --harness program_only --pdf paper.pdf --out out/paper   # 
 
 每项检查的原理和可能出错的情况见 [docs/checks.md](docs/checks.md)（英文）。
 
-<p align="center">
-  <img alt="结果页：左侧论文高亮了表格的一行，右侧解释均值为什么不对" src="docs/assets/result.webp" width="100%">
-</p>
-
 ## 评测
 
 132 篇论文里有 253 个只看 PDF 就能判断的已知问题，Preflight 找到 **247 个（97.6%）**。
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/benchmark-zh-dark.webp"><img alt="各类问题的检出数：数字 54/54，引用 51/51，前后矛盾 40/40，公式 37/37，图中细节 21/25，结论与论断 19/21，曲线造假 13/13，实验设置 7/7，重复图片 5/5" src="docs/assets/benchmark-zh-light.webp" width="100%"></picture>
+</p>
+
+<details>
+<summary>用表格查看</summary>
 
 | 问题类型 | 找到 | | 问题类型 | 找到 |
 |---|---:|---|---|---:|
@@ -100,20 +115,17 @@ uv run preflight run --harness program_only --pdf paper.pdf --out out/paper   # 
 | 公式 | 37 / 37 | | 结论与论断 | 19 / 21 |
 | | | | **图** | **21 / 25** |
 
+</details>
+
 其中 59 篇留出集论文找到 76/80，可判定的提醒里有 1.7% 是错的。
 
 **请谨慎看待这些数字。** 它们来自 Codex 对每篇论文通读两遍的结果，留出集只这样完整跑过一次。判分由模型按书面规则完成，253 条里有 115 条沿用上一版的结果，论文原件也没有公开。目前最弱的是看图中细节。方法、对比和全部局限见 [benchmark/README.md](benchmark/README.md)（英文）。
 
 ## 工作流程
 
-```mermaid
-flowchart LR
-    A[PDF] --> B[21 项程序检查]
-    B --> C[AI 通读全文]
-    C --> D[第二遍<br>只查漏]
-    D --> E[问题对应到原文]
-    E --> F[处理并签字]
-```
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/flow-zh-dark.webp"><img alt="PDF，21 项程序检查，AI 通读全文，第二遍只查漏，问题对应到原文，处理并签字" src="docs/assets/flow-zh-light.webp" width="100%"></picture>
+</p>
 
 第二遍查漏目前只在使用 Codex 时进行。某一步失败时，结果会如实说明，并保留已经找到的问题。详见 [docs/architecture.md](docs/architecture.md)（英文）。
 
