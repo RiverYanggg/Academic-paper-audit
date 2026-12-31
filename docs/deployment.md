@@ -57,6 +57,8 @@ None is required. The server reads the process environment first, then `.local/.
 | `PAPER_AUDIT_MAX_USER_ACTIVE` | Unfinished checks a member can have at once. Default 2, `0` for no limit |
 | `CHROME_BIN` | Browser used to export PDF reports, if none is found |
 
+To export PDF reports, the server needs Chrome, Chromium or Edge, and a Chinese font. On Debian and Ubuntu: `apt install fonts-noto-cjk`. If either is missing, the app opens the print dialog of your own browser instead.
+
 ## For a group
 
 > [!WARNING]

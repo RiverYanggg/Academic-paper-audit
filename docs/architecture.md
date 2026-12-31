@@ -34,7 +34,7 @@ flowchart TD
 5. **Reading.** The engine gets the PDF, the page images, `signals.json` and the full text with a number on every line. It is told to read the paper first and look at the program results second. It writes `review.json`.
 6. **Report.** `export.py` merges the review with the status of each check, and `locate.py` finds each finding in the PDF.
 7. **Review.** You mark findings as handled or as false alarms (a reason is required) and add notes.
-8. **Sign and export.** The signature covers the report, the PDF's SHA-256, and the status and note of every finding. If any of these changes, the signature is no longer valid and is left out of the export. PDF export needs Chrome, Chromium or Edge on the machine that runs Preflight. Without one, use your browser's print dialog.
+8. **Sign and export.** The signature covers the report, the PDF's SHA-256, and the status and note of every finding. If any of these changes, the signature is no longer valid and is left out of the export. PDF export needs Chrome, Chromium or Edge and a Chinese font on the machine that runs Preflight. Without them, use your browser's print dialog.
 
 In a full check, the report holds what the AI wrote after checking the program results. Program alerts it did not adopt are not lost: the checks tab lists them as excluded, with the AI's reason when it gave one. You can restore them. Until you do, they are not in the exported report.
 

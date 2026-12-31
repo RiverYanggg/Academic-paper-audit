@@ -2,6 +2,8 @@
 
 import base64
 import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -177,6 +179,8 @@ def test_pdf(done_job, monkeypatch):
     if not report.find_browser():
         pytest.skip("no Chromium-family browser")
     r = tc.get(f"/api/jobs/{jid}/export?format=pdf")
+    if r.status_code == 501 and sys.platform == "linux" and not os.environ.get("CI"):
+        pytest.skip("no Chinese font")
     assert r.status_code == 200 and r.content.startswith(b"%PDF")
     import re
 
@@ -186,6 +190,17 @@ def test_pdf(done_job, monkeypatch):
         assert "论文核查报告" in doc[0].get_text()
         maps = b"".join(doc.xref_stream(x) or b"" for x in range(1, doc.xref_length()) if doc.xref_is_stream(x))
     assert not re.search(rb"<2[EeFf][0-9A-Fa-f]{2}>", b"".join(re.findall(rb"beginbf.*?endbf", maps, re.S)))  # copy and search work
+
+
+def test_a_pdf_with_missing_characters_is_refused():
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((50, 50), "\0文核查报告", fontname="china-s")
+    assert not report.readable(doc.tobytes())
+    page.insert_text((50, 90), "论文核查报告", fontname="china-s")
+    assert report.readable(doc.tobytes())
 
 
 def test_text_layer_ranges():

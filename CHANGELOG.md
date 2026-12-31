@@ -25,6 +25,7 @@ The project is now called **Preflight**. The agent skill keeps its name, `academ
 - `PAPER_AUDIT_AUTH` and the quota settings were ignored when set in `.env`.
 - The login rate limit could be avoided with a forged `X-Forwarded-For` header.
 - Checks that stop at a size limit were shown as passed. They are now shown as unfinished, with the reason.
+- On Linux without a Chinese font, exported PDF reports had empty boxes for some characters. The app now prints from your own browser instead.
 - `preflight run` could take a result left in the output folder by an earlier run for a new one.
 
 ### Removed

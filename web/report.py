@@ -431,8 +431,16 @@ def fix_text_layer(data: bytes) -> bytes:
         return doc.tobytes(deflate=True)
 
 
+def readable(data: bytes) -> bool:
+    """Whether the heading was printed. Without a Chinese font (common on Linux servers) characters become empty boxes."""
+    import pymupdf
+
+    with pymupdf.open(stream=data, filetype="pdf") as doc:
+        return "论文核查报告" in doc[0].get_text()
+
+
 def render_pdf(doc: str, timeout: float = 45) -> bytes | None:
-    """HTML → PDF through a headless browser. None when no browser is installed or printing fails."""
+    """HTML → PDF through a headless browser. None when this machine has no browser or no Chinese font, or printing fails."""
     exe = find_browser()
     if not exe:
         return None
@@ -462,7 +470,8 @@ def render_pdf(doc: str, timeout: float = 45) -> bytes | None:
                 exited = proc.poll() is not None
                 data = out.read_bytes() if out.is_file() else b""
                 if data.startswith(b"%PDF") and data.rstrip().endswith(b"%%EOF"):
-                    return fix_text_layer(data)
+                    data = fix_text_layer(data)
+                    return data if readable(data) else None
                 if exited:
                     return None
                 time.sleep(0.1)
