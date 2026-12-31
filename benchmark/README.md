@@ -1,76 +1,122 @@
-# Benchmark · 132 篇论文
+# Benchmark
 
-公开仓库包含[匿名统计](../docs/metrics.json)、[评审提示词](review.txt)、[判分提示词](grade.txt)、[独立复核提示词](verify.txt)、[重判规则](realign.txt)、复测编号和[评测脚本](tools/)。论文原件、完整标注、编号映射、逐篇报告和日志保留在本地。漏检条目的匿名简述和原因见[开发文档](../docs/开发文档.md)第 09 节。克隆后可以按[快速开始](../README.md#快速开始)运行合成 PDF，也可以在仓库根目录运行 `python benchmark/tools/summary.py`，离线核对下表的汇总计算。
+**Preflight finds 247 of 253 known problems (97.63%) in 132 papers.** This is Codex with `gpt-6.3-astra`, reading each paper twice. It counts only problems that can be judged from the PDF alone.
 
-## 当前结果
+The papers, the labels and the results per paper are not public. You can recompute some of the published counts, but you cannot reproduce the result. Please read the [limits](#limits) before you quote the number.
 
-**247/253（97.63%）**，方案为 Codex 完整通读一遍，再由第二个独立会话只查漏。
+## Results
 
-| 分组 | 只读一遍 | 加第二遍 | 说明 |
-|---|---:|---:|---|
-| 开发集 | 55/58 | 56/58 | 重跑一次，也用来选方案 |
-| 留出集 | 73/80 | 76/80 | 没有参与选方案。只读一遍跑了两次，都是 73；第二遍只完整跑了一次 |
-| 植入错误 | — | 75/75 | 没有重跑，沿用 |
-| 假引用专项 | — | 40/40 | 没有重跑，沿用 |
+| Group | Papers | One pass | Two passes | What it is |
+|---|---:|---:|---:|---|
+| Development | 36 | 55/58 | 56/58 | Used to choose the method |
+| Held-out | 59 | 73/80 | 76/80 | Not used to choose the method |
+| Planted errors | 11 | | 75/75 | Problems inserted on purpose. Carried over, not rerun |
+| Fabricated references | 10 | | 40/40 | Invented or altered references. Carried over, not rerun |
+| Control | 16 | | | No known problems. Used to count wrong findings |
+| **Total** | **132** | | **247/253** | |
 
-原计划跑两次取平均，再按事先写定的标准决定是否采用。因 Codex 额度用完，第二次没有完成。误报情况和其他局限见[开发文档](../docs/开发文档.md)第 08 节。实验脚本是 [tools/ab.py](tools/ab.py)，提示词在 `harnesses/adapters.py` 的 `SECOND_PASS_PROMPT`。
+One pass on the held-out group was run twice and gave 73 both times.
 
-## 校准后的结果（加第二遍之前）
+| Problem type | Found | | Problem type | Found |
+|---|---:|---|---|---:|
+| Numbers | 54/54 | | Experiment settings | 7/7 |
+| References | 51/51 | | Duplicated images | 5/5 |
+| Contradictions | 40/40 | | Claims | 19/21 |
+| Formulas | 37/37 | | Figures | 21/25 |
+| Fabricated curves | 13/13 | | | |
 
-**237/253（93.68%）**。在原口径 235/279 的基础上做了以下调整。重判只针对漏检条目，外加 23 条对照，其余规则用于全部条目：
+### Wrong findings
 
-| 步骤 | 检出 / 总数 |
+A second model session checked every finding against the paper. "Wrong" means that Preflight misread something, or that the point is true but needs no action.
+
+| Group | One pass | Two passes | Could not be judged (two passes) |
+|---|---:|---:|---:|
+| Development | 3/603 | 5/848 | 120 |
+| Held-out | 13/998 | 24/1392 (1.72%) | 204 |
+| Control | 5/224 | 9/319 (2.82%) | 49 |
+
+The second number is the count of findings that could be judged. It is not the number of papers, references or statements checked, so this is not a false-alarm rate per paper.
+
+### What the second pass costs
+
+It adds about seven findings per paper (27 instead of 20) and takes longer: about 8.5 instead of 5 minutes for a held-out paper.
+
+### What is still missed
+
+| Paper | Problem | Kind |
+|---|---|---|
+| P055 | A diagram names Softmax as the objective instead of cross-entropy | Reading an image |
+| P068 | The labels in one panel are shifted | Reading an image |
+| P116 | An example sentence in a figure appears twice | Reading an image |
+| P124 | Two rows in a diagram are swapped | Reading an image |
+| P072 | An existing similarity measure is listed as a contribution of the paper | Claim |
+| P108 | A constant in a lemma lacks its condition | Claim |
+
+## Limits
+
+- **The two-pass setup was run completely only once on the held-out group.** A second run was planned, but stopped when the quota ran out. The rule set in advance for accepting the method was therefore not fully tested.
+- **The development group was used to choose the method.** Its result is not independent.
+- **Three held-out problems had been seen earlier.** Without them, the result is 74/77.
+- **115 of the 253 results were carried over** from an earlier version: planted errors and fabricated references.
+- **Models did the scoring,** following written rules. No person judged the detections.
+- **26 problems were removed** from an earlier list of 279 because they cannot be decided from the PDF. Preflight had found 14 of them and missed 12.
+- **Your setup may differ.** The app uses your own Codex settings and model, and the bibliographic databases change.
+
+## Comparison with other methods
+
+These numbers use an earlier, stricter scoring on all 279 problems. Compare them with each other, not with the 247/253 above.
+
+| Method | Found |
 |---|---:|
-| 原口径 | 235/279 |
-| 低等级提醒也算检出（+12） | 247/279 |
-| 漏检条目按 [realign.txt](realign.txt) 三票重判（+3） | 250/279 |
-| P039 补跑书目核验（+1） | 251/279 |
-| 移出标注为「部分可从 PDF 判断」的 26 条，其中已检出 14 条、漏检 12 条 | **237/253** |
+| Preflight 0.4.2 | 207/279 |
+| Codex without this project | 161/279 |
+| This project, one pass | 235/279 |
 
-重判的 23 条对照（原先已检出）全部维持检出。基线没有按新规则重判，所以下表的横向对比仍用原口径。需要本地标注，重算命令如下，均在 benchmark 目录运行：
+Preflight 0.4.2 is the earlier tool from which the check modules were adapted. It is not a version of this project.
 
-    python tools/realign.py   # 需要已登录的 Codex
-    python tools/rescore.py   # 不联网，写入 校准判分.csv 与 docs/metrics.json
+The later scoring differs in two ways. A finding counts at any severity, and missed problems were judged again by [explicit rules](prompts/realign.txt). The two other methods were not judged again, so there is no comparison under the new scoring.
 
-## 原口径的结果
+## Engines
 
-| 分组 | 篇数 | 已知问题 | Preflight 检出 | 裸 Codex 检出 | 最新方案检出 | 最新检出率 |
-|---|---:|---:|---:|---:|---:|---:|
-| 开发集 | 36 | 65 | 47 | 45 | 50 | 76.92% |
-| 留出集 | 59 | 99 | 55 | 58 | 70 | 70.71% |
-| 植入错误 | 11 | 75 | 73 | 54 | 75 | 100% |
-| 假引用专项 | 10 | 40 | 32 | 4 | 40 | 100% |
-| 对照组 | 16 | 0 | — | — | — | — |
-| **合计** | **132** | **279** | **207** | **161** | **235** | **84.23%** |
+A small test with an earlier version: two papers, 11 problems, the same results of the program checks given to each engine.
 
-最新方案合并了 115 篇沿用结果、7 篇定向通读和 10 篇纯程序书目核验。若假引用专项也采用 Agent 通读结果，合计为 226/279。对照组没有标注阳性问题，无法计算检出率。
+| Setup | Found |
+|---|---:|
+| Codex | 11/11 |
+| AntiGravity, `gemini-4-neon-high` | 11/11 |
+| DeepSeek Harness, `deepseek-flash` | 11/11 |
+| Claude Code, `deepseek-flash` | 10/11 |
+| Program checks alone | 3/11 |
 
-排除假引用专项，其余 122 篇中有 9/1,554（0.58%）条可判定提醒属于误读或无须处理，另有 84 条无法判定。其中对照组为 3/173，另有 12 条无法判定。该比例以可判定提醒为分母，不能用来估计所有无问题条目的误报概率。假引用专项另有 8 条中高等级提醒，详见[开发文档](../docs/开发文档.md)。
+This shows that the engines work. It is too small to rank them.
 
-## 实验设计
+## How it was scored
 
-初始 132 份匿名 PDF 按 keys/labels/pdf_sha256.txt 校验。baseline 为裸 Codex 冻结结果。keys 只用于校验与计分。报告首表按最新组别来源汇总，附录按通读结果比较。两种口径不能当作同一次全新盲测。
+1. An engine reads the anonymized paper with the program results. It does not see the labels.
+2. Another session compares its findings with the known problems, following [grade.txt](prompts/grade.txt). A finding counts if it names the same defect in the same place, even in other words. Pointing at the same place for another reason does not count.
+3. Problems still missed are judged again under [realign.txt](prompts/realign.txt). In the held-out group, three votes decide by majority. In the development group, one vote does.
+4. Another session checks each finding on its own, following [verify.txt](prompts/verify.txt).
 
-- 假引用 10 篇从 blind 目录读取论文，在两个独立 Python 进程中使用完整 citation 系列检查、DBLP 和公开书目元数据缓存，不用 LLM、Agent 或目标条目。缓存只保存公开查询响应，未读取旧命中表。fullrefs 为扫描输出，web-refs 为单独产品导出，logic.agent 保留 skipped。tools/score_refs.py 运行在扫描之后，按 PDF 哈希、题名、作者、异常类型及 MEDIUM 以上等级核对 40 个标注。真作者配假题名接受 missing 或 altered，错误编号需有编号错配证据。切分缺失单列。额外提醒按未改动条目位置统计，不能一律视为误报。
-- 植入组只重新通读 rerun.txt 所列 7 篇。沿用上次非书目程序信号，重新运行 3 项书目检查。每篇使用一份全新的临时目录，只提供匿名 PDF、页面文本与图、技能和同篇程序信号。开启公开书目补查。Codex CLI medium 阅读，随后不同会话按 grade.txt 和 verify.txt 独立匹配和复核。全篇采用新输出，不选两轮表现更好者。剩余 4 篇沿用。原论文有 75 条标注。
-- 通读附录和 web 目录保留 132 份 Agent 结果，其中 125 篇沿用，包括未重新通读的 10 篇专项。此前书目查询使用约 125 秒远端启动预算，此次 17 篇全部取消。独立误报复核只用论文和提醒，数据库信息可能无法验证。完整日志含论文内容，仅供本地使用。
-- results 中的序号按 issues 从 1 开始计。grading 对应判分和独立复核。web 中 report 为结束时报告，进度和提醒为最终快照。validate.py 是可选的旧版读取兼容测试，运行时需要旧产品源码。常规使用和重建结果不需要旧项目。
+## Files
 
-## 使用本地实验数据复现
+The prompts and the output labels are in Chinese.
 
-以下命令需要完整的私有实验目录。生成的汇总报告为 `benchmark/评审对比.html`。
+| File | Content |
+|---|---|
+| [metrics.json](metrics.json) | All published counts. The current result is under `current`. |
+| [prompts/](prompts) | Instructions for reading, scoring and checking findings |
+| [tools/summary.py](tools/summary.py) | Adds up the counts of the earlier scoring (207, 161 and 235 of 279) |
+| [tools/ab.py](tools/ab.py) | Compares one pass with two. Needs the private data |
+| Other scripts in [tools/](tools) | The rest of the evaluation. Need the private data |
 
-从项目根目录激活 Python 环境，进入 benchmark。仅重建汇总时执行 python tools/compare.py，无需联网。若仅复跑假引用，另建干净的私有副本，保留 blind、keys、tools、父级 .agents 与空 logs 目录，设置 PAPER_AUDIT_HOME 指向独立的 DBLP 和 HTTP 缓存目录，执行以下两步。仅首步联网。
+Recompute the counts, without network access:
 
-    python tools/refs.py P074 P054 P005 P071 P008 P081 P128 P004 P033 P082
-    python tools/score_refs.py
+```sh
+python benchmark/tools/summary.py
+```
 
-重做本次全部定向实验时，在独立副本保留其余所有论文结果和 local，将 fullrefs 与 web-refs 换成空目录，仅移走 rerun.txt 所列论文对应的 results 和 grading 文件。程序会跳过已有输出。以下第 2、3 步需要已登录 Codex，并使用其配额。
+It prints the earlier scoring only. For the current result, add up the groups in `metrics.json`:
 
-    python tools/refs.py $(cat subset.txt)
-    python tools/pipeline.py 5 once
-    python tools/audit.py 4 once
-    python tools/usage.py
-    python tools/compare.py
-
-网络、缓存时间、模型版本和输入提取方式均可能影响结果。统计基于已见过的样本，不作为新样本保证。
+```sh
+python -c "import json; g = json.load(open('benchmark/metrics.json'))['current']['groups'].values(); print(*map(sum, zip(*g)), sep='/')"
+```

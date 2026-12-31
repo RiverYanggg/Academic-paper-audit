@@ -1,4 +1,5 @@
 """Reconcile aggregate counts without PDFs, labels, network access or model calls."""
+
 import json
 from pathlib import Path
 
@@ -8,15 +9,13 @@ def totals(rows):
 
 
 def main():
-    path = Path(__file__).resolve().parents[2] / "docs" / "metrics.json"
+    path = Path(__file__).resolve().parents[1] / "metrics.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     groups = data["groups"]
     papers, known, old, bare, current = totals(groups.values())
     if totals(data["types"].values()) != [known, old, bare, current]:
         raise ValueError("问题类型与分组计数不一致")
-    if totals(data["sources"].values()) != [known, current] or sum(
-        data["papers_by_source"].values()
-    ) != papers:
+    if totals(data["sources"].values()) != [known, current] or sum(data["papers_by_source"].values()) != papers:
         raise ValueError("结果来源与分组计数不一致")
     reviews = data["reviews"]
     other = totals(row for key, row in reviews.items() if key != "假引用专项")
