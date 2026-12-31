@@ -28,7 +28,41 @@ CREATE TABLE IF NOT EXISTS jobs (
     created REAL NOT NULL,
     started REAL,
     finished REAL,
-    error TEXT NOT NULL DEFAULT ''
+    error TEXT NOT NULL DEFAULT '',
+    owner_id TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    display_name TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'member',
+    enabled INT NOT NULL DEFAULT 1,
+    daily_full_quota INT NOT NULL DEFAULT 10,
+    created REAL NOT NULL,
+    last_login REAL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    created REAL NOT NULL,
+    expires REAL NOT NULL,
+    last_seen REAL NOT NULL,
+    user_agent TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS invite_codes (
+    code TEXT PRIMARY KEY,
+    role TEXT NOT NULL DEFAULT 'member',
+    daily_full_quota INT NOT NULL DEFAULT 10,
+    max_uses INT NOT NULL DEFAULT 1,
+    used_count INT NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    created REAL NOT NULL,
+    expires REAL
 );
 
 CREATE TABLE IF NOT EXISTS finding_triage (
@@ -69,6 +103,8 @@ CREATE TABLE IF NOT EXISTS attestations (
 CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created DESC);
 CREATE INDEX IF NOT EXISTS idx_chat_job ON chat_messages(job_id, id);
 CREATE INDEX IF NOT EXISTS idx_chat_sessions_job ON chat_sessions(job_id, updated DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires);
 """
 
 
@@ -83,6 +119,7 @@ class DB:
         self.c.execute("PRAGMA foreign_keys=ON")
         self.c.executescript(SCHEMA)
         self._migrate_chat_sessions()
+        self._migrate_multiuser()
         try:
             path.chmod(0o600)
         except OSError:
@@ -126,6 +163,14 @@ class DB:
                     (sid, jid),
                 )
 
+    def _migrate_multiuser(self) -> None:
+        """Idempotently add jobs.owner_id for multi-user tenancy."""
+        with self.lock:
+            cols = {r[1] for r in self.c.execute("PRAGMA table_info(jobs)").fetchall()}
+            if "owner_id" not in cols:
+                self.c.execute("ALTER TABLE jobs ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''")
+            self.c.execute("CREATE INDEX IF NOT EXISTS idx_jobs_owner ON jobs(owner_id, created DESC)")
+
     def all(self, query: str, *args: Any) -> list[dict[str, Any]]:
         with self.lock:
             return [dict(r) for r in self.c.execute(query, args).fetchall()]
@@ -149,8 +194,8 @@ class DB:
             """INSERT INTO jobs(
                 id, title, filename, pdf_sha256, pages, scanned_warning,
                 source, benchmark_id, mode, harness, model, online,
-                state, stage, created, started, finished, error
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                state, stage, created, started, finished, error, owner_id
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             rec["id"],
             rec["title"],
             rec["filename"],
@@ -169,13 +214,173 @@ class DB:
             rec.get("started"),
             rec.get("finished"),
             rec.get("error", ""),
+            str(rec.get("owner_id") or ""),
         )
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:
         return self.one("SELECT * FROM jobs WHERE id=?", job_id)
 
-    def list_jobs(self) -> list[dict[str, Any]]:
+    def list_jobs(self, owner_id: str | None = None) -> list[dict[str, Any]]:
+        if owner_id is not None:
+            return self.all("SELECT * FROM jobs WHERE owner_id=? ORDER BY created DESC", owner_id)
         return self.all("SELECT * FROM jobs ORDER BY created DESC")
+
+    def count_user_active_jobs(self, owner_id: str) -> int:
+        row = self.one(
+            "SELECT COUNT(*) AS n FROM jobs WHERE owner_id=? AND state IN ('queued', 'running')",
+            owner_id,
+        )
+        return int(row["n"]) if row else 0
+
+    def count_user_recent_full_jobs(self, owner_id: str, since_ts: float) -> int:
+        row = self.one(
+            "SELECT COUNT(*) AS n FROM jobs WHERE owner_id=? AND mode='full' AND source != 'precomputed' AND created >= ?",
+            owner_id,
+            float(since_ts),
+        )
+        return int(row["n"]) if row else 0
+
+    def assign_orphan_jobs(self, owner_id: str) -> int:
+        return self.run("UPDATE jobs SET owner_id=? WHERE owner_id=''", owner_id)
+
+    # ------------------------------------------------------------ Users / Sessions / Invites
+    def count_users(self) -> int:
+        row = self.one("SELECT COUNT(*) AS n FROM users")
+        return int(row["n"]) if row else 0
+
+    def create_user(
+        self,
+        *,
+        username: str,
+        display_name: str,
+        password_hash: str,
+        role: str = "member",
+        daily_full_quota: int = 10,
+    ) -> dict[str, Any]:
+        uid = "u_" + secrets.token_hex(6)
+        now = time.time()
+        self.run(
+            """INSERT INTO users(id, username, display_name, password_hash, role, enabled, daily_full_quota, created, last_login)
+               VALUES(?,?,?,?,?,1,?,?,NULL)""",
+            uid,
+            username,
+            display_name,
+            password_hash,
+            role,
+            int(daily_full_quota),
+            now,
+        )
+        return self.get_user(uid) or {}
+
+    def get_user(self, user_id: str) -> dict[str, Any] | None:
+        return self.one("SELECT * FROM users WHERE id=?", user_id)
+
+    def get_user_by_username(self, username: str) -> dict[str, Any] | None:
+        return self.one("SELECT * FROM users WHERE username=?", username.strip().lower())
+
+    def list_users(self) -> list[dict[str, Any]]:
+        return self.all(
+            """SELECT u.*,
+                      (SELECT COUNT(*) FROM jobs j WHERE j.owner_id = u.id) AS job_count
+               FROM users u
+               ORDER BY CASE WHEN u.role='admin' THEN 0 ELSE 1 END, u.created ASC"""
+        )
+
+    def update_user(self, user_id: str, **fields: Any) -> None:
+        if not fields:
+            return
+        cols = ", ".join(f"{k}=?" for k in fields)
+        vals = list(fields.values()) + [user_id]
+        self.run(f"UPDATE users SET {cols} WHERE id=?", *vals)
+
+    def create_session(self, user_id: str, token_hash: str, ttl_sec: float, user_agent: str = "") -> None:
+        now = time.time()
+        self.run(
+            "INSERT INTO sessions(token_hash, user_id, created, expires, last_seen, user_agent) VALUES(?,?,?,?,?,?)",
+            token_hash,
+            user_id,
+            now,
+            now + float(ttl_sec),
+            now,
+            (user_agent or "")[:200],
+        )
+
+    def get_session_user(self, token_hash: str) -> dict[str, Any] | None:
+        now = time.time()
+        row = self.one(
+            """SELECT u.*, s.expires AS session_expires
+               FROM sessions s
+               JOIN users u ON u.id = s.user_id
+               WHERE s.token_hash = ? AND s.expires > ? AND u.enabled = 1""",
+            token_hash,
+            now,
+        )
+        if row:
+            self.run("UPDATE sessions SET last_seen=? WHERE token_hash=?", now, token_hash)
+        return row
+
+    def delete_session(self, token_hash: str) -> None:
+        self.run("DELETE FROM sessions WHERE token_hash=?", token_hash)
+
+    def delete_user_sessions(self, user_id: str, *, except_hash: str | None = None) -> None:
+        if except_hash:
+            self.run("DELETE FROM sessions WHERE user_id=? AND token_hash != ?", user_id, except_hash)
+        else:
+            self.run("DELETE FROM sessions WHERE user_id=?", user_id)
+
+    def prune_sessions(self) -> int:
+        return self.run("DELETE FROM sessions WHERE expires <= ?", time.time())
+
+    def create_invite(
+        self,
+        *,
+        code: str,
+        role: str = "member",
+        daily_full_quota: int = 10,
+        max_uses: int = 1,
+        note: str = "",
+        created_by: str = "",
+        expires: float | None = None,
+    ) -> dict[str, Any]:
+        now = time.time()
+        self.run(
+            """INSERT INTO invite_codes(code, role, daily_full_quota, max_uses, used_count, note, created_by, created, expires)
+               VALUES(?,?,?,?,0,?,?,?,?)""",
+            code,
+            role,
+            int(daily_full_quota),
+            int(max_uses),
+            note,
+            created_by,
+            now,
+            expires,
+        )
+        return self.get_invite(code) or {}
+
+    def get_invite(self, code: str) -> dict[str, Any] | None:
+        return self.one("SELECT * FROM invite_codes WHERE code=?", code.strip().upper())
+
+    def list_invites(self) -> list[dict[str, Any]]:
+        return self.all("SELECT * FROM invite_codes ORDER BY created DESC")
+
+    def consume_invite(self, code: str) -> dict[str, Any] | None:
+        """Atomically verify and increment used_count on a valid invite code."""
+        now = time.time()
+        norm_code = code.strip().upper()
+        with self.lock:
+            row = self.c.execute("SELECT * FROM invite_codes WHERE code=?", (norm_code,)).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            if d["expires"] is not None and float(d["expires"]) <= now:
+                return None
+            if int(d["used_count"]) >= int(d["max_uses"]):
+                return None
+            self.c.execute("UPDATE invite_codes SET used_count = used_count + 1 WHERE code=?", (norm_code,))
+            return d
+
+    def delete_invite(self, code: str) -> int:
+        return self.run("DELETE FROM invite_codes WHERE code=?", code.strip().upper())
 
     def update_job(self, job_id: str, **fields: Any) -> None:
         if not fields:

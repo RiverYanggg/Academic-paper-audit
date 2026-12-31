@@ -228,8 +228,14 @@ def _probe_version(cmd: list[str], timeout: float = 3.0) -> str | None:
     return None
 
 
-def _read_codex_default_model() -> str:
-    cfg = Path.home() / ".codex/config.toml"
+def _codex_home_dir(env: Mapping[str, str] | None = None) -> Path:
+    e = os.environ if env is None else env
+    raw = (e.get("CODEX_HOME") or "").strip()
+    return Path(raw).expanduser() if raw else (Path.home() / ".codex")
+
+
+def _read_codex_default_model(env: Mapping[str, str] | None = None) -> str:
+    cfg = _codex_home_dir(env) / "config.toml"
     if cfg.is_file():
         try:
             text = cfg.read_text(encoding="utf-8", errors="ignore")
@@ -302,8 +308,8 @@ def probe_harnesses(repo_root: Path, *, env: Mapping[str, str] | None = None, fo
     # 1. Codex
     codex_bin = resolve_codex_binary(merged_env)
     codex_ver = _probe_version([codex_bin]) if codex_bin else None
-    codex_auth = (Path.home() / ".codex/auth.json").is_file() or bool(merged_env.get("OPENAI_API_KEY"))
-    codex_default = _read_codex_default_model()
+    codex_auth = (_codex_home_dir(merged_env) / "auth.json").is_file() or bool(merged_env.get("OPENAI_API_KEY"))
+    codex_default = _read_codex_default_model(merged_env)
     codex_models = list(dict.fromkeys([codex_default, "gpt-6.3-astra", "gpt-6.1-sol", "gpt-5.5"]))
     codex_note = (
         "原生发现 .agents/skills；已通过 ChatGPT/OpenAI 认证"
@@ -460,7 +466,7 @@ def probe_harnesses(repo_root: Path, *, env: Mapping[str, str] | None = None, fo
             "api_configured": True,
             "requires_api_key": False,
             "env_var": None,
-            "note": "仅运行 23 项确定性程序核查（默认离线，可选联网查书目），无需大模型",
+            "note": "仅运行 21 项确定性程序核查（默认离线，可选联网查书目），无需大模型",
         },
     ]
 
@@ -592,7 +598,7 @@ def build_harness_command(
         codex_bin = resolve_codex_binary(merged)
         if not codex_bin:
             raise RuntimeError("Codex CLI (`codex`) not found in PATH")
-        eff_model = model or _read_codex_default_model()
+        eff_model = model or _read_codex_default_model(merged)
         last_msg = out_abs / "last_message.txt"
         cmd = [
             codex_bin,
@@ -603,6 +609,8 @@ def build_harness_command(
             str(root),
             "--sandbox",
             "workspace-write",
+            "-c",
+            'approval_policy="never"',
             "-c",
             "sandbox_workspace_write.network_access=true",
             "--add-dir",
@@ -1610,7 +1618,17 @@ def run_harness_chat(
     if harness_id == "codex":
         codex_bin = resolve_codex_binary(merged)
         if codex_bin:
-            cmd = [codex_bin, "exec", "--ephemeral", "--sandbox", "read-only", "-C", str(root)]
+            cmd = [
+                codex_bin,
+                "exec",
+                "--ephemeral",
+                "--sandbox",
+                "read-only",
+                "-c",
+                'approval_policy="never"',
+                "-C",
+                str(root),
+            ]
             if model:
                 cmd.extend(["--model", model])
             cmd.append(prompt)
