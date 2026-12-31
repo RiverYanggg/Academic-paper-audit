@@ -133,7 +133,7 @@ uv run preflight run --harness program_only --pdf paper.pdf --out out/paper   # 
 
 - 应用只监听 `127.0.0.1`，论文、结果和签字都保存在你的硬盘上。
 - 全文核查会把论文交给你选择的 AI 引擎，适用该服务商的条款。
-- 核对参考文献时，只向公开学术数据库发送题名、作者和编号，不会发送论文本身。
+- 核对参考文献时，只向公开学术数据库发送题名、作者和编号，不会发送论文本身。全文核查时，这些库都查不到的条目还会交给本机 AI 引擎上网搜索，同样只发这一条；设 `PREFLIGHT_WEB_SEARCH=0` 可关闭。
 
 对 AI 来说，PDF 是不可信的输入。把 Preflight 开放给别人使用前，请先读 [SECURITY.md](SECURITY.md)；要在服务器上运行并管理账号和配额，见 [docs/deployment.md](docs/deployment.md)。
 

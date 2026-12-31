@@ -45,7 +45,14 @@ None is required. The server reads the process environment first, then `.local/.
 |---|---|
 | `S2_API_KEY`, `OPENALEX_API_KEY` | Higher rate limits at Semantic Scholar and OpenAlex |
 | `PREFLIGHT_MAILTO` | Email address sent to the databases as a contact. Nothing is sent if unset. |
+| `PREFLIGHT_WEB_SEARCH` | `0` stops the web search for references that no database has. On by default in a full check. |
 | `PAPER_AUDIT_HOME` | Folder with an optional local DBLP index, `dblp.sqlite`. Default `~/.cache/academic-paper-audit` |
+
+The DBLP index finds computer science papers without asking anyone, and most venue and year checks need it. It takes about 4 GB. Download [dblp.xml.gz](https://dblp.org/xml/dblp.xml.gz), then:
+
+```sh
+cd .agents/skills/academic-paper-audit/scripts && uv run python -m auditcore.dblp_local ~/Downloads/dblp.xml.gz
+```
 
 **Server**
 
@@ -143,7 +150,8 @@ Stop the server and copy the folder. To copy while it runs, use `sqlite3 studio.
 |---|---|---|
 | Full check | The paper: text, page images and program results | The provider of the engine you chose |
 | Chat | Paper text, findings, your notes, the conversation | The same provider. For Claude Code with a `DEEPSEEK_API_KEY`, DeepSeek. |
-| Reference lookup | Titles, authors and identifiers, sometimes a whole reference entry | Crossref, arXiv, OpenReview, OpenAlex, Semantic Scholar, DataCite, doi.org, Hugging Face |
+| Reference lookup | Titles, authors and identifiers, sometimes a whole reference entry | Crossref, arXiv, OpenReview, OpenAlex, Semantic Scholar, DataCite, Europe PMC, Open Library, doi.org, Hugging Face |
+| Full check, for references that no database has | That one reference entry, at most 12 per paper | The web search of the engine you chose, or of another installed engine if it cannot search. With `PAPER_AUDIT_ENABLED_HARNESSES`, only the engines in it. |
 
 The app always looks references up online. To run without any network access, use the command line:
 

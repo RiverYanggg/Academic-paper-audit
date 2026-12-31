@@ -134,7 +134,7 @@ The second pass currently runs with Codex only. If a step fails, the result says
 
 - The app listens on `127.0.0.1` only, and papers, results and signatures stay on your disk.
 - A full check gives the paper to the AI engine you choose, under that provider's terms.
-- Looking up references sends titles, authors and identifiers to public scholarly databases, never the paper itself.
+- Looking up references sends titles, authors and identifiers to public scholarly databases, never the paper itself. In a full check, an entry that none of them has also goes to the web search of an AI engine on your machine. `PREFLIGHT_WEB_SEARCH=0` turns that off.
 
 A PDF is untrusted input for an AI agent. Read [SECURITY.md](SECURITY.md) before you open Preflight to other people, and [docs/deployment.md](docs/deployment.md) for running it on a server with accounts and quotas.
 

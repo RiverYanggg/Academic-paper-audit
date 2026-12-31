@@ -23,11 +23,11 @@ uv run preflight probe
 uv run preflight run --harness codex --pdf paper.pdf --out out/paper --online
 ```
 
-`probe` shows which engines were found and never prints keys. `run` checks one PDF, writes `report.json` and the [other job files](../docs/architecture.md#files-of-a-job) to `--out`, and exits with 0 on success and 1 on failure.
+`probe` shows which engines were found and never prints keys. `probe --web` also runs one real web search with each engine, which uses a little quota. `run` checks one PDF, writes `report.json` and the [other job files](../docs/architecture.md#files-of-a-job) to `--out`, and exits with 0 on success and 1 on failure.
 
 | Option of `run` | Meaning |
 |---|---|
-| `--online` | Look references up. Without it, `citation.verify` is skipped. |
+| `--online` | Look references up, and search the web for those no database has. Without it, `citation.verify` is skipped. |
 | `--model` | Model name for the engine |
 | `--timeout` | Seconds for each reading pass. Default 900 |
 | `--signals` | Use an existing `signals.json` instead of running the checks again |

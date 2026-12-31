@@ -32,6 +32,7 @@ flowchart TD
 3. **Render.** Every page becomes a JPEG, for the viewer and for engines that can look at images.
 4. **Program checks.** Results go to `signals.json`. Local checks run one after another because MuPDF is not thread-safe. Checks that use the network run in parallel.
 5. **Reading.** The engine gets the PDF, the page images, `signals.json` and the full text with a number on every line. It is told to read the paper first and look at the program results second. It writes `review.json`.
+   Before that, `harnesses/websearch.py` searches the web for references no database has, and `auditcore/webpage.py` checks each page it finds. The results are written into `signals.json`.
 6. **Report.** `export.py` merges the review with the status of each check, and `locate.py` finds each finding in the PDF.
 7. **Review.** You mark findings as handled or as false alarms (a reason is required) and add notes.
 8. **Sign and export.** The signature covers the report, the PDF's SHA-256, and the status and note of every finding. If any of these changes, the signature is no longer valid and is left out of the export. PDF export needs Chrome, Chromium or Edge and a Chinese font on the machine that runs Preflight. Without them, use your browser's print dialog.
@@ -113,6 +114,7 @@ Accounts, the job list, finding status, notes, signatures and chats are in `stud
 | [`auditcore/textmap.py`](../.agents/skills/academic-paper-audit/scripts/auditcore/textmap.py), [`locate.py`](../.agents/skills/academic-paper-audit/scripts/auditcore/locate.py) | From a quote to a box |
 | [`scan.py`](../.agents/skills/academic-paper-audit/scripts/scan.py), [`export.py`](../.agents/skills/academic-paper-audit/scripts/export.py) | Command-line entry points of the skill |
 | [`harnesses/adapters.py`](../harnesses/adapters.py) | Everything about the engines |
+| [`harnesses/websearch.py`](../harnesses/websearch.py) | Web search for references no database has |
 | [`web/app.py`](../web/app.py), [`worker.py`](../web/worker.py), [`db.py`](../web/db.py) | API and queue, one job, SQLite |
 | [`web/auth.py`](../web/auth.py), [`config.py`](../web/config.py) | Accounts, settings |
 | [`web/report.py`](../web/report.py) | The exported report and its signature |
