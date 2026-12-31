@@ -206,6 +206,7 @@ def _finding_row(f: dict[str, Any], cid: str, check_name: str, locs: list, tr: d
         "page": _extract_page_num(f, locs),
         "benign": f.get("benign", ""),
         "action": f.get("action", ""),
+        "bibtex": data.get("bibtex", ""),
         "confidence": f.get("confidence", 0.8),
         "repro": f.get("repro", ""),
         "source": "agent" if (data.get("source") == "agent" or cid == "logic.agent") else "program",

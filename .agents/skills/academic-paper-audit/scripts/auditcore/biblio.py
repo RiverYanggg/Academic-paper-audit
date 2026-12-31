@@ -1,4 +1,4 @@
-"""书目检索：arXiv / Crossref / OpenAlex / DBLP / Semantic Scholar / Hugging Face。
+"""书目检索：arXiv / Crossref / OpenAlex / DBLP / Semantic Scholar / Hugging Face / Europe PMC / Open Library。
 
 * 只发送参考文献的标题 / DOI / arXiv 编号，不发送论文正文，不携带任何用户身份信息。
 * 所有响应落盘缓存；任何一个源失败都会记录，绝不把"没查到"和"没查成"混为一谈。
@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import re
@@ -23,6 +24,7 @@ from rapidfuzz import fuzz
 
 from . import dblp_local
 from .refs import norm
+from .venues import BY_STREAM, PREPRINT, keywords, label, same_series, stream_of
 
 UA = "preflight-citation-checker/0.1"
 # 各站公开的匿名限额：Crossref 1 次/秒且并发 1；arXiv 3 秒 1 次；OpenAlex 匿名每日约 100 次检索（设 OPENALEX_API_KEY 可提高）
@@ -34,6 +36,19 @@ RATE = {
     "api.semanticscholar.org": 1.2,
     "doi.org": 0.3,
     "huggingface.co": 0.25,
+    "www.ebi.ac.uk": 0.3,
+    "openlibrary.org": 1.05,
+    "api.datacite.org": 0.3,
+}
+# 可选的免费密钥：不设也能用，设了更全、更稳
+KEYS = {
+    "OPENALEX_API_KEY": (
+        "OpenAlex",
+        "匿名额度按网络共享，每天约 100 次检索，课题组共用很快用完；免费密钥每天约 1000 次",
+        "https://openalex.org/settings/api",
+    ),
+    "S2_API_KEY": ("Semantic Scholar", "匿名用户共用一个限流池，高峰期常被拒绝", "https://www.semanticscholar.org/product/api"),
+    "PREFLIGHT_MAILTO": ("Crossref 礼貌池", "填一个联系邮箱，响应更稳定；该邮箱会随请求发给 Crossref", ""),
 }
 _FAIL_TRIP = 4
 _REQ_TIMEOUT = (8, 20)  # (connect, read) 秒；避免不可达站点单次连接卡死 30s
@@ -54,6 +69,10 @@ class Rec:
     url: str = ""
     retracted: bool = False
     names: list[str] = field(default_factory=list)
+    venue: str = ""  # 出处原文；预印本为空
+    stream: str = ""  # DBLP 位置（conf/cvpr），只有 DBLP 记录有
+    note: str = ""  # arXiv 备注里写明已撤回时的原话
+    whole: bool = False  # 整本书或整部论文集的记录，不是其中一篇
 
 
 class Http:
@@ -156,10 +175,48 @@ class Http:
         raise SourceDown(f"{host}: {err}")
 
 
+# “not withdrawn”“withdrawn from ICLR”（只是撤回投稿）不算论文被撤回
+_GONE = re.compile(r"(?i)(?<!not )(?<!not been )\bwithdrawn\b(?! from\b)")
+
+
 def _last(name: str) -> str:
     n = name.split(",")[0] if "," in name else (name.split() or [""])[-1]
     n = re.sub(r"\s+\d{4}$", "", n)
     return norm(n)
+
+
+def _pub(venue: str | None) -> str:
+    """预印本平台不是出处。"""
+    return "" if not venue or PREPRINT.search(venue) else venue
+
+
+def bibtex(c: Rec, key: str = "", arxiv: str = "") -> str:
+    """由登记记录生成的 BibTeX，只写记录里有的字段。"""
+    fam = norm(c.names[0]).split()[-1] if c.names and norm(c.names[0]) else "ref"
+    word = next((w for w in norm(c.title).split() if len(w) > 3 and w not in STOP), "")
+    ax = c.arxiv or arxiv
+    kind = (
+        "article"
+        if c.stream.startswith("journals/") or not c.venue
+        else "inproceedings"
+        if c.stream or re.search(r"(?i)proceedings|conference|symposium|workshop", c.venue)
+        else "article"
+    )
+    f = {
+        "title": "{" + c.title + "}",
+        "author": " and ".join(c.names),
+        "journal" if kind == "article" else "booktitle": c.venue or (f"arXiv preprint arXiv:{ax}" if ax else ""),
+        "year": str(c.year or ""),
+        "doi": c.doi if not c.doi.startswith("10.48550/") else "",
+        "eprint": ax,
+        "archivePrefix": "arXiv" if ax else "",
+        "url": c.url,
+    }
+    return (
+        f"% 据 {c.source} 记录生成，提交前请核对\n@{kind}{{{key or f'{fam}{c.year or str()}{word}'},\n"
+        + "".join(f"  {k} = {{{v}}},\n" for k, v in f.items() if v)
+        + "}"
+    )
 
 
 def hf_clean_title(title: str) -> str:
@@ -306,6 +363,16 @@ class Biblio:
             aid = re.sub(r"v\d+$", "", u.split("/abs/")[-1])
             names = [x.findtext("a:name", "", ns) for x in e.findall("a:author", ns)]
             y = e.findtext("a:published", "", ns)[:4]
+            why = re.sub(r"\s+", " ", e.findtext("x:comment", "", ns)).strip()
+            gone = why if _GONE.search(why) else ""
+            if not gone and (
+                m := re.match(
+                    r"(?i)\s*(?:this (?:paper|article|submission|manuscript) (?:has been |is |was )?withdrawn\b.{0,200})",
+                    e.findtext("a:summary", "", ns),
+                    re.S,
+                )
+            ):
+                gone = re.sub(r"\s+", " ", m.group(0)).strip()
             out.append(
                 Rec(
                     t,
@@ -316,6 +383,7 @@ class Biblio:
                     "arXiv",
                     f"https://arxiv.org/abs/{aid}",
                     names=names,
+                    note=gone,
                 )
             )
         return out
@@ -369,6 +437,8 @@ class Biblio:
             url=m.get("URL", ""),
             names=[f"{a.get('given', '')} {a.get('family', a.get('name', ''))}".strip() for a in au],
             retracted=any(u.get("type") == "retraction" for u in m.get("updated-by", []) or []),
+            venue="" if m.get("type") == "posted-content" else html.unescape(" / ".join(m.get("container-title") or [])),
+            whole=m.get("type") in ("book", "edited-book", "monograph", "reference-book", "proceedings"),
         )
 
     # -- 按标题
@@ -377,7 +447,11 @@ class Biblio:
         q = re.sub(r"\s+", " ", q).strip()[:240]
         s, txt = self.h.get(
             "https://api.openalex.org/works",
-            {"filter": f"title.search:{q}", "per-page": 6, "select": "id,doi,title,publication_year,authorships,is_retracted,ids"}
+            {
+                "filter": f"title.search:{q}",
+                "per-page": 6,
+                "select": "id,doi,title,publication_year,authorships,is_retracted,ids,primary_location",
+            }
             | ({"api_key": self.oakey} if self.oakey else {}),
         )
         if s != 200:
@@ -396,6 +470,7 @@ class Biblio:
                     url=w.get("id", ""),
                     retracted=bool(w.get("is_retracted")),
                     names=names,
+                    venue=_pub(((w.get("primary_location") or {}).get("source") or {}).get("display_name")),
                 )
             )
         return out
@@ -403,19 +478,162 @@ class Biblio:
     def crossref(self, text: str) -> list[Rec]:
         s, txt = self.h.get(
             "https://api.crossref.org/works",
-            {"query.bibliographic": text[:400], "rows": 5, "select": "DOI,title,subtitle,author,editor,issued,published,URL,updated-by"}
+            {
+                "query.bibliographic": text[:400],
+                "rows": 5,
+                "select": "DOI,title,subtitle,author,editor,issued,published,URL,updated-by,container-title,type",
+            }
             | ({"mailto": self.mailto} if self.mailto else {}),
         )
         return [self._cr(m) for m in json.loads(txt)["message"]["items"]] if s == 200 else []
 
     def dblp(self, title: str) -> list[Rec]:
-        """本地 DBLP 索引（preflight build-dblp）。"""
+        """本地 DBLP 索引（python -m auditcore.dblp_local dblp.xml.gz）。"""
         if not dblp_local.available():
             raise SourceDown("本地 DBLP 索引未安装")
-        return [
-            Rec(t, [_last(n) for n in au], y, source="DBLP", url=f"https://dblp.org/rec/{k}", names=au)
-            for t, au, y, k in dblp_local.search(title)
-        ]
+        return [self._dblp(*r) for r in dblp_local.search(title)]
+
+    @staticmethod
+    def _dblp(t, au, y, k) -> Rec:
+        st = stream_of(k)
+        ax = re.fullmatch(r"journals/corr/abs-(\d{4})-(\d{4,5})", k)
+        return Rec(
+            t,
+            [_last(n) for n in au],
+            y,
+            arxiv=f"{ax[1]}.{ax[2]}" if ax else "",
+            source="DBLP",
+            url=f"https://dblp.org/rec/{k}",
+            names=au,
+            venue=label(st) if st else "",
+            stream=st,
+        )
+
+    def versions(self, title: str) -> list[Rec]:
+        """同一题名在本地 DBLP 里的全部版本（预印本、会议、期刊）；没装索引时返回空。"""
+        return [self._dblp(*r) for r in dblp_local.versions(title)] if dblp_local.available() else []
+
+    def renamed(self, surnames: list[str], stream: str, year: int) -> list[Rec]:
+        return [self._dblp(*r) for r in dblp_local.by_lead(surnames, stream, year)]
+
+    def venue_covered(self, stream: str, year: int | None) -> bool:
+        return dblp_local.available() and dblp_local.covered(stream, year)
+
+    def venue_not_held(self, stream: str, year: int | None) -> bool:
+        return dblp_local.available() and dblp_local.not_held(stream, year)
+
+    def venue_names(self, c: Rec) -> list[str]:
+        """一条记录的出处全称；DBLP 只给简称时去历届论文集里查。"""
+        return (dblp_local.series_titles(c.stream) if c.stream else []) or ([c.venue] if not c.stream or c.stream in BY_STREAM else [])
+
+    def venue_exists(self, name: str) -> bool | None:
+        """会议/期刊目录里有没有这个出处；目录没有响应或没装索引时返回 None（不能下结论）。"""
+        if not dblp_local.available():
+            return None
+        if dblp_local.known_venue(name):
+            return True
+        kw = keywords(name)
+        try:
+            for url, params, pick in (
+                ("https://api.crossref.org/journals", {"query": " ".join(kw), "rows": 5}, lambda m: [m.get("title") or ""]),
+                (
+                    "https://api.crossref.org/works",
+                    {"query.container-title": name[:200], "rows": 5, "select": "container-title,event"},
+                    lambda m: (m.get("container-title") or []) + [(m.get("event") or {}).get("name") or ""],
+                ),
+            ):
+                s, txt = self.h.get(url, params | ({"mailto": self.mailto} if self.mailto else {}))
+                if s != 200:
+                    return None
+                for m in json.loads(txt)["message"]["items"]:
+                    if any(same_series(name, t) for t in pick(m)):
+                        return True
+        except (SourceDown, KeyError, ValueError, TypeError):
+            return None
+        return False
+
+    def europepmc(self, title: str) -> list[Rec]:
+        """生物医学文献与预印本（含 PubMed），不需要密钥。"""
+        q = re.sub(r"\s+", " ", re.sub(r'["\\]', " ", title)).strip()[:240]
+        s, txt = self.h.get(
+            "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+            {"query": f'TITLE:"{q}"', "format": "json", "resultType": "lite", "pageSize": 5},
+        )
+        if s != 200:
+            return []
+        out = []
+        for p in json.loads(txt).get("resultList", {}).get("result", []):
+            names = [x.strip(" .") for x in (p.get("authorString") or "").split(",") if x.strip(" .")]
+            y = str(p.get("pubYear") or "")
+            out.append(
+                Rec(
+                    html.unescape(re.sub(r"<[^>]+>", "", p.get("title") or "")).rstrip("."),
+                    [norm(re.sub(r"\s+[A-Z][A-Z\-]{0,4}$", "", n)) for n in names],
+                    int(y) if y.isdigit() else None,
+                    (p.get("doi") or "").lower(),
+                    source="EuropePMC",
+                    url=f"https://europepmc.org/article/{p.get('source')}/{p.get('id')}",
+                    retracted="retracted publication" in (p.get("pubType") or "").lower(),
+                    names=names,
+                    venue=p.get("journalTitle") or "",
+                )
+            )
+        return out
+
+    def datacite(self, title: str) -> list[Rec]:
+        """Zenodo、Figshare、学位论文库等登记的软件、数据集和报告，不需要密钥。"""
+        q = re.sub(r"\s+", " ", re.sub(r'["\\]', " ", title)).strip()[:240]
+        s, txt = self.h.get(
+            "https://api.datacite.org/dois",
+            {"query": f'titles.title:"{q}"', "page[size]": 5, "fields[dois]": "titles,creators,publicationYear,publisher,doi,url"},
+        )
+        if s != 200:
+            return []
+        out = []
+        for d in json.loads(txt).get("data", []):
+            a = d["attributes"]
+            au = [c.get("familyName") or c.get("name") or "" for c in a.get("creators") or []]
+            out.append(
+                Rec(
+                    ((a.get("titles") or [{}])[0]).get("title") or "",
+                    [_last(x) for x in au],
+                    a.get("publicationYear"),
+                    (a.get("doi") or "").lower(),
+                    source="DataCite",
+                    url=f"https://doi.org/{a.get('doi', '')}",
+                    names=[
+                        " ".join(x for x in (c.get("givenName"), c.get("familyName")) if x) or c.get("name", "")
+                        for c in a.get("creators") or []
+                    ],
+                )
+            )
+        return out
+
+    def openlibrary(self, title: str, author: str = "") -> list[Rec]:
+        """图书目录，不需要密钥。学术库多半不收教材和专著。"""
+        q = {
+            "title": re.split(r"[:(]", title)[0].strip()[:150],
+            "fields": "key,title,author_name,first_publish_year,publish_year,publisher",
+            "limit": 5,
+        } | ({"author": author} if author else {})
+        s, txt = self.h.get("https://openlibrary.org/search.json", q)
+        if s != 200:
+            return []
+        out = []
+        for d in json.loads(txt).get("docs", []):
+            names = d.get("author_name") or []
+            t = d.get("title") or ""
+            out.append(
+                Rec(
+                    title if norm(re.split(r"[:(]", title)[0]) == norm(t) else t,
+                    [_last(n) for n in names],
+                    d.get("first_publish_year"),
+                    source="OpenLibrary",
+                    url="https://openlibrary.org" + d.get("key", ""),
+                    names=names,
+                )
+            )
+        return out
 
     def openreview(self, title: str) -> list[Rec]:
         s, txt = self.h.get("https://api2.openreview.net/notes/search", {"term": norm(title)[:200], "limit": 5, "content": "title"})
@@ -454,7 +672,7 @@ class Biblio:
     def s2(self, title: str) -> list[Rec]:
         s, txt = self.h.get(
             "https://api.semanticscholar.org/graph/v1/paper/search/match",
-            {"query": title[:250], "fields": "title,authors,year,externalIds,url"},
+            {"query": title[:250], "fields": "title,authors,year,externalIds,url,venue"},
             headers={"x-api-key": self.s2key} if self.s2key else None,
             tries=2,
         )
@@ -474,6 +692,7 @@ class Biblio:
                     "SemanticScholar",
                     p.get("url", ""),
                     names=names,
+                    venue=_pub(p.get("venue")),
                 )
             )
         return out
@@ -633,7 +852,11 @@ class Biblio:
         try:
             s, txt = self.h.get(
                 "https://api.crossref.org/works",
-                {"query.author": sn, "rows": 8, "select": "DOI,title,subtitle,author,editor,issued,published,URL,updated-by"}
+                {
+                    "query.author": sn,
+                    "rows": 8,
+                    "select": "DOI,title,subtitle,author,editor,issued,published,URL,updated-by,container-title,type",
+                }
                 | ({"mailto": self.mailto} if self.mailto else {}),
             )
             if s == 200:

@@ -1,7 +1,7 @@
 // Result page: the PDF on the left; 问题清单, 核查明细 and 问问 AI on the right.
 import { api, busy, toast } from './api.js';
 import {
-  CHECK_INFO, CHECK_ZH, GROUPS, LEVELS, clean, evidenceParts, h, levelOf as severityOf, pageOf, quoted, renderMarkdown, set, splitPoints,
+  CHECK_INFO, CHECK_ZH, GROUPS, LEVELS, clean, copyText, evidenceParts, h, levelOf as severityOf, pageOf, quoted, renderMarkdown, set, splitPoints,
 } from './dom.js';
 import { createChat } from './chat.js';
 import { openExport } from './export.js';
@@ -194,6 +194,7 @@ export function createResult(id, { reload }) {
         return li < 0 ? h('blockquote', quoted(p.text)) : h('blockquote.jump', { role: 'button', tabIndex: 0, onclick: () => viewer.locateFinding(f, li) }, quoted(p.text));
       }),
       f.action && h('div.fix', h('b', '建议'), renderMarkdown(clean(f.action), { onPage, compact: true })),
+      f.bibtex && h('div.acts', h('button.btn.sm.plain', { type: 'button', title: '由书目库的登记记录生成，提交前请核对', onclick: async () => { await copyText(f.bibtex); toast('已复制 BibTeX'); } }, '复制 BibTeX')),
       handling(f));
   }
 

@@ -189,3 +189,21 @@ export function quoted(text) {
   }
   return [...out, s.slice(at)];
 }
+
+export async function copyText(text) {
+  const val = String(text || '');
+  if (!val) return;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(val);
+      return;
+    }
+  } catch {
+    // fall through to textarea fallback
+  }
+  const ta = h('textarea', { value: val, style: 'position:fixed;opacity:0' });
+  document.body.append(ta);
+  ta.select();
+  try { document.execCommand('copy'); } catch { /* ignore */ }
+  ta.remove();
+}

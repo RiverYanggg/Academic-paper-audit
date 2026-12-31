@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import datetime
+import os
 import re
+import sqlite3
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
 from pathlib import Path
 
+from rapidfuzz import fuzz
+
 from .. import retraction
-from ..biblio import Biblio, Rec, SourceDown, hf_clean_title, title_diff, title_flip, title_sim
+from ..biblio import KEYS, Biblio, Rec, SourceDown, bibtex, hf_clean_title, title_diff, title_flip, title_sim
 from ..context import Project
 from ..models import CheckResult, Finding, Severity
-from ..refs import Ref, coverage, extract_refs, norm
+from ..refs import Ref, coverage, extract_refs, join_accents, norm
 from ..registry import Skip, check
+from ..venues import BY_STREAM, PREPRINT, SIDE, VENUES, canon, label, related, spelled_out
 
 PLACEHOLDER = [
     (r"\b(?:John|Jane)\s+(?:Doe|Smith)\b.*\b(?:Jane|John)\s+(?:Doe|Smith)\b|\b(?:John|Jane)\s+Doe\b|\bDoe,\s*J(?:ohn|ane|\.)", "占位人名"),
@@ -74,6 +82,12 @@ def placeholder(prj: Project, res: CheckResult):
                     )
                 )
                 break
+
+
+def _main_title(r: Ref, c: Rec) -> bool:
+    """引用只写了主标题、省略了副标题，且作者全部对得上。"""
+    main, _, sub = c.title.partition(":")
+    return bool(sub and r.authors) and norm(main) == norm(r.title) and author_overlap(r, c)[0] == 1.0
 
 
 def _in_raw(r: Ref, c: Rec) -> bool:
@@ -270,7 +284,8 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
 
     def good():
         g = [c for c in cands if _cand_title_sim(r, c) >= 90 or _in_raw(r, c)]
-        return any(author_overlap(r, c)[0] >= 0.75 for c in g)
+        need = 0.75 if len(set(out["tried"])) >= 3 else 1.0  # 作者没有全部对上时多问几个库：预印本与正式版的作者表可能不同
+        return any(author_overlap(r, c)[0] >= need for c in g)
 
     # 没写出处、但明显是论文（多位作者 + 长题名）：仍按论文核验
     hf_ref = _is_hf_ref(r)
@@ -278,26 +293,34 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
     paperlike = r.kind == "misc" and len(r.authors) >= 2 and len(norm(r.title).split()) >= 5
     if (len(norm(r.title).split()) >= 2 or hf_ref) and not good():
         # 本地 DBLP 最快且不外发；Hugging Face 明确来源先查 HF Hub / Papers；其余按覆盖面与限额排序
+        lead = r.authors[0].split()[-1] if r.authors else ""
         plan = [("DBLP", bib.dblp, r.title)]
         if hf_ref:
             plan.append(("HuggingFace", lambda t: bib.huggingface(t, r.raw, r.url), r.title))
         plan += [
             ("Crossref", bib.crossref, r.raw if len(r.raw) < 400 else r.title),
-            ("arXiv", lambda t: bib.arxiv_title(t, r.authors[0].split()[-1] if r.authors else ""), r.title),
+            ("arXiv", lambda t: bib.arxiv_title(t, lead), r.title),
             ("OpenReview", bib.openreview, r.title),
             ("OpenAlex", bib.openalex, r.title),
             ("SemanticScholar", bib.s2, r.title),
+            ("DataCite", bib.datacite, r.title),
         ]
+        # OpenLibrary、EuropePMC、DataCite 只补正面证据，不计入“查够了几个库”
+        if r.kind == "book":
+            plan.insert(2, ("OpenLibrary", lambda t: bib.openlibrary(t, lead), r.title))
+        elif r.kind == "paper" and not canon(r.venue) and not r.arxiv:
+            plan.insert(3, ("EuropePMC", bib.europepmc, r.title))
         if not hf_ref and hf_card_hint:
             plan.append(("HuggingFace", lambda t: bib.huggingface(t, r.raw, r.url), r.title))
         for name, fn, arg in plan:
             titled = any(_cand_title_sim(r, c) >= 90 for c in cands)
-            if titled and name in ("OpenReview", "OpenAlex", "SemanticScholar") and len(out["tried"]) >= 3:
+            if titled and name in ("EuropePMC", "OpenReview", "OpenAlex", "SemanticScholar", "DataCite") and len(out["tried"]) >= 3:
                 break  # 题名已确认存在，只是作者不符，三个源足够
             if (r.kind in ("web", "software") or r.kind == "misc" and not paperlike) and name in (
                 "OpenReview",
                 "OpenAlex",
                 "SemanticScholar",
+                "DataCite",
             ):
                 break
             v = attempt(name, fn, arg)
@@ -323,7 +346,7 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
         s = _cand_title_sim(r, c)
         ov = author_overlap(r, c)[0]
         nt = norm(c.title)
-        if _in_raw(r, c) or nt in norm(r.raw) and len(nt) >= 8 and ov >= 0.75 and r.authors:
+        if _in_raw(r, c) or _main_title(r, c) or nt in norm(r.raw) and len(nt) >= 8 and ov >= 0.75 and r.authors:
             s = max(s, 97.0)
         k = (float(s >= 90) * 100 + float(s >= 90) * ov * 10 + s / 100, ov)
         if k > bs:
@@ -340,7 +363,7 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
     )
 
     def tsim(c):  # 与上面同一口径：题名完整出现在条目原文里也算吻合
-        return 97.0 if _in_raw(r, c) else _cand_title_sim(r, c)
+        return 97.0 if _in_raw(r, c) or _main_title(r, c) else _cand_title_sim(r, c)
 
     if "Crossref" not in T and not r.arxiv and not _COVERED.search(r.raw.replace(r.title, " ")):
         enough = False  # 期刊文章以 Crossref 收录最全，它没响应时不能说“查无此文”
@@ -357,7 +380,9 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
         org = len(best.names) == 1 and (
             _ORG.search(norm(best.names[0])) or len(norm(best.names[0]).split()) >= 4 or norm(best.names[0]) in norm(best.title)
         )
-        out["verdict"] = "ok" if ov >= 0.5 or not r.authors or org else "authors"  # 数据库只登记了机构作者，无从比对
+        same_id = out.get("id_rec") is not None and not out["id_issue"] and title_sim(out["id_rec"].title, best.title) >= 90
+        team = same_id and len(r.authors) == 1 and _ORG.search(norm(r.author_text or ""))  # "Qwen Team"：编号和题名都对，署团队名是常见写法
+        out["verdict"] = "ok" if ov >= 0.5 or not r.authors or org or team else "authors"  # 数据库只登记了机构作者，无从比对
         # 列出的作者大多对，但混入多个不存在的人
         miss = author_overlap(r, best)[1]
         if out["verdict"] == "ok" and len(miss) >= 2 and ov < 0.75:
@@ -372,7 +397,7 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
             out["flip"] = "" if not all(flips) else min(flips, key=len, default="")
             if out["diff"] and s < 97 or out["flip"]:
                 out["verdict"] = "altered"
-            elif one:
+            elif one and not team:
                 names = [x for c in full for x in c.authors]
                 typo = all(any(_near(a.split()[-1], n) for n in names) for a in one)
                 out["verdict"], out["miss"] = ("typo" if typo else "authors_partial"), one
@@ -399,8 +424,263 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
     if r.doi and "DOI" not in T and out["verdict"] in ("missing", "authors"):
         out["verdict"] = "unverified"  # 条目带 DOI，但 DOI 服务当时没响应
     elif out["verdict"] == "authors" and len(norm(best.title)) > 1.4 * len(norm(r.title)) and not r.arxiv:
-        out["verdict"], out["loose"] = ("missing" if enough else "unverified"), True  # 只是题名开头相同的另一篇
+        out["verdict"], out["loose"] = (
+            ("web" if r.kind in ("web", "software") else "missing" if enough else "unverified"),
+            True,
+        )  # 只是题名开头相同的另一篇
     return out
+
+
+# ------------------------------------------------------------- 文献真实存在之后：出处、年份、作者名单、题名用词
+def _norm_last(name: str) -> str:
+    return (norm(re.sub(r"\s+\d{4}$", "", name)).split() or [""])[-1]
+
+
+def _same_people(a: Rec, b: Rec) -> float:
+    """按全名比，不按姓氏：中文大姓在同一届会议里到处都是。"""
+    A, B = ({"".join(sorted(norm(re.sub(r"\s+\d{4}$", "", n)).replace(" ", ""))) for n in c.names} for c in (a, b))
+    return len(A & B) / max(1, min(len(A), len(B)))
+
+
+_COMMON = set(
+    "learning learn deep neural network networks model models modeling language large data method methods approach approaches framework efficient robust training train based reinforcement "
+    "machine representation representations analysis system systems toward towards improving improved general generalized understanding study".split()
+)
+
+
+def _same_topic(a: str, b: str, published: bool) -> bool:
+    """同一批作者的两个题名是不是同一篇改了名。已经在别处发表过的，再改名发一次的可能性很小，要求几乎相同。"""
+    if fuzz.ratio(norm(a), norm(b)) >= 75:
+        return True
+    A, B = ({w for w in norm(x).split() if len(w) > 3 and w not in _COMMON} for x in (a, b))
+    return not published and len(A & B) >= max(1, 0.5 * min(len(A), len(B)))
+
+
+def _word_changes(cited: str, true: str) -> list[str]:
+    """题名里换掉的一两个词；拼写变体、单复数、冠词、连字符和省略副标题都不算。"""
+    if re.search(r"[$\\^_{}]|[^\W\d_a-zA-Z\u00c0-\u024f]", cited + true):  # 公式、希腊字母、中文：排版差异太多
+        return []
+    skip = {"a", "an", "the", "and"}
+    A, B = ([w for w in norm(x).split() if w not in skip] for x in (cited, true))
+    if len(A) < 4 or "".join(A) == "".join(B):
+        return []
+    out, n = [], 0
+    for op, i, j, k, m in SequenceMatcher(None, A, B, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        a, b = "".join(A[i:j]), "".join(B[k:m])
+        if op != "replace" or j - i > 2 or m - k > 2:
+            return []  # 增删整段多半是副标题或切分问题，不是换词
+        if not re.search(r"\d", a + b) and _close(a, b) and min(len(a), len(b)) >= 5:
+            continue
+        n += max(j - i, m - k)
+        out.append(f"{' '.join(A[i:j])} → {' '.join(B[k:m])}")
+    return out if n <= 2 else []
+
+
+def _venue_name(r: Ref) -> str:
+    """参考文献里写的会议名；PDF 条目只认“In 某某会议, 年份”这种明确写法。"""
+    if r.page < 0 and r.key:
+        return r.venue
+    m = re.match(r"In:?\s+(?:Proceedings of (?:the )?)?(.{8,140}?)(?=[,.;(]|\s(?:19|20)\d\d|$)", r.venue)
+    return m.group(1) if m else ""
+
+
+def _venue_issue(r: Ref, o: dict, bib: Biblio, same: list[Rec], pubs: list[Rec]) -> tuple | None:
+    """出处写错的三种情况：写成别的会议、预印本写成已发表、会议根本不存在。拿不准一律不报。"""
+    cited = canon(r.venue)
+    real = "、".join(dict.fromkeys(f"{label(c.stream) if c.stream else c.venue[:80]} {c.year or ''}".strip() for c in pubs))
+    said = f" {norm(r.venue)} "
+    if any(f" {norm(x)} " in said for c in pubs for x in (label(c.stream) if c.stream else "", c.venue) if len(norm(x)) >= 3):
+        cited = cited & {BY_STREAM[c.stream].id for c in pubs if c.stream in BY_STREAM}  # 条目里已写明登记的出处，其他会议名只是顺带提到
+        if not cited:
+            return None
+    if cited and not SIDE.search(r.venue):
+        have = {BY_STREAM[c.stream].id for c in pubs if c.stream in BY_STREAM} | {i for c in pubs for i in canon(c.venue)}
+        name = "/".join(VENUES[i].name for i in sorted(cited))
+        if cited & have:
+            conf = [c for c in pubs if c.stream in BY_STREAM and BY_STREAM[c.stream].id in cited and c.year]
+            gap = min((abs(c.year - r.year) for c in conf), default=0) if r.year else 0
+            if gap >= (1 if any(c.stream.startswith("conf/") for c in conf) else 2) and not any(
+                c.year == r.year for c in pubs
+            ):  # 论文集次年出版的，两个年份都算对
+                return (
+                    "year" if gap >= 2 else "year1",
+                    Severity.LOW,
+                    "年份",
+                    f"写的是 {name} {r.year}，登记的是 {'、'.join(sorted({f'{label(c.stream)} {c.year}' for c in conf}))}",
+                )
+            return None
+        if r.year and len(cited) == 1 and bib.venue_not_held(VENUES[next(iter(cited))].stream, r.year):
+            return (
+                "venue",
+                Severity.MEDIUM,
+                "出处",
+                f"写的是 {name} {r.year}，但 {name} 这一年没有举办" + (f"；登记的出处是 {real}" if real else "；各库只查到预印本"),
+            )
+        if not r.year or not all(bib.venue_covered(VENUES[i].stream, r.year) for i in cited):
+            return None  # 当年论文集没有收全，不能说“里面没有这篇”
+        for i in cited:  # 正式发表时改过题名的，不能报成没发表
+            for c in bib.renamed([a.split()[-1] for a in r.authors[:8]], VENUES[i].stream, r.year):
+                if _same_people(o["best"], c) >= 0.5 and _same_topic(r.title, c.title, bool(pubs)):
+                    return None
+        if pubs:
+            return "venue", Severity.MEDIUM, "出处", f"写的是 {name} {r.year}，当年论文集里没有这篇；登记的出处是 {real}"
+        return "unpublished", Severity.MEDIUM, "出处", f"写的是 {name} {r.year}，当年论文集里没有这篇；各库只查到预印本"
+    name = _venue_name(r)
+    if cited or not name or PREPRINT.search(name) or not spelled_out(name):
+        return None
+    known = [bib.venue_names(c) for c in same if c.venue]
+    if not all(known) or any(related(name, v) for vs in known for v in vs):
+        return None  # 只有简称，无从比较；或者确实写的是同一处
+    if bib.venue_exists(name) is False:
+        side = bool(re.search(r"(?i)workshop", name))  # 研讨会常不进目录
+        return (
+            "novenue",
+            Severity.LOW if side else Severity.MEDIUM,
+            "出处",
+            f"会议与期刊目录里都查不到“{name[:100]}”" + (f"；登记的出处是 {real}" if real else "；各库只查到预印本"),
+        )
+    return None
+
+
+def _distinct(names: list[str]) -> list[str]:
+    """聚合库会把同一个人登记两次："M.R. Warburg, Michael R. Warburg"。同姓、首字母相同、其中一个只有缩写的算一个人。"""
+    out, seen = [], []
+    for n in names:
+        *given, last = norm(n).split() or [""]
+        short = all(len(g) == 1 for g in given)
+        if any(last == l and given[:1] and g[:1] and given[0][0] == g[0][0] and short != s for g, l, s in seen):
+            continue
+        out.append(n)
+        seen.append((given, last, short))
+    return out
+
+
+def _author_issue(r: Ref, b: Rec, same: list[Rec]) -> tuple | None:
+    """作者名单被截断却没写 et al.，或第一作者写成了别人。各版本都对不上才报。"""
+    full = [c for c in same if c.names and (r.kind != "book" or c.whole or not c.venue)]  # 期刊上同名的书评不是这本书
+    if not full or not r.authors or len(r.authors) >= 40 or _ORG.search(" ".join(r.authors)):
+        return None
+    raw = f" {norm(join_accents(r.raw))} "
+    if len(r.authors) >= 2 and all(author_overlap(r, c)[0] == 1.0 for c in full):
+        fa, firsts = r.authors[0].split()[-1], {_norm_last(c.names[0]) for c in full}
+        if (
+            fa not in firsts
+            and not any(_close(fa, x) for x in firsts)
+            and all(fa in {_norm_last(n) for n in c.names[1:]} for c in full)
+            and all(f" {x} " in raw for x in firsts)
+        ):
+            return "first", Severity.LOW, "作者顺序", f"第一作者写的是 {fa}，登记的是 {'、'.join(sorted({c.names[0] for c in full}))}"
+    if r.etal or re.search(r"(?i)\bothers\b|\bet\.? ?al|\.\s?\.\s?\.|…", r.raw):
+        return None
+    names = min((_distinct(c.names) for c in full), key=len)
+    left, lost = Counter(raw.split()), []
+    for n in names:  # 同姓作者要按人数算，不能一个姓抵两个人
+        k = _norm_last(n)
+        if k and left[k] <= 0:
+            lost.append(n)
+        left[k] -= 1
+    stray = set(norm(r.title).split()) - set(norm(b.title).split())
+    if stray & set(norm(" ".join(lost)).split()):
+        return None  # 作者被切进了题名，是解析问题
+    if len(names) > len(r.authors) and len(lost) >= len(names) - len(r.authors) and any(author_overlap(r, c)[0] == 1.0 for c in full):
+        return (
+            "short",
+            Severity.LOW,
+            "作者名单",
+            f"只列了 {len(r.authors)} 位且没有写 et al.，登记的有 {len(names)} 位"
+            + (f"；缺 {'、'.join(lost[:6])}{' 等' if len(lost) > 6 else ''}" if len(lost) == len(names) - len(r.authors) else ""),
+        )
+    return None
+
+
+def _metadata(r: Ref, o: dict, bib: Biblio) -> list[tuple]:
+    """(类别, 级别, 简称, 说明)。只在文献已确认存在时比对，依据是同一篇文献的全部登记版本。"""
+    issues = []
+    if r.year and r.year > datetime.date.today().year + 1:
+        issues.append(("future", Severity.MEDIUM, "年份", f"年份写的是 {r.year}，还没有到"))
+    b = o.get("best")
+    if o["verdict"] not in ("ok", "altered", "typo", "authors_partial") or not b or not b.title or o.get("loose"):
+        return issues
+    if o["verdict"] == "altered" and o.get("sim", 100) < 95:  # 题名都没对上，可能是另一篇，再比出处和作者没有意义
+        return issues
+    mine = lambda c: author_overlap(r, c)[0] >= 0.5  # noqa: E731
+    same = [c for c in o["cands"] if title_sim(b.title, c.title) >= 95 and mine(c)]
+    try:
+        same += [c for c in bib.versions(b.title) if mine(c) and c.url not in {x.url for x in same}]
+        o["versions"], pubs = same, [c for c in same if c.venue and not PREPRINT.search(c.venue)]
+        if o["verdict"] in ("typo", "authors_partial") and any(
+            len(c.names) >= len(r.authors)
+            and author_overlap(r, c)[0] == 1.0
+            and not _misspelt(r, c)
+            and all(any(a.split()[-1] == _norm_last(n) for n in c.names) for a in r.authors)
+            for c in same
+        ):
+            o["verdict"], o["miss"] = "ok", []  # 是某个库自己登记错了名字，另一个库与引用一致
+        if x := _venue_issue(r, o, bib, same, pubs):
+            if not (x[0].startswith("year") and issues):
+                issues.append(x)
+    except (sqlite3.Error, OSError):  # 本地索引损坏：存在性已经核过，这一步放弃
+        return issues
+    if x := _author_issue(r, b, same):
+        issues.append(x)
+    if o["verdict"] == "ok" and not any(_in_raw(r, c) for c in same):
+        ch = [_word_changes(r.title, c.title) for c in same]
+        if ch and all(ch):
+            issues.append(("title", Severity.LOW, "题名用词", f"与登记的题名差了词：{'；'.join(min(ch, key=len))}"))
+    return issues
+
+
+def _examine(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
+    """先确认文献存在，再比对出处、年份和作者名单。"""
+    o = _verify(r, bib, ax, down)
+    o["meta"] = _metadata(r, o, bib)
+    return o
+
+
+def _official(o: dict) -> Rec | None:
+    """这条文献最权威的登记记录：正式发表的优先于预印本。"""
+    b = o.get("best")
+    if not b or not b.title or not b.names:
+        return None
+    same = [c for c in o.get("versions") or [] if c.names]
+    return next((c for c in same if c.stream), None) or next((c for c in same if c.venue and c.source == "Crossref"), None) or b
+
+
+def _with_bibtex(f: Finding, o: dict) -> Finding:
+    """附上由登记记录生成的 BibTeX，作者可以直接替换。查无此文的没有正确答案，不附。"""
+    if o["verdict"] not in ("missing", "unverified", "unparsed", "web") and (c := _official(o)):
+        f.data["bibtex"] = bibtex(c, o["ref"].key, o["ref"].arxiv if not o.get("id_issue") else "")
+    return f
+
+
+def _meta_finding(o: dict) -> Finding | None:
+    r, issues = o["ref"], o.get("meta") or []
+    if all(x[0] == "year1" for x in issues):  # 只差一年的太常见（检索网站导出的 NeurIPS 条目就是这样），由“参考文献规范”归并成一条
+        return None
+    what = "、".join(dict.fromkeys(x[2] for x in issues))
+    vs = [
+        f"{c.title}（{', '.join(c.names[:4])}{' 等' if len(c.names) > 4 else ''}，{label(c.stream) if c.stream else c.venue[:60] or '预印本'} {c.year or ''}，{c.source}）{c.url}"
+        for c in o.get("versions") or []
+    ]
+    return Finding(
+        "citation.verify",
+        max(x[1] for x in issues),
+        ("年份不可能" if issues[0][0] == "future" and len(issues) == 1 else f"文献真实，但{what}与登记的不符")
+        + (f"：{r.title[:48]}{'…' if len(r.title) > 48 else ''}" if r.title else ""),
+        f"{r.raw[:380]}\n"
+        + "\n".join(f"{x[2]}：{x[3]}。" for x in issues)
+        + ("\n登记的版本：" + "；".join(dict.fromkeys(vs[:4])) if vs else ""),
+        location=_loc(r),
+        benign="正式发表时改过题名；预印本早期版本作者较少；研讨会或附属论文集没有单独登记；数据库作者表或年份有误。",
+        action="按出版方页面更正；没有正式发表的，改引预印本并写明 arXiv 编号。"
+        if any(x[0] == "unpublished" for x in issues)
+        else "从出版方页面重新导出 BibTeX。",
+        confidence=0.8,
+        key=(r.title[:60] or r.raw[:60]) + "|meta",
+        data={"verdict": "metadata", "issues": [x[0] for x in issues], "raw": r.raw[:500]},
+    )
 
 
 _LOCK = threading.Lock()
@@ -502,7 +782,7 @@ def _verify_all(prj: Project):
         threading.Thread(target=_watchdog, daemon=True, name="citation-progress-watch").start()
 
     def run_one(r: Ref) -> dict:
-        res_one = _verify(r, bib, ax, down)
+        res_one = _examine(r, bib, ax, down)
         now = time.time()
         with prog_lock:
             state["done"] += 1
@@ -540,6 +820,15 @@ def _placeholder_hit(r: Ref) -> str:
 
 def _retraction_hit(o: dict) -> dict | None:
     r, b = o["ref"], o.get("best")
+    if hit := _retraction_index_hit(r, b, o):
+        return hit
+    gone = next((c for c in (o.get("id_rec"), b) if c and c.note and c.arxiv and not (c is o.get("id_rec") and o.get("id_issue"))), None)
+    return (
+        {"nature": "Withdrawn", "date": "", "reason": gone.note[:300], "notice": gone.arxiv, "matched_by": "arXiv 备注"} if gone else None
+    )
+
+
+def _retraction_index_hit(r: Ref, b: Rec | None, o: dict) -> dict | None:
     if not retraction.size():
         return None
     hit = retraction.lookup(r.doi) if r.doi else None
@@ -631,7 +920,15 @@ def _verify_finding(o: dict) -> Finding | None:
         short = (
             not full and r.doi and b and b.source == "Crossref" and r.doi.lower() in (b.url or "").lower() and len(b.names) < len(r.authors)
         )  # DOI 对得上，只是登记的作者没列全
-        if full and covered_paper and all_disagree and len(r.authors) >= 1 and not merged and not book_or_press:
+        publisher = len(r.authors) == 1 and re.search(
+            r"\b(consortium|foundation|institute|association|society|committee|organi[sz]ation|ministry|agency|council|federation|university)\b",
+            norm(r.author_text or ""),
+        )
+        if full and titled_cands and all(c.source == "DataCite" for c in titled_cands) and not publisher:
+            sev = Severity.MEDIUM  # 数据集登记的常是上传者或联系人
+        elif full and publisher:  # 数据集、报告写发布机构而不是个人作者，是常见写法
+            sev = Severity.LOW
+        elif full and covered_paper and all_disagree and len(r.authors) >= 1 and not merged and not book_or_press:
             sev = Severity.BLOCKER if (len(r.authors) >= 2 or r.arxiv or r.doi) else Severity.MEDIUM
         else:
             sev = (
@@ -680,6 +977,19 @@ def _verify_finding(o: dict) -> Finding | None:
             key=r.title[:60],
             data={"verdict": v, "raw": r.raw[:500], "sim": o.get("sim")},
         )
+    if o.get("id_issue") and o.get("id_rec") and o["id_rec"].whole:
+        return Finding(
+            "citation.verify",
+            Severity.MEDIUM,
+            "DOI 是整本书的编号，不是这一篇的" + nm,
+            f"{r.raw[:380]}{idtxt}{near}",
+            location=_loc(r),
+            benign="所引的是这本书里的一章，用了整本书的 DOI。",
+            action="确认这一章在这本书里，并改用这一章自己的 DOI。",
+            confidence=0.8,
+            key=r.title[:60],
+            data={"verdict": "wrong_id", "raw": r.raw[:500]},
+        )
     if o.get("id_issue"):
         return Finding(
             "citation.verify",
@@ -695,12 +1005,18 @@ def _verify_finding(o: dict) -> Finding | None:
         )
     if (
         v == "ok"
+        and r.kind != "book"
+        and not any(x[0] in ("year", "future") for x in o.get("meta") or [])
         and b
         and r.year
         and b.year
         and abs(r.year - b.year) > 3
         and len(o.get("cands", []))
-        and min((abs(r.year - c.year) for c in o["cands"] if title_sim(c.title, r.title) >= 90 and c.year), default=0) > 3
+        and min(
+            (abs(r.year - c.year) for c in o["cands"] + (o.get("versions") or []) if title_sim(c.title, r.title) >= 90 and c.year),
+            default=0,
+        )
+        > 3
     ):
         return Finding(
             "citation.verify",
@@ -735,27 +1051,46 @@ def finding_from_verified(o: dict) -> list[Finding]:
                 key=r.title[:60] or r.raw[:60],
             )
         )
-    if vf := _verify_finding(o):
-        out.append(vf)
+    out += _reference_findings(o)
     hit = o.get("retracted") if "retracted" in o else _retraction_hit(o)
     if hit:
-        ret = hit["nature"] == "Retraction"
-        aware = bool(re.search(r"(?i)retract", r.raw))
-        notice = bool(re.match(r"(?i)\W*(notice of )?retract", r.title or ""))
-        out.append(
-            Finding(
-                "citation.retracted",
-                Severity.MEDIUM if aware and notice else Severity.LOW if aware else Severity.HIGH if ret else Severity.MEDIUM,
-                "引用了已撤稿的文献" if ret else "引用的文献附有关注声明（Expression of Concern）",
-                f"{r.raw[:350]}\n{hit['nature']}：{hit['date']}；原因：{hit['reason']}；通告 doi:{hit['notice'] or '—'}（按{hit['matched_by']}匹配）",
-                location=_loc(r),
-                benign="论文正是在讨论该撤稿事件；或撤稿原因与所引内容无关。",
-                action="删除或替换该引用；若必须保留，在正文注明其已撤稿，并确认结论不依赖它。",
-                confidence=0.95 if hit["matched_by"] == "DOI" else 0.75,
-                key=r.title[:60] or r.doi,
-            )
-        )
+        out.append(_retraction_finding(r, hit))
     return out
+
+
+def _reference_findings(o: dict) -> list[Finding]:
+    return [_with_bibtex(f, o) for f in (_verify_finding(o), _meta_finding(o)) if f]
+
+
+def _retraction_finding(r: Ref, hit: dict) -> Finding:
+    if hit["nature"] == "Withdrawn":
+        return Finding(
+            "citation.retracted",
+            Severity.MEDIUM,
+            "引用的 arXiv 论文已被撤回",
+            f"{r.raw[:350]}\narXiv:{hit['notice']} 的备注：{hit['reason']}",
+            location=_loc(r),
+            benign="因重复投稿或已有新版本而撤回，内容本身没有问题。",
+            action="看撤回原因；有正式版的改引正式版，因错误撤回的删除引用。",
+            confidence=0.9,
+            key=r.title[:60] or r.arxiv,
+        )
+    ret = hit["nature"] == "Retraction"
+    aware = bool(re.search(r"(?i)retract", r.raw))  # 引用时已知其撤稿并讨论的情形
+    notice = bool(
+        re.match(r"(?i)\W*(notice of )?retract", r.title or "")
+    )  # 出版方把题名改成了“Notice of Retraction: …”，多半是从检索网站照抄，不代表作者知情
+    return Finding(
+        "citation.retracted",
+        Severity.MEDIUM if aware and notice else Severity.LOW if aware else Severity.HIGH if ret else Severity.MEDIUM,
+        "引用了已撤稿的文献" if ret else "引用的文献附有关注声明（Expression of Concern）",
+        f"{r.raw[:350]}\n{hit['nature']}：{hit['date']}；原因：{hit['reason']}；通告 doi:{hit['notice'] or '—'}（按{hit['matched_by']}匹配）",
+        location=_loc(r),
+        benign="论文正是在讨论该撤稿事件；或撤稿原因与所引内容无关。",
+        action="删除或替换该引用；若必须保留，在正文注明其已撤稿，并确认结论不依赖它。",
+        confidence=0.95 if hit["matched_by"] == "DOI" else 0.75,
+        key=r.title[:60] or r.doi,
+    )
 
 
 def verify_raw_entries(prj: Project, entries: list[str], start_idx: int = 1) -> tuple[list[dict], set[str]]:
@@ -776,7 +1111,7 @@ def verify_raw_entries(prj: Project, entries: list[str], start_idx: int = 1) -> 
         except SourceDown as e:
             down.add(str(e).split(":")[0])
     with ThreadPoolExecutor(6) as ex:
-        out = list(ex.map(lambda r: _verify(r, bib, ax, down), refs))
+        out = list(ex.map(lambda r: _examine(r, bib, ax, down), refs))
     for o in out:
         r = o["ref"]
         o["placeholder"] = _placeholder_hit(r)
@@ -788,6 +1123,75 @@ def verify_raw_entries(prj: Project, entries: list[str], start_idx: int = 1) -> 
             except (SourceDown, KeyError, ValueError, TypeError):
                 pass
     return out, down
+
+
+def _tidy(out: list[dict]) -> list[Finding]:
+    """不影响真伪的整理建议，各归并成一条，免得淹没真正的问题。"""
+    found: list[Finding] = []
+    pub, seen, dup, off = [], {}, [], []
+    for o in out:
+        r, b = o["ref"], o.get("best")
+        if o["verdict"] not in ("ok", "typo") or o.get("id_issue") or not b or not b.title:
+            continue
+        c = _official(o)
+        if (
+            c
+            and c.stream
+            and (r.arxiv or PREPRINT.search(r.venue))
+            and not canon(r.venue)
+            and not re.search(r"\d+\s*\(\d+\)|\bvol\b|\bIn:? [A-Z]", r.venue)
+            and title_sim(r.title, c.title) >= 95
+        ):
+            pub.append((r, c))
+        off += [(r, x[3]) for x in o.get("meta") or [] if x[0] == "year1" and len(o["meta"]) == 1]
+        k = norm(b.title)
+        if len(k.split()) >= 4 and k in seen and title_sim(seen[k].title, r.title) >= 95:
+            dup.append((seen[k], r))
+        seen.setdefault(k, r)
+    if pub:
+        found.append(
+            Finding(
+                "citation.verify",
+                Severity.LOW,
+                f"{len(pub)} 篇引作预印本的文献已正式发表",
+                "\n".join(f"{r.label} {r.title[:110]} → {label(c.stream)} {c.year} {c.url}" for r, c in pub[:60]),
+                location="参考文献",
+                benign="所引内容只在预印本版本里有；投稿模板不要求引正式版。",
+                action="改引正式发表的版本，可保留 arXiv 编号。",
+                confidence=0.9,
+                key="published",
+                data={"bibtex": "\n\n".join(bibtex(c, r.key, r.arxiv) for r, c in pub[:60])},
+            )
+        )
+    if off:
+        found.append(
+            Finding(
+                "citation.verify",
+                Severity.LOW,
+                f"{len(off)} 篇会议文献的年份与届次差一年",
+                "\n".join(f"{r.label} {r.title[:110]}：{why}" for r, why in off[:60]),
+                location="参考文献",
+                benign="论文集次年才出版，检索网站导出的条目常用出版年。",
+                action="统一写会议举办的年份。",
+                confidence=0.85,
+                key="year1",
+            )
+        )
+    if dup:
+        found.append(
+            Finding(
+                "citation.verify",
+                Severity.LOW,
+                f"{len(dup)} 篇文献在文献表里出现了两次",
+                "\n".join(f"{a.label} 与 {b.label}：{b.title[:120]}" for a, b in dup[:30]),
+                location="参考文献",
+                benign="确实要分别引用预印本和正式版。",
+                action="合并重复条目，并统一正文里的引用编号。",
+                confidence=0.85,
+                key="duplicate",
+            )
+        )
+    return found
 
 
 @check("citation.verify", "参考文献联网核验", network=True)
@@ -803,8 +1207,9 @@ def verify(prj: Project, res: CheckResult):
         cnt[v] = cnt.get(v, 0) + 1
         if v not in ("missing", "authors", "authors_partial", "typo", "altered") and o["id_issue"]:
             cnt["wrong_id"] = cnt.get("wrong_id", 0) + 1
-        if f := _verify_finding(o):
-            res.findings.append(f)
+        cnt["metadata"] = cnt.get("metadata", 0) + bool(o.get("meta"))
+        res.findings += _reference_findings(o)
+    res.findings += _tidy(out)
     res.stats.update(
         references=len(refs),
         source=src,
@@ -824,7 +1229,14 @@ def verify(prj: Project, res: CheckResult):
             if o.get("id_unchecked")
         ][:40],
     )
+    cnt = {k: n for k, n in cnt.items() if n}
     nu = cnt.get("unverified", 0)
+    if quota := [
+        f"{KEYS[k][0]}（{k}）"
+        for k, host in (("OPENALEX_API_KEY", "openalex"), ("S2_API_KEY", "semanticscholar"))
+        if any(host in d for d in down) and not os.environ.get(k)
+    ]:
+        res.note += f"{'、'.join(quota)} 的匿名额度已用完或被限流，设置免费密钥后可查得更全。"
     if cnt.get("unparsed"):
         res.note += f"{cnt['unparsed']} 条未能解析出题名，请人工核对。"
     if nu:
@@ -879,43 +1291,5 @@ def retracted(prj: Project, res: CheckResult):
         if dead:
             res.note += f"{len(dead)} 条期刊文献因 Crossref 不可用，只比对了本地撤稿库。"
     for o in out:
-        r, b = o["ref"], o.get("best")
-        hit = retraction.lookup(r.doi) if r.doi else None
-        if not hit and b and o.get("sim", 0) >= 90 and o.get("ov", 0) >= 0.5:
-            for c in [b] + [c for c in o["cands"] if title_sim(c.title, r.title) >= 95 and author_overlap(r, c)[0] >= 0.5]:
-                hit = hit or (retraction.lookup(c.doi) if c.doi else None)
-        if not hit and r.title:
-            h = retraction.lookup(title=r.title)
-            hit = h if h and (not r.year or r.year <= int(h["date"].split("/")[-1])) else None
-        if not hit:  # 撤稿库尚未收录，但出版方已发撤稿通告（题名带 Retraction Note / RETRACTED 前缀）
-            for c in o.get("cands", []):
-                t = _RETRACTED.sub("", c.title)
-                if t != c.title and title_sim(t, r.title) >= 95 and author_overlap(r, c)[0] >= 0.5 and "retract" not in r.raw.lower():
-                    hit = {
-                        "nature": "Retraction",
-                        "date": str(c.year or ""),
-                        "reason": f"出版方题名为《{c.title[:120]}》",
-                        "notice": c.doi,
-                        "matched_by": "撤稿通告题名",
-                    }
-                    break
-        if hit and hit["nature"] != "Correction":
-            ret = hit["nature"] == "Retraction"
-            # 引用时已知其撤稿并讨论的情形
-            aware = bool(re.search(r"(?i)retract", r.raw))
-            notice = bool(
-                re.match(r"(?i)\W*(notice of )?retract", r.title or "")
-            )  # 出版方把题名改成了“Notice of Retraction: …”，多半是从检索网站照抄，不代表作者知情
-            res.findings.append(
-                Finding(
-                    "citation.retracted",
-                    Severity.MEDIUM if aware and notice else Severity.LOW if aware else Severity.HIGH if ret else Severity.MEDIUM,
-                    "引用了已撤稿的文献" if ret else "引用的文献附有关注声明（Expression of Concern）",
-                    f"{r.raw[:350]}\n{hit['nature']}：{hit['date']}；原因：{hit['reason']}；通告 doi:{hit['notice'] or '—'}（按{hit['matched_by']}匹配）",
-                    location=_loc(r),
-                    benign="论文正是在讨论该撤稿事件；或撤稿原因与所引内容无关。",
-                    action="删除或替换该引用；若必须保留，在正文注明其已撤稿，并确认结论不依赖它。",
-                    confidence=0.95 if hit["matched_by"] == "DOI" else 0.75,
-                    key=r.title[:60] or r.doi,
-                )
-            )
+        if hit := _retraction_hit(o):
+            res.findings.append(_retraction_finding(o["ref"], hit))
