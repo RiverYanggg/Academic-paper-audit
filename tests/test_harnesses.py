@@ -1,4 +1,5 @@
 """Unit tests for multi-harness adapters, secret redaction, review extraction, and locate_review fix."""
+
 from __future__ import annotations
 
 import json
@@ -17,8 +18,8 @@ if str(REPO_ROOT) not in sys.path:
 from auditcore.context import Paper
 from auditcore.locate import Index, locate_review
 from export import export
-from harnesses import adapters
 
+from harnesses import adapters
 
 SAMPLE_PDF = Path(__file__).parent / "sample.pdf"
 
@@ -378,10 +379,29 @@ def test_claude_native_auth_probe_and_dual_routing(monkeypatch, tmp_path):
 
 
 def _review(*titles, calcs=(), **extra):
-    issue = dict(location="Table 1", page=1, severity="MEDIUM", evidence="原文", check="logic.agent", action="", benign="",
-                 certainty="confirmed", impact="MEDIUM", requires_correction=True)
-    return dict(summary="第一遍摘要", limitations="范围说明", fallback="", status="ok", calculations=list(calcs),
-                issues=[{**issue, "title": t} for t in titles]) | extra
+    issue = dict(
+        location="Table 1",
+        page=1,
+        severity="MEDIUM",
+        evidence="原文",
+        check="logic.agent",
+        action="",
+        benign="",
+        certainty="confirmed",
+        impact="MEDIUM",
+        requires_correction=True,
+    )
+    return (
+        dict(
+            summary="第一遍摘要",
+            limitations="范围说明",
+            fallback="",
+            status="ok",
+            calculations=list(calcs),
+            issues=[{**issue, "title": t} for t in titles],
+        )
+        | extra
+    )
 
 
 def _run_passes(monkeypatch, tmp_path, replies, harness="codex"):
@@ -412,11 +432,20 @@ def _run_passes(monkeypatch, tmp_path, replies, harness="codex"):
 
 def test_second_pass_adds_only_new_findings(monkeypatch, tmp_path):
     calc = lambda target, status: dict(target=target, status=status, detail=target)
-    res, agent, prompts, passes = _run_passes(monkeypatch, tmp_path, [
-        _review("合计错误", "引用错位", calcs=[calc("表 1", "consistent")]),
-        _review("合计 错误", "图注矛盾", calcs=[calc("表 1", "mismatch"), calc("表 2", "consistent"), calc("表 3", "mismatch")],
-                summary="第二遍摘要", limitations="另一份说明"),
-    ])
+    res, agent, prompts, passes = _run_passes(
+        monkeypatch,
+        tmp_path,
+        [
+            _review("合计错误", "引用错位", calcs=[calc("表 1", "consistent")]),
+            _review(
+                "合计 错误",
+                "图注矛盾",
+                calcs=[calc("表 1", "mismatch"), calc("表 2", "consistent"), calc("表 3", "mismatch")],
+                summary="第二遍摘要",
+                limitations="另一份说明",
+            ),
+        ],
+    )
     assert res["ok"] and passes == [2] and len(prompts) == 2
     assert [f["title"] for f in agent["findings"]] == ["合计错误", "引用错位", "图注矛盾"]
     assert [c["target"] for c in agent["stats"]["calculations"]] == ["表 1", "表 3"]
@@ -447,3 +476,16 @@ def test_second_pass_cancel_and_other_harnesses(monkeypatch, tmp_path):
     with monkeypatch.context() as m:
         res, _, prompts, passes = _run_passes(m, tmp_path / "b", [_review("合计错误")], harness="deepseek")
     assert res["ok"] and len(prompts) == 1 and passes == []
+
+
+def test_results_of_an_earlier_run_are_not_reused(tmp_path):
+    from harnesses.adapters import run_harness_audit
+
+    old = {"summary": "old"}
+    for name in ("review.json", "report.json", "signals.json"):
+        (tmp_path / name).write_text(json.dumps(old), encoding="utf-8")
+    root = Path(__file__).resolve().parents[1]
+    res = run_harness_audit("program_only", root / "tests/sample.pdf", tmp_path, repo_root=root, timeout_sec=120)
+    assert res["ok"] and not (tmp_path / "review.json").exists()
+    assert json.loads((tmp_path / "signals.json").read_text(encoding="utf-8"))["pdf"]
+    assert json.loads((tmp_path / "report.json").read_text(encoding="utf-8")) != old

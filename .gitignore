@@ -4,6 +4,8 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ruff_cache/
+*.egg-info/
 *.sqlite*
 .env
 .env.*
@@ -24,12 +26,8 @@ env.txt
 /benchmark/*
 !/benchmark/README.md
 !/benchmark/tools/
-!/benchmark/review.txt
-!/benchmark/verify.txt
-!/benchmark/grade.txt
-!/benchmark/realign.txt
-!/benchmark/subset.txt
-!/benchmark/rerun.txt
+!/benchmark/prompts/
+!/benchmark/metrics.json
 
 # Synthetic fixtures are tracked, generated test reports are not.
 /tests/web/

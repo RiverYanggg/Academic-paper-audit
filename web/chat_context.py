@@ -1,4 +1,5 @@
 """What the assistant in 问问 AI is told: the paper itself, the audit result, and how the reader handled it."""
+
 from __future__ import annotations
 
 import re
@@ -8,7 +9,7 @@ from typing import Any
 
 from .report import LEVEL_ZH, level
 
-PAPER_CHARS = 48_000      # the prompt is one command-line argument for some engines, so it has a hard ceiling
+PAPER_CHARS = 48_000  # the prompt is one command-line argument for some engines, so it has a hard ceiling
 MAX_BYTES = 110_000
 STATUS_ZH = {"resolved": "已处理", "dismissed": "用户标为误报"}
 
@@ -50,8 +51,15 @@ def pick_pages(pages: list[str], question: str, focus: list[int], limit: int = P
     return sorted(out)
 
 
-def build_prompt(ws: dict[str, Any], pages: list[str], question: str, *, finding: dict[str, Any] | None = None,
-                 page: int | None = None, history: list[dict[str, Any]] | None = None) -> str:
+def build_prompt(
+    ws: dict[str, Any],
+    pages: list[str],
+    question: str,
+    *,
+    finding: dict[str, Any] | None = None,
+    page: int | None = None,
+    history: list[dict[str, Any]] | None = None,
+) -> str:
     job = ws["job"]
     findings, verify = ws.get("findings") or [], ws.get("verify_items") or []
     parts = [f"【论文】{job['title']}（共 {job['pages']} 页）"]
@@ -70,9 +78,11 @@ def build_prompt(ws: dict[str, Any], pages: list[str], question: str, *, finding
         parts.append("【未覆盖】\n" + "\n".join([*gaps[:8], str(ws.get("limitations") or "")[:800]]).strip())
     if finding:
         done = _handled(finding)
-        parts.append(f"【用户正在问的问题】[{LEVEL_ZH[level(finding)]}] {finding['title']}\n位置：{finding['location']}\n"
-                     f"证据：{finding['evidence'][:2500]}\n可能的合理解释：{finding['benign']}\n建议：{finding['action']}"
-                     + (f"\n用户的处理：{done}" if done else ""))
+        parts.append(
+            f"【用户正在问的问题】[{LEVEL_ZH[level(finding)]}] {finding['title']}\n位置：{finding['location']}\n"
+            f"证据：{finding['evidence'][:2500]}\n可能的合理解释：{finding['benign']}\n建议：{finding['action']}"
+            + (f"\n用户的处理：{done}" if done else "")
+        )
     if page:
         parts.append(f"（用户正在看第 {page} 页）")
     focus = [p for p in ((finding or {}).get("page"), page) if p]
@@ -80,10 +90,13 @@ def build_prompt(ws: dict[str, Any], pages: list[str], question: str, *, finding
     if chosen:
         note = "" if len(chosen) == len(pages) else f"，因篇幅只给出其中 {len(chosen)} 页，答案不在其中时请直说"
         parts.append(f"【论文原文{note}】\n" + "\n".join(f"=== p.{p} ===\n{pages[p - 1].strip()}" for p in chosen))
-    talk = "\n".join(f"{'用户' if m['role'] == 'user' else '助手'}：{m['text'][:800]}" for m in (history or [])[-8:]
-                     if m["state"] == "done" and m["text"])
+    talk = "\n".join(
+        f"{'用户' if m['role'] == 'user' else '助手'}：{m['text'][:800]}"
+        for m in (history or [])[-8:]
+        if m["state"] == "done" and m["text"]
+    )
     if talk:
         parts.append(f"【本次对话】\n{talk}")
     tail = f"\n\n【用户提问】\n{question}"
-    body = "\n\n".join(parts).encode("utf-8")[:MAX_BYTES - len(tail.encode("utf-8"))].decode("utf-8", "ignore")
+    body = "\n\n".join(parts).encode("utf-8")[: MAX_BYTES - len(tail.encode("utf-8"))].decode("utf-8", "ignore")
     return body + tail

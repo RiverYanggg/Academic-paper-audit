@@ -3,6 +3,7 @@
 Touches only files inside <job_dir> (never SQLite), writing atomic progress/live/report JSONs
 and streaming log lines to worker.log so SSE clients see live execution state.
 """
+
 from __future__ import annotations
 
 import json
@@ -119,7 +120,7 @@ def ensure_locate(job_dir: Path, report_data: dict[str, Any]) -> dict[str, list[
         if read("locate_meta.json").get("version") != VERSION and (job_dir / "paper.pdf").is_file():
             try:
                 return enrich_locate_file(job_dir / "paper.pdf", job_dir, report_data)
-            except Exception:                              # unreadable PDF: keep whatever was there
+            except Exception:  # unreadable PDF: keep whatever was there
                 pass
         return read("locate.json")
 
@@ -218,11 +219,7 @@ def run_job(job_dir: Path) -> int:
 
     only = ["citation"] if mode == "citation_only" else None
     all_checks = load_all()
-    sel = [
-        c
-        for c in all_checks.values()
-        if in_scope(c.id, "pdf") and (not only or any(c.id.startswith(o) for o in only))
-    ]
+    sel = [c for c in all_checks.values() if in_scope(c.id, "pdf") and (not only or any(c.id.startswith(o) for o in only))]
     pg["steps"] = [{"id": c.id, "name": c.name, "state": "wait", "n": 0, "note": ""} for c in sel]
     atomic_write_json(progress_path, pg)
 
@@ -306,8 +303,10 @@ def run_job(job_dir: Path) -> int:
     ]
     for c in check_results:
         st = c.get("stats") or {}
-        if c["check"] == "citation.verify" and c["status"] == "ok" and any(
-            st.get(k) for k in ("unverified_refs", "unparsed_refs", "id_unchecked_refs")
+        if (
+            c["check"] == "citation.verify"
+            and c["status"] == "ok"
+            and any(st.get(k) for k in ("unverified_refs", "unparsed_refs", "id_unchecked_refs"))
         ):
             c["status"] = "partial"
             step = next((s for s in pg["steps"] if s["id"] == "citation.verify"), None)

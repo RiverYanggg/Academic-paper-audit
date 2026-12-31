@@ -1,8 +1,9 @@
 """检查项注册表。"""
+
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
 
 from .context import Project
 from .models import CheckResult
@@ -17,10 +18,10 @@ class Check:
     id: str
     name: str
     func: Callable[[Project, CheckResult], None]
-    required: bool        # 未能执行时阻止放行
+    required: bool  # 未能执行时阻止放行
     network: bool = False
     llm: bool = False
-    offline_ok: bool = False   # 联网更全，但离线也能跑
+    offline_ok: bool = False  # 联网更全，但离线也能跑
 
 
 REGISTRY: dict[str, Check] = {}
@@ -36,10 +37,11 @@ def check(id: str, name: str, *, required: bool = True, network: bool = False, l
     def deco(fn):
         REGISTRY[id] = Check(id, name, fn, required, network, llm, offline_ok)
         return fn
+
     return deco
 
 
 def load_all() -> dict[str, Check]:
-    from .checks import (citations, curves, data_forensics, figures,  # noqa: F401
-                         numerics, text_risk)
+    from .checks import citations, curves, data_forensics, figures, numerics, text_risk  # noqa: F401 -- importing registers the checks
+
     return REGISTRY

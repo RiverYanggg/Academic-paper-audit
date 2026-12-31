@@ -1,10 +1,10 @@
 """图像完整性：重复/翻转/裁剪复用、AIGC 元数据、图中文字乱码。"""
+
 from __future__ import annotations
 
 import gzip
 import hashlib
 import os
-import io
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -21,21 +21,21 @@ IMG_EXT = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".webp"}
 cv2.setNumThreads(4)
 
 
-@dataclass(eq=False)                     # 含像素数组，按值比较会因尺寸不同而报错
+@dataclass(eq=False)  # 含像素数组，按值比较会因尺寸不同而报错
 class Img:
-    src: str                       # 来源文件
+    src: str  # 来源文件
     page: int
-    label: str                     # "p.3 Figure 2"
-    px: np.ndarray                 # 灰度
+    label: str  # "p.3 Figure 2"
+    px: np.ndarray  # 灰度
     md5: str
     bbox: tuple = (0, 0, 0, 0)
-    photo: bool = False            # 照片/显微图类（相对图表、文字截图）
+    photo: bool = False  # 照片/显微图类（相对图表、文字截图）
     part: str = ""
     raw: bytes = b""
     kp: object = None
     color: np.ndarray | None = field(default=None, repr=False)
     mirror: object = None
-    box: tuple = ()                # 在原图中的位置，用来排除“整块”与它自己的一角相比
+    box: tuple = ()  # 在原图中的位置，用来排除“整块”与它自己的一角相比
 
 
 def _is_photo(g: np.ndarray) -> bool:
@@ -72,7 +72,19 @@ def pdf_images(paper: Paper, min_side=60) -> list[Img]:
                 k = 1600 / m
                 g = cv2.resize(g, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
                 a = cv2.resize(a, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
-            out.append(Img(str(paper.pdf), pno, paper.loc(pno, tuple(r)), g, hashlib.md5(d["image"]).hexdigest(), tuple(r), _is_photo(g), raw=d["image"], color=a))
+            out.append(
+                Img(
+                    str(paper.pdf),
+                    pno,
+                    paper.loc(pno, tuple(r)),
+                    g,
+                    hashlib.md5(d["image"]).hexdigest(),
+                    tuple(r),
+                    _is_photo(g),
+                    raw=d["image"],
+                    color=a,
+                )
+            )
     return out
 
 
@@ -97,13 +109,14 @@ def split_panels(im: Img) -> list[Img]:
                             segs.append((st, i))
                         st = None
                 if len(segs) >= 2:
-                    if depth and _is_photo(sub):          # 照片里的黑/白边会被误当成间隔：没切开的整块也参加比对
+                    if depth and _is_photo(sub):  # 照片里的黑/白边会被误当成间隔：没切开的整块也参加比对
                         whole.append((y0, y1, x0, x1))
                     for a, b in segs:
                         cut(*((y0 + a, y0 + b, x0, x1) if ax == 0 else (y0, y1, x0 + a, x0 + b)), depth + 1)
                     return
         if min(sub.shape) >= 48:
             parts.append((y0, y1, x0, x1))
+
     cut(0, g.shape[0], 0, g.shape[1], 0)
     if len(parts) < 2:
         return [im]
@@ -111,7 +124,19 @@ def split_panels(im: Img) -> list[Img]:
     for k, (a, b, c, d) in enumerate(parts[:60] + whole[:20]):
         s = g[a:b, c:d]
         # 去掉残余白边
-        out.append(Img(im.src, im.page, im.label, s, hashlib.md5(s.tobytes()).hexdigest(), im.bbox, _is_photo(s), f"子图{k + 1}(x{c}-{d},y{a}-{b})", box=(id(im), a, b, c, d)))
+        out.append(
+            Img(
+                im.src,
+                im.page,
+                im.label,
+                s,
+                hashlib.md5(s.tobytes()).hexdigest(),
+                im.bbox,
+                _is_photo(s),
+                f"子图{k + 1}(x{c}-{d},y{a}-{b})",
+                box=(id(im), a, b, c, d),
+            )
+        )
     return out
 
 
@@ -147,7 +172,7 @@ def _sift(im: Img):
 
 def _agree(a: Img, b: Img, M, P) -> bool:
     """对齐后匹配区域的灰度是否真的一致：同一版式、数值不同的热图或表格截图只是文字和网格对得上。"""
-    A, B = (cv2.resize(g, None, fx=k, fy=k) if (k := 900 / max(g.shape)) < 1 else g for g in (a.px, b.px))      # 与 _sift 的坐标一致
+    A, B = (cv2.resize(g, None, fx=k, fy=k) if (k := 900 / max(g.shape)) < 1 else g for g in (a.px, b.px))  # 与 _sift 的坐标一致
     h, w = A.shape
     W = cv2.GaussianBlur(cv2.warpAffine(B, M, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP), (0, 0), 2)
     (x0, y0), (x1, y1) = np.maximum(P.min(0), 0).astype(int), P.max(0).astype(int) + 1
@@ -163,7 +188,7 @@ def partial_match(a: Img, b: Img):
         return best
     for flip in (False, True):
         if flip:
-            if b.mirror is None:                       # 镜像特征只算一次
+            if b.mirror is None:  # 镜像特征只算一次
                 b.mirror = Img(b.src, b.page, b.label, np.ascontiguousarray(b.px[:, ::-1]), "")
             kb, db = _sift(b.mirror)
         else:
@@ -196,17 +221,23 @@ def paper_images(prj: Project) -> list[Img]:
     return c
 
 
+MAX_IMAGES, MAX_PANELS, MAX_OCR = 150, 500, 30
+
+
 def _panels(imgs) -> list[Img]:
     out = []
-    for im in imgs[:150]:
+    for im in imgs[:MAX_IMAGES]:
         out += split_panels(im)
-    return out[:500]
+    return out
 
 
 @check("figure.duplicate", "文内图像重复/翻转/裁剪复用")
 def duplicate(prj: Project, res: CheckResult):
     imgs = paper_images(prj)
-    P = [p for p in _panels(imgs) if p.photo and max(p.px.shape) <= 5 * min(p.px.shape)]     # 细长条多为色条、刻度
+    panels = _panels(imgs)
+    res.capped(len(imgs), MAX_IMAGES, "张图片")
+    res.capped(len(panels), MAX_PANELS, "个分图")
+    P = [p for p in panels[:MAX_PANELS] if p.photo and max(p.px.shape) <= 5 * min(p.px.shape)]  # 细长条多为色条、刻度
     res.stats.update(raster_images=len(imgs), photo_panels=len(P))
     if len(P) < 2:
         res.note = "照片/显微图类栅格图不足两张，无需比对（矢量曲线由“克隆曲线”检查覆盖）。"
@@ -217,7 +248,13 @@ def duplicate(prj: Project, res: CheckResult):
     for i in range(len(P)):
         for j in range(i + 1, len(P)):
             a, b = P[i], P[j]
-            if a.box and b.box and a.box[0] == b.box[0] and min(a.box[2], b.box[2]) > max(a.box[1], b.box[1]) and min(a.box[4], b.box[4]) > max(a.box[3], b.box[3]):
+            if (
+                a.box
+                and b.box
+                and a.box[0] == b.box[0]
+                and min(a.box[2], b.box[2]) > max(a.box[1], b.box[1])
+                and min(a.box[4], b.box[4]) > max(a.box[3], b.box[3])
+            ):
                 continue
             if a.md5 == b.md5:
                 hits.append((a, b, "逐像素相同", 1.0, "原样"))
@@ -246,34 +283,57 @@ def duplicate(prj: Project, res: CheckResult):
         while root.setdefault(x, x) != x:
             x = root[x]
         return x
+
     for h in hits:
         root[top(h[0].label)] = top(h[1].label)
     comp: dict[str, list] = {}
     for h in hits:
         comp.setdefault(top(h[0].label), []).append(h)
-    groups = {tuple(sorted({x.label for h in L for x in h[:2]}, key=lambda t: [int(n) for n in re.findall(r"\d+", t)])): L for L in comp.values()}
+    groups = {
+        tuple(sorted({x.label for h in L for x in h[:2]}, key=lambda t: [int(n) for n in re.findall(r"\d+", t)])): L for L in comp.values()
+    }
     for labs, L in groups.items():
         cross = len(labs) > 1
         trans = [h for h in L if h[4] != "原样" and not re.fullmatch(r"缩放 (0\.9\d|1\.0\d)，旋转 -?0°", h[4])]
         odd = [h for h in trans if "旋转" in h[4] and not re.search(r"旋转 -?[0-3]°", h[4]) or "翻转" in h[4]]
         cap = " ".join(prj.paper.caption_text(x) for x in labs)
-        crop = any(h[2] == "局部重叠" for h in trans) and not re.search(r"(?i)zoom|enlarg|magnif|inset|close-?up|detail|region|patch|局部|放大", cap)
+        crop = any(h[2] == "局部重叠" for h in trans) and not re.search(
+            r"(?i)zoom|enlarg|magnif|inset|close-?up|detail|region|patch|局部|放大", cap
+        )
         sev = Severity.HIGH if odd else Severity.MEDIUM if cross or crop else Severity.LOW
         if re.search(r"(?i)augment|flipp|rotat|transformation|equivarian|crop|views? of", cap):
-            sev = Severity.INFO            # 图注已说明是增强/变换演示
-        res.findings.append(Finding(
-            "figure.duplicate", sev, (f"{' 与 '.join(labs)}" if len(labs) <= 2 else f"{labs[0]} 等 {len(labs)} 处图") + f" 有 {len(L)} 对图像重复" + ("（经旋转/翻转）" if odd else ""),
-            "\n".join(f"{a.label} {a.part} ↔ {b.label} {b.part}: {kind}（{'NCC' if kind == '整图重复' else '匹配点' if kind == '局部重叠' else '相似度'}={s:.3g}，{how}）"
-                      for a, b, kind, s, how in L[:10]), location=" / ".join(labs),
-            benign="同一输入图在多行/多个方法中重复展示；同一场景的不同裁剪；数据增强示意。",
-            action="若两图代表不同样本/实验条件，立即核对原图；若为有意复用，在图注写明。", confidence=0.8, key="|".join(labs)))
+            sev = Severity.INFO  # 图注已说明是增强/变换演示
+        res.findings.append(
+            Finding(
+                "figure.duplicate",
+                sev,
+                (f"{' 与 '.join(labs)}" if len(labs) <= 2 else f"{labs[0]} 等 {len(labs)} 处图")
+                + f" 有 {len(L)} 对图像重复"
+                + ("（经旋转/翻转）" if odd else ""),
+                "\n".join(
+                    f"{a.label} {a.part} ↔ {b.label} {b.part}: {kind}（{'NCC' if kind == '整图重复' else '匹配点' if kind == '局部重叠' else '相似度'}={s:.3g}，{how}）"
+                    for a, b, kind, s, how in L[:10]
+                ),
+                location=" / ".join(labs),
+                benign="同一输入图在多行/多个方法中重复展示；同一场景的不同裁剪；数据增强示意。",
+                action="若两图代表不同样本/实验条件，立即核对原图；若为有意复用，在图注写明。",
+                confidence=0.8,
+                key="|".join(labs),
+            )
+        )
 
 
 AIGC = [
-    (rb"(?i)c2pa|jumbf|contentauth", "C2PA 内容凭证"), (rb"trainedAlgorithmicMedia|compositeWithTrainedAlgorithmicMedia", "IPTC 标记：由算法生成"),
-    (rb"(?i)midjourney", "Midjourney"), (rb"(?i)dall[\-\xc2\xb7\s]?e\b", "DALL·E"), (rb"(?i)stable[\s_-]?diffusion|sd-metadata|ComfyUI|AUTOMATIC1111|NovelAI|InvokeAI", "Stable Diffusion 系"),
-    (rb"(?i)adobe\s?firefly", "Adobe Firefly"), (rb"(?i)gpt-image|chatgpt|openai", "OpenAI 图像"), (rb"(?i)imagen|google\s?ai|made with google ai|gemini|nano[\s-]?banana", "Google AI 图像"),
-    (rb"Steps: \d+, Sampler:", "SD 生成参数")]
+    (rb"(?i)c2pa|jumbf|contentauth", "C2PA 内容凭证"),
+    (rb"trainedAlgorithmicMedia|compositeWithTrainedAlgorithmicMedia", "IPTC 标记：由算法生成"),
+    (rb"(?i)midjourney", "Midjourney"),
+    (rb"(?i)dall[\-\xc2\xb7\s]?e\b", "DALL·E"),
+    (rb"(?i)stable[\s_-]?diffusion|sd-metadata|ComfyUI|AUTOMATIC1111|NovelAI|InvokeAI", "Stable Diffusion 系"),
+    (rb"(?i)adobe\s?firefly", "Adobe Firefly"),
+    (rb"(?i)gpt-image|chatgpt|openai", "OpenAI 图像"),
+    (rb"(?i)imagen|google\s?ai|made with google ai|gemini|nano[\s-]?banana", "Google AI 图像"),
+    (rb"Steps: \d+, Sampler:", "SD 生成参数"),
+]
 EDIT = [(rb"(?i)adobe photoshop", "Photoshop"), (rb"(?i)\bGIMP\b", "GIMP")]
 
 
@@ -288,8 +348,9 @@ def source_images(prj: Project) -> list[Path]:
     if prj.paper.tex:
         roots.append(prj.paper.tex if prj.paper.tex.is_dir() else prj.paper.tex.parent)
     roots += list(prj.data)
-    return [f for r in roots for f in walk_files(r, IMG_EXT | {".pdf", ".svg"}, 100 * 1024 * 1024)
-            if f.resolve() != prj.paper.pdf.resolve()][:800]
+    return [
+        f for r in roots for f in walk_files(r, IMG_EXT | {".pdf", ".svg"}, 100 * 1024 * 1024) if f.resolve() != prj.paper.pdf.resolve()
+    ][:800]
 
 
 @check("figure.metadata", "图片元数据中的 AIGC / 修图痕迹")
@@ -302,13 +363,33 @@ def metadata(prj: Project, res: CheckResult):
     for name, raw in items:
         ai, ed = scan_meta(raw)
         if ai:
-            res.findings.append(Finding(
-                "figure.metadata", Severity.HIGH, f"{Path(name).name if '/' in name else name} 带有 AI 生成标记", f"元数据命中：{'、'.join(ai)}", location=name,
-                benign="仅用于概念示意、且已按投稿政策声明的 AI 配图。", action="实验结果图禁止使用 AI 生成；示意图须按会议政策声明。", confidence=0.85, key=f"ai|{name}"))
+            res.findings.append(
+                Finding(
+                    "figure.metadata",
+                    Severity.HIGH,
+                    f"{Path(name).name if '/' in name else name} 带有 AI 生成标记",
+                    f"元数据命中：{'、'.join(ai)}",
+                    location=name,
+                    benign="仅用于概念示意、且已按投稿政策声明的 AI 配图。",
+                    action="实验结果图禁止使用 AI 生成；示意图须按会议政策声明。",
+                    confidence=0.85,
+                    key=f"ai|{name}",
+                )
+            )
         elif ed:
-            res.findings.append(Finding(
-                "figure.metadata", Severity.LOW, f"{Path(name).name if '/' in name else name} 经 {'、'.join(ed)} 处理过", "元数据中的软件标记", location=name,
-                benign="裁剪、拼版、加标注。", action="保留未处理的原图备查。", confidence=0.6, key=f"ed|{name}"))
+            res.findings.append(
+                Finding(
+                    "figure.metadata",
+                    Severity.LOW,
+                    f"{Path(name).name if '/' in name else name} 经 {'、'.join(ed)} 处理过",
+                    "元数据中的软件标记",
+                    location=name,
+                    benign="裁剪、拼版、加标注。",
+                    action="保留未处理的原图备查。",
+                    confidence=0.6,
+                    key=f"ed|{name}",
+                )
+            )
 
 
 @lru_cache(maxsize=1)
@@ -320,11 +401,14 @@ def vocab() -> frozenset:
 @lru_cache(maxsize=1)
 def _ocr():
     from rapidocr_onnxruntime import RapidOCR
-    return RapidOCR(intra_op_num_threads=min(4, os.cpu_count() or 1), inter_op_num_threads=1)      # 默认会占满所有核
+
+    return RapidOCR(intra_op_num_threads=min(4, os.cpu_count() or 1), inter_op_num_threads=1)  # 默认会占满所有核
 
 
-_SHORT = frozenset("a i of to in is it by at on or as we an be if no up us he me my do so go am the and for are was not you all any can had her him his how its may new now old one our out own "
-                   "per put say see set she too two use way who why yes let get got has did low top end run red big few via age day sum max min bar key log map bed car eye far off".split())
+_SHORT = frozenset(
+    "a i of to in is it by at on or as we an be if no up us he me my do so go am the and for are was not you all any can had her him his how its may new now old one our out own "
+    "per put say see set she too two use way who why yes let get got has did low top end run red big few via age day sum max min bar key log map bed car eye far off".split()
+)
 
 
 def glued(w: str, V, own) -> bool:
@@ -335,13 +419,14 @@ def glued(w: str, V, own) -> bool:
         ok[j] = any(ok[i] and (w[i:j] in _SHORT if j - i <= 3 else w[i:j] in V or w[i:j] in own) for i in range(max(0, j - 20), j))
     if ok[n]:
         return True
-    best = max((i for i in range(n + 1) if ok[i]), default=0)          # 末尾被行宽截断
+    best = max((i for i in range(n + 1) if ok[i]), default=0)  # 末尾被行宽截断
     return n >= 14 and best >= 0.7 * n
 
 
 def gibberish(words: list[str], own: set[str]) -> list[str]:
     from rapidfuzz import process
     from rapidfuzz.distance import Levenshtein
+
     V = vocab()
     bad = []
     for w in words:
@@ -352,8 +437,10 @@ def gibberish(words: list[str], own: set[str]) -> list[str]:
         near = process.extractOne(lw, [v for v in own if abs(len(v) - len(lw)) <= 1], scorer=Levenshtein.distance, score_cutoff=1)
         if near or len(lw) >= 7 and glued(lw, V, own):
             continue
-        if any((lw[:i] + lw[i + 1:]) in V or any(lw[:i] + c + lw[i + 1:] in V for c in "abcdefghijklmnopqrstuvwxyz") for i in range(len(lw))):
-            bad.append("~" + w)          # 一字之差：弱证据
+        if any(
+            (lw[:i] + lw[i + 1 :]) in V or any(lw[:i] + c + lw[i + 1 :] in V for c in "abcdefghijklmnopqrstuvwxyz") for i in range(len(lw))
+        ):
+            bad.append("~" + w)  # 一字之差：弱证据
         else:
             bad.append(w)
     return bad
@@ -361,7 +448,12 @@ def gibberish(words: list[str], own: set[str]) -> list[str]:
 
 def _score(r, own):
     """每个不同的词只计一次：重复的坐标轴标签、基因名不应累加。"""
-    words = {w.lower(): w for box, t, s in r if float(s) > 0.6 and min(np.hypot(*np.subtract(box[0], box[3])), np.hypot(*np.subtract(box[0], box[1]))) >= 11 for w in re.findall(r"[A-Za-z]{4,}", t)}
+    words = {
+        w.lower(): w
+        for box, t, s in r
+        if float(s) > 0.6 and min(np.hypot(*np.subtract(box[0], box[3])), np.hypot(*np.subtract(box[0], box[1]))) >= 11
+        for w in re.findall(r"[A-Za-z]{4,}", t)
+    }
     words = [w for w in words.values() if not (w.isupper() and len(w) <= 5) and not re.search(r"[a-z][A-Z]", w)]
     if len(words) < 8:
         return words, [], [], 0.0
@@ -377,10 +469,11 @@ def garbled(prj: Project, res: CheckResult):
     except ImportError as e:
         raise Skip("未安装 OCR（pip install rapidocr-onnxruntime）") from e
     own = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", prj.paper.text)}
-    imgs = sorted([im for im in paper_images(prj) if min(im.color.shape[:2]) >= 200], key=lambda im: -im.px.size)[:30]
+    imgs = sorted([im for im in paper_images(prj) if min(im.color.shape[:2]) >= 200], key=lambda im: -im.px.size)
+    res.capped(len(imgs), MAX_OCR, "张图片")
     n = 0
     seen = set()
-    for im in imgs:
+    for im in imgs[:MAX_OCR]:
         if im.md5 in seen:
             continue
         seen.add(im.md5)
@@ -397,9 +490,18 @@ def garbled(prj: Project, res: CheckResult):
             if len(q[0]) >= 0.5 * len(words) and q[3] < ratio:
                 words, bad, strong, ratio = q
         if len(strong) >= 5 and ratio > 0.22:
-            res.findings.append(Finding(
-                "figure.garbled_text", Severity.HIGH if ratio > 0.33 and len(strong) >= 7 else Severity.MEDIUM, f"{im.label} 图中文字大量不成词，疑似 AI 生成插图",
-                f"识别到 {len(words)} 个英文词，{len(bad)} 个不成词：{', '.join(b.strip('~') for b in bad[:25])}", location=im.label,
-                benign="图像分辨率低导致 OCR 误识；非英语文字；基因/蛋白/化学名。", action="人工放大检查图中文字；AI 生成的示意图须重画并声明。",
-                confidence=min(0.9, 0.5 + ratio), key=f"{im.label}|{im.md5[:8]}", data={"ratio": ratio, "bad": bad[:60]}))
+            res.findings.append(
+                Finding(
+                    "figure.garbled_text",
+                    Severity.HIGH if ratio > 0.33 and len(strong) >= 7 else Severity.MEDIUM,
+                    f"{im.label} 图中文字大量不成词，疑似 AI 生成插图",
+                    f"识别到 {len(words)} 个英文词，{len(bad)} 个不成词：{', '.join(b.strip('~') for b in bad[:25])}",
+                    location=im.label,
+                    benign="图像分辨率低导致 OCR 误识；非英语文字；基因/蛋白/化学名。",
+                    action="人工放大检查图中文字；AI 生成的示意图须重画并声明。",
+                    confidence=min(0.9, 0.5 + ratio),
+                    key=f"{im.label}|{im.md5[:8]}",
+                    data={"ratio": ratio, "bad": bad[:60]},
+                )
+            )
     res.stats["images_ocr"] = n

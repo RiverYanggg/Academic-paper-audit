@@ -4,6 +4,7 @@ Reads `<job_dir>/chat/<msg_id>.in.json` and streams updates to `<job_dir>/chat/<
 Delegates to `harnesses.adapters.run_harness_chat` when available, with a direct DeepSeek
 OpenAI-compatible HTTP fallback when DEEPSEEK_API_KEY is present.
 """
+
 from __future__ import annotations
 
 import json
@@ -66,7 +67,7 @@ def _direct_deepseek_chat(prompt: str, model: str, out_path: Path, cancel_event:
                         chunk = json.loads(data_str)
                     except ValueError:
                         continue
-                    delta = ((chunk.get("choices") or [{}])[0].get("delta") or {})
+                    delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
                     piece = delta.get("content") or ""
                     if piece:
                         buf += piece
@@ -128,7 +129,12 @@ def run_chat_message(job_dir: Path, msg_id: str) -> int:
             result = {"ok": False, "text": state["text"], "error": redact_secrets(str(exc))}
 
     # Fallback to direct DeepSeek API when harness wasn't used or program_only had DEEPSEEK_API_KEY
-    if result is None or (not result.get("ok") and not cancel_event.is_set() and os.environ.get("DEEPSEEK_API_KEY") and harness in ("", "program_only", "deepseek", "claude")):
+    if result is None or (
+        not result.get("ok")
+        and not cancel_event.is_set()
+        and os.environ.get("DEEPSEEK_API_KEY")
+        and harness in ("", "program_only", "deepseek", "claude")
+    ):
         if not cancel_event.is_set() and os.environ.get("DEEPSEEK_API_KEY"):
             result = _direct_deepseek_chat(prompt, model, out_path, cancel_event)
 

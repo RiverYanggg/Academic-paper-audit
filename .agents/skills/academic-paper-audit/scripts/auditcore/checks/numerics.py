@@ -1,4 +1,5 @@
 """表格与统计一致性：均值重算、概率和、重复/平移行、加粗、p 值重算、GRIM、摘要数字溯源。"""
+
 from __future__ import annotations
 
 import itertools
@@ -37,7 +38,7 @@ def _vals(cells, cols):
 
 def _mean_ok(cs: list[Cell], avg: Cell) -> tuple[bool, float]:
     m = float(np.mean([c.val for c in cs]))
-    tol = 0.5 * 10 ** -avg.dec + 0.5 * 10 ** -min(max(c.dec for c in cs), 6) + 1e-9
+    tol = 0.5 * 10**-avg.dec + 0.5 * 10 ** -min(max(c.dec for c in cs), 6) + 1e-9
     return abs(m - avg.val) <= tol, m
 
 
@@ -109,14 +110,26 @@ def _check_mean_axis(t, J, avgcols, rows, name, res, done, axis):
         qi = left.index(q)
         oth = np.delete(V, qi, axis=1)
         comparable = 0.4 * oth.min() <= np.median(V[:, qi]) <= 1.6 * oth.max() and V[:, qi].std() > 0
-        if comparable and not re.search(r"(?i)param|size|epoch|step|year|flops|#|shot|seed|time|layer|dim|token|cost|clean|origin|source|^id$|\bid\b|min|max|base", name(q)):
-            df = [_vals(c, [J])[0].val - float(np.mean([x.val for x in _vals(c, left)])) for _, c in rows
-                  if _vals(c, left) and _vals(c, [J])]
-            res.findings.append(Finding(
-                "numeric.table_mean", Severity.MEDIUM, f"{t.label or '表格'} 的均值列漏算了“{name(q)[-24:] or f'第{q + 1}列'}”",
-                f"{nok}/{nok + len(bad)} {axis}的均值恰等于去掉该列后的结果；与同组完整均值相差 {min(df):+.2f} ~ {max(df):+.2f}。",
-                location=_loc(t), benign="有意排除该列但未在表题说明。",
-                action="修正均值，或在表题明确说明哪些列参与平均。", confidence=0.75, key=f"{t.label}|{name(J)}|omit"))
+        if comparable and not re.search(
+            r"(?i)param|size|epoch|step|year|flops|#|shot|seed|time|layer|dim|token|cost|clean|origin|source|^id$|\bid\b|min|max|base",
+            name(q),
+        ):
+            df = [
+                _vals(c, [J])[0].val - float(np.mean([x.val for x in _vals(c, left)])) for _, c in rows if _vals(c, left) and _vals(c, [J])
+            ]
+            res.findings.append(
+                Finding(
+                    "numeric.table_mean",
+                    Severity.MEDIUM,
+                    f"{t.label or '表格'} 的均值列漏算了“{name(q)[-24:] or f'第{q + 1}列'}”",
+                    f"{nok}/{nok + len(bad)} {axis}的均值恰等于去掉该列后的结果；与同组完整均值相差 {min(df):+.2f} ~ {max(df):+.2f}。",
+                    location=_loc(t),
+                    benign="有意排除该列但未在表题说明。",
+                    action="修正均值，或在表题明确说明哪些列参与平均。",
+                    confidence=0.75,
+                    key=f"{t.label}|{name(J)}|omit",
+                )
+            )
             return
     if any(re.search(r"(?i)\b(min|max|minimum|maximum|std|sd)\b", name(j)) for j in span):
         return
@@ -128,7 +141,7 @@ def _check_mean_axis(t, J, avgcols, rows, name, res, done, axis):
         for i, lab, m, a, cs in bad:
             d = a.val - m
             # 只差一个末位单位：四舍五入/先平均后舍入，忽略
-            if abs(d) <= 1.6 * 10 ** -a.dec + 1e-9:
+            if abs(d) <= 1.6 * 10**-a.dec + 1e-9:
                 continue
             k = (t.page, a.val, tuple(c.val for c in cs))
             if k in done:
@@ -136,21 +149,31 @@ def _check_mean_axis(t, J, avgcols, rows, name, res, done, axis):
             done.add(k)
             worst = max(worst, abs(d) / max(abs(m), 1e-9))
             isours = bool(OURS.search(lab)) or a.bold or i >= len(rows) - 2
-            ours |= isours and abs(d) > 0.5 * 10 ** -a.dec
-            omit = [name(span[q])[-24:] or f"第{span[q] + 1}列" for q in range(len(cs))
-                    if len(cs) > 2 and _mean_ok(cs[:q] + cs[q + 1:], a)[0]]
-            rowsout.append(f"{lab.strip() or f'第{i + 1}{axis}'}: 单元格 [{', '.join(c.text for c in cs)}] 的均值为 {m:.4g}，"
-                           f"表中印的是 {a.text}（{d:+.3g}）" + (f"；恰等于去掉“{omit[0]}”后的均值" if len(omit) == 1 else ""))
+            ours |= isours and abs(d) > 0.5 * 10**-a.dec
+            omit = [
+                name(span[q])[-24:] or f"第{span[q] + 1}列" for q in range(len(cs)) if len(cs) > 2 and _mean_ok(cs[:q] + cs[q + 1 :], a)[0]
+            ]
+            rowsout.append(
+                f"{lab.strip() or f'第{i + 1}{axis}'}: 单元格 [{', '.join(c.text for c in cs)}] 的均值为 {m:.4g}，"
+                f"表中印的是 {a.text}（{d:+.3g}）" + (f"；恰等于去掉“{omit[0]}”后的均值" if len(omit) == 1 else "")
+            )
         if not rowsout:
             return
         sev = Severity.HIGH if (frac >= 0.6 or ours) and worst > 0.004 else Severity.MEDIUM
-        res.findings.append(Finding(
-            "numeric.table_mean", sev, f"{t.label or '表格'} 有 {len(rowsout)} {axis}的均值与单元格不符"
-            + ("（涉及加粗/本文方法行）" if ours else ""),
-            f"同一均值列 {nok}/{nok + len(bad)} {axis}可由 [{cols}] 精确重算，以下不能：\n" + "\n".join(rowsout[:15]),
-            location=_loc(t), benign="该行引自他文且原文用加权平均；录入时错位；多种子结果先平均后舍入。",
-            action="用脚本从原始结果重新生成该列，并检查依赖该均值的结论（排名、提升幅度）是否仍成立。",
-            confidence=0.9 if frac >= 0.75 else 0.7, data={"rows": rowsout}, key=f"{t.label}|{name(J)}|{axis}"))
+        res.findings.append(
+            Finding(
+                "numeric.table_mean",
+                sev,
+                f"{t.label or '表格'} 有 {len(rowsout)} {axis}的均值与单元格不符" + ("（涉及加粗/本文方法行）" if ours else ""),
+                f"同一均值列 {nok}/{nok + len(bad)} {axis}可由 [{cols}] 精确重算，以下不能：\n" + "\n".join(rowsout[:15]),
+                location=_loc(t),
+                benign="该行引自他文且原文用加权平均；录入时错位；多种子结果先平均后舍入。",
+                action="用脚本从原始结果重新生成该列，并检查依赖该均值的结论（排名、提升幅度）是否仍成立。",
+                confidence=0.9 if frac >= 0.75 else 0.7,
+                data={"rows": rowsout},
+                key=f"{t.label}|{name(J)}|{axis}",
+            )
+        )
         return
     # 所有行都不符合任何自然均值，但"去掉某一列"后几乎全部符合 → 漏算一列
     if nok <= 1:
@@ -179,11 +202,19 @@ def _check_mean_axis(t, J, avgcols, rows, name, res, done, axis):
                     if k in done:
                         return
                     done.add(k)
-                    res.findings.append(Finding(
-                        "numeric.table_mean", Severity.MEDIUM, f"{t.label or '表格'} 的均值列漏算了“{name(q)[-24:]}”",
-                        f"{hit}/{tot} {axis}的均值恰等于去掉该列后的结果；与完整均值相差 {min(diffs):+.2f} ~ {max(diffs):+.2f}。",
-                        location=_loc(t), benign="有意排除该列但未在表题说明。",
-                        action="修正均值，或在表题明确说明哪些列参与平均。", confidence=0.9, key=f"{t.label}|{name(J)}|omit"))
+                    res.findings.append(
+                        Finding(
+                            "numeric.table_mean",
+                            Severity.MEDIUM,
+                            f"{t.label or '表格'} 的均值列漏算了“{name(q)[-24:]}”",
+                            f"{hit}/{tot} {axis}的均值恰等于去掉该列后的结果；与完整均值相差 {min(diffs):+.2f} ~ {max(diffs):+.2f}。",
+                            location=_loc(t),
+                            benign="有意排除该列但未在表题说明。",
+                            action="修正均值，或在表题明确说明哪些列参与平均。",
+                            confidence=0.9,
+                            key=f"{t.label}|{name(J)}|omit",
+                        )
+                    )
                     return
 
 
@@ -207,12 +238,20 @@ def partition_sum(prj: Project, res: CheckResult):
                         target, good, bad = T0, ok, [s for s in sums if s not in ok]
                 if target and bad and not n:
                     n += 1
-                    res.findings.append(Finding(
-                        "numeric.partition_sum", Severity.MEDIUM, f"{t.label or '表格'} 有 {len(bad)} 行的比例之和不等于 {target:g}",
-                        f"{len(good)}/{len(sums)} 行之和为 {target:g}，例外：\n" + "\n".join(
-                            f"{lab or '(无行名)'}: {' + '.join(c.text for c in cs)} = {s:.4g}" for lab, cs, s in bad[:8]),
-                        location=_loc(t), benign="录入笔误或类别不互斥。", action="对照原始统计重新填写。", confidence=0.85,
-                        key=f"{t.label}|{a}-{b}"))
+                    res.findings.append(
+                        Finding(
+                            "numeric.partition_sum",
+                            Severity.MEDIUM,
+                            f"{t.label or '表格'} 有 {len(bad)} 行的比例之和不等于 {target:g}",
+                            f"{len(good)}/{len(sums)} 行之和为 {target:g}，例外：\n"
+                            + "\n".join(f"{lab or '(无行名)'}: {' + '.join(c.text for c in cs)} = {s:.4g}" for lab, cs, s in bad[:8]),
+                            location=_loc(t),
+                            benign="录入笔误或类别不互斥。",
+                            action="对照原始统计重新填写。",
+                            confidence=0.85,
+                            key=f"{t.label}|{a}-{b}",
+                        )
+                    )
 
 
 def _rows_flat(T):
@@ -231,7 +270,9 @@ def _informative(cs) -> int:
 @check("numeric.row_reuse", "重复行 / 固定偏移行 / 只改均值不改方差")
 def row_reuse(prj: Project, res: CheckResult):
     T = all_tables(prj)
-    R = list(_rows_flat(T))[:600]
+    R = list(_rows_flat(T))
+    res.capped(len(R), 600, "行数据")
+    R = R[:600]
     res.stats["rows"] = len(R)
     ntest = max(1, len(R) * (len(R) - 1) / 2)
     out: dict[tuple, list] = {}
@@ -239,7 +280,7 @@ def row_reuse(prj: Project, res: CheckResult):
         ta, tb = A[1], B[1]
         same = A[0] == B[0]
         if not same and ta.page == tb.page and ta.label == tb.label:
-            continue                       # 同一张表的重复抽取
+            continue  # 同一张表的重复抽取
         a, b = [c for _, c in A[4]], [c for _, c in B[4]]
         la, lb = _norm(A[3]), _norm(B[3])
         if len(a) != len(b) or len(a) < 5:
@@ -250,9 +291,9 @@ def row_reuse(prj: Project, res: CheckResult):
             if _informative(a) < 5:
                 continue
             if same and (not la or not lb):
-                continue                   # 分组表里重复列出的基线行 / 行名缺失
+                continue  # 分组表里重复列出的基线行 / 行名缺失
             if not same and (la == lb or not la or not lb or la in lb or lb in la):
-                continue                   # 同一方法在两张表重复列出，属正常；行名缺失时无法判断
+                continue  # 同一方法在两张表重复列出，属正常；行名缺失时无法判断
             out.setdefault((A[0], B[0], "same"), []).append((A, B, None))
             continue
         # 均值不同但全部 ± 相同
@@ -262,8 +303,15 @@ def row_reuse(prj: Project, res: CheckResult):
             continue
         # 逐格差为整数（末位小数全同）
         dec = [min(x.dec, y.dec) for x, y in zip(a, b)]
-        use = [i for i in range(len(a)) if dec[i] >= 1 and a[i].val not in (0, 100)
-               and a[i].text[:1] not in "+-−–" and b[i].text[:1] not in "+-−–" and (a[i].val % 1 or b[i].val % 1)]      # 两格都是 .0 说明不了什么
+        use = [
+            i
+            for i in range(len(a))
+            if dec[i] >= 1
+            and a[i].val not in (0, 100)
+            and a[i].text[:1] not in "+-−–"
+            and b[i].text[:1] not in "+-−–"
+            and (a[i].val % 1 or b[i].val % 1)
+        ]  # 两格都是 .0 说明不了什么
         if len(use) < 6 or _informative([a[i] for i in use]) < 5:
             continue
         # 小数部分本身要有区分度（全是 .0 / .5 的表没有意义）
@@ -287,37 +335,65 @@ def row_reuse(prj: Project, res: CheckResult):
         if not out[key]:
             del out[key]
     for k, v in common.items():
-        res.findings.append(Finding(
-            "numeric.row_reuse", Severity.INFO, f"同一结果行出现在 {len({x[0] for x in v})} 张表中（疑为共用基线）",
-            f"数值 {' | '.join(f'{x:g}' for x in k[:10])}；行名：" + "、".join(sorted({x[1] or '(无)' for x in v}))[:300],
-            location="、".join(sorted({_loc(T[x[0]]) for x in v}))[:200], benign="多个消融表共用同一基线。",
-            action="确认各表注明了该行是共用基线。", confidence=0.6, key="common|" + "|".join(f"{x:g}" for x in k[:6])))
+        res.findings.append(
+            Finding(
+                "numeric.row_reuse",
+                Severity.INFO,
+                f"同一结果行出现在 {len({x[0] for x in v})} 张表中（疑为共用基线）",
+                f"数值 {' | '.join(f'{x:g}' for x in k[:10])}；行名：" + "、".join(sorted({x[1] or "(无)" for x in v}))[:300],
+                location="、".join(sorted({_loc(T[x[0]]) for x in v}))[:200],
+                benign="多个消融表共用同一基线。",
+                action="确认各表注明了该行是共用基线。",
+                confidence=0.6,
+                key="common|" + "|".join(f"{x:g}" for x in k[:6]),
+            )
+        )
     for (i, j, kind), L in sorted(out.items()):
         ta, tb = T[i], T[j]
         where = _loc(ta) if i == j else f"{_loc(ta)} 与 {_loc(tb)}"
         lines = []
         for A, B, _ in L[:6]:
-            lines.append(f"「{A[3] or f'第{A[2] + 1}行'}」 {_row([c for _, c in A[4]])}\n「{B[3] or f'第{B[2] + 1}行'}」 {_row([c for _, c in B[4]])}")
+            lines.append(
+                f"「{A[3] or f'第{A[2] + 1}行'}」 {_row([c for _, c in A[4]])}\n「{B[3] or f'第{B[2] + 1}行'}」 {_row([c for _, c in B[4]])}"
+            )
         if kind == "same":
-            L_ = [x for x in L if not all(re.search(r"(?i)\bours\b|\bfull\b|default|\bbase\)", y[3] or "") for y in x[:2])]      # 完整模型/默认配置在消融表里重复列出
-            sev, title = (Severity.LOW if not L_ else Severity.HIGH if i == j and len(L_) <= 3 else Severity.MEDIUM), f"不同名称的 {len(L)} 对结果行数值完全相同"
+            L_ = [
+                x for x in L if not all(re.search(r"(?i)\bours\b|\bfull\b|default|\bbase\)", y[3] or "") for y in x[:2])
+            ]  # 完整模型/默认配置在消融表里重复列出
+            sev, title = (
+                (Severity.LOW if not L_ else Severity.HIGH if i == j and len(L_) <= 3 else Severity.MEDIUM),
+                f"不同名称的 {len(L)} 对结果行数值完全相同",
+            )
             ben = "同一配置在消融表里换了名字（例如“完整模型”=“w/ all”），或基线沿用同一次运行。需在正文注明。"
         elif kind == "std":
             sev, title = Severity.HIGH, f"{len(L)} 对行均值不同但标准差逐格相同"
             ben = "极少有自然解释；常见于复制行后只改了均值。"
         else:
-            cst = all(np.ptp([round(x[1].val - y[1].val, 6) for x, y in zip(A[4], B[4]) if min(x[1].dec, y[1].dec) >= 1]) < 1e-6 for A, B, _ in L)
+            cst = all(
+                np.ptp([round(x[1].val - y[1].val, 6) for x, y in zip(A[4], B[4]) if min(x[1].dec, y[1].dec) >= 1]) < 1e-6 for A, B, _ in L
+            )
             sev, title = Severity.HIGH, f"{len(L)} 对行之间逐格相差" + ("同一个常数" if cst else "整数（小数位相同）")
             ben = "两行本来就是由同一数据加减常数得到（例如归一化分数），需在正文说明。"
-        res.findings.append(Finding("numeric.row_reuse", sev, title, "\n---\n".join(lines), location=where, benign=ben,
-                                    action="逐行给出对应的原始日志，确认是独立运行；复用请注明。", confidence=0.85,
-                                    data={"pairs": len(L), "kind": kind}, key=f"{ta.label}|{tb.label}|{kind}"))
+        res.findings.append(
+            Finding(
+                "numeric.row_reuse",
+                sev,
+                title,
+                "\n---\n".join(lines),
+                location=where,
+                benign=ben,
+                action="逐行给出对应的原始日志，确认是独立运行；复用请注明。",
+                confidence=0.85,
+                data={"pairs": len(L), "kind": kind},
+                key=f"{ta.label}|{tb.label}|{kind}",
+            )
+        )
     # 跨表短序列抄写：≥3 个连续且有效位数≥4 的数值在不同表、不同行名下重复
     seqs: dict[tuple, list] = {}
     for ti, t, ri, lab, v in R:
         cs = [c for _, c in v]
         for q in range(len(cs) - 2):
-            tri = cs[q:q + 3]
+            tri = cs[q : q + 3]
             if all(c.dec >= 3 and abs(c.val) >= 0.1 for c in tri) and len({c.val for c in tri}) == 3:
                 seqs.setdefault(tuple(c.val for c in tri), []).append((ti, ri, lab))
     hits: dict[tuple, list] = {}
@@ -329,11 +405,19 @@ def row_reuse(prj: Project, res: CheckResult):
                 if (tt[0], tt[1], "same") not in out and not (len(labs) == 1 and labs != {""}):
                     hits.setdefault((tt[0], tt[1]), []).append(tri)
     for (i, j), tri in hits.items():
-        res.findings.append(Finding(
-            "numeric.row_reuse", Severity.MEDIUM, "两张不同的表出现相同的多位小数序列",
-            "；".join(", ".join(f"{x:g}" for x in t) for t in tri[:5]), location=f"{_loc(T[i])} 与 {_loc(T[j])}",
-            benign="两张表报告同一实验的同一指标。", action="核对两表题注描述的实验是否相同；若不同，检查是否误贴。",
-            confidence=0.7, key=f"{T[i].label}|{T[j].label}|seq"))
+        res.findings.append(
+            Finding(
+                "numeric.row_reuse",
+                Severity.MEDIUM,
+                "两张不同的表出现相同的多位小数序列",
+                "；".join(", ".join(f"{x:g}" for x in t) for t in tri[:5]),
+                location=f"{_loc(T[i])} 与 {_loc(T[j])}",
+                benign="两张表报告同一实验的同一指标。",
+                action="核对两表题注描述的实验是否相同；若不同，检查是否误贴。",
+                confidence=0.7,
+                key=f"{T[i].label}|{T[j].label}|seq",
+            )
+        )
 
 
 def _norm(s: str) -> str:
@@ -353,20 +437,33 @@ def bold_best(prj: Project, res: CheckResult):
         if len(cols) < 3:
             continue
         # 该表整体确实遵循"加粗=极值"
-        ok = [abs(b[1].val - max(x[1].val for x in c)) < 1e-9 or abs(b[1].val - min(x[1].val for x in c)) < 1e-9
-              for _, c, b in cols]
+        ok = [abs(b[1].val - max(x[1].val for x in c)) < 1e-9 or abs(b[1].val - min(x[1].val for x in c)) < 1e-9 for _, c, b in cols]
         if np.mean(ok) < 0.7:
             continue
         for (j, c, b), good in zip(cols, ok):
             if not good:
                 hi = max(c, key=lambda x: x[1].val)
                 lo = min(c, key=lambda x: x[1].val)
-                bad.append((t, f"{_loc(t)} 列“{t.colname(j)[-30:]}”: 加粗 {b[0]}={b[1].text}，但最大为 {hi[0]}={hi[1].text}、最小为 {lo[0]}={lo[1].text}"))
+                bad.append(
+                    (
+                        t,
+                        f"{_loc(t)} 列“{t.colname(j)[-30:]}”: 加粗 {b[0]}={b[1].text}，但最大为 {hi[0]}={hi[1].text}、最小为 {lo[0]}={lo[1].text}",
+                    )
+                )
     if bad:
-        res.findings.append(Finding("numeric.bold_best", Severity.LOW, f"{len(bad)} 处加粗的不是最优值",
-                                    "\n".join(b for _, b in bad[:12]), location=_loc(bad[0][0]),
-                                    benign="加粗表示组内最优、显著性或本文方法。", action="核对加粗规则并在表题说明。", confidence=0.6,
-                                    key="bold"))
+        res.findings.append(
+            Finding(
+                "numeric.bold_best",
+                Severity.LOW,
+                f"{len(bad)} 处加粗的不是最优值",
+                "\n".join(b for _, b in bad[:12]),
+                location=_loc(bad[0][0]),
+                benign="加粗表示组内最优、显著性或本文方法。",
+                action="核对加粗规则并在表题说明。",
+                confidence=0.6,
+                key="bold",
+            )
+        )
 
 
 # ------------------------------------------------------------------ 统计量
@@ -389,11 +486,13 @@ def recompute_p(kind: str, v: list[float]) -> float | None:
 
 N = r"([−-]?\d*\.?\d+)"
 P = r"\s*[,;，]?\s*(?:[^.;]{0,40}?[,;，]\s*)?[pP]\s*(=|<|>|≤|≥)\s*(\d*\.\d+(?:\s*[×x]\s*10\s*[−-]\s*\d+)?|\d+e[−-]\d+)"
-STAT = [("t", re.compile(rf"\bt\s*\(\s*{N}\s*\)\s*=\s*{N}{P}")),
-        ("F", re.compile(rf"\bF\s*\(\s*{N}\s*,\s*{N}\s*\)\s*=\s*{N}{P}")),
-        ("chi2", re.compile(rf"(?:χ2|χ²|χ\s*2|chi2)\s*\(\s*{N}\s*(?:,\s*[Nn]\s*=\s*\d+)?\s*\)\s*=\s*{N}{P}")),
-        ("r", re.compile(rf"\br\s*\(\s*{N}\s*\)\s*=\s*{N}{P}")),
-        ("z", re.compile(rf"\b[zZ]\s*=\s*{N}{P}"))]
+STAT = [
+    ("t", re.compile(rf"\bt\s*\(\s*{N}\s*\)\s*=\s*{N}{P}")),
+    ("F", re.compile(rf"\bF\s*\(\s*{N}\s*,\s*{N}\s*\)\s*=\s*{N}{P}")),
+    ("chi2", re.compile(rf"(?:χ2|χ²|χ\s*2|chi2)\s*\(\s*{N}\s*(?:,\s*[Nn]\s*=\s*\d+)?\s*\)\s*=\s*{N}{P}")),
+    ("r", re.compile(rf"\br\s*\(\s*{N}\s*\)\s*=\s*{N}{P}")),
+    ("z", re.compile(rf"\b[zZ]\s*=\s*{N}{P}")),
+]
 
 
 def _f(s: str) -> float:
@@ -420,36 +519,54 @@ def stat_recheck(prj: Project, res: CheckResult):
             dec = len(g[-1].split(".")[-1]) if "." in g[-1] and "×" not in g[-1] else 3
             # 统计量自身的舍入误差
             sdec = len(g[-3].split(".")[-1]) if "." in g[-3] else 0
-            lo = recompute_p(kind, vals[:-1] + [abs(vals[-1]) + 0.5 * 10 ** -sdec])
-            hi = recompute_p(kind, vals[:-1] + [max(abs(vals[-1]) - 0.5 * 10 ** -sdec, 0)])
-            lo, hi = (lo if lo is not None else q) - 0.5 * 10 ** -dec, (hi if hi is not None else q) + 0.5 * 10 ** -dec
-            ok = {"=": lo <= p <= hi or lo <= 2 * p <= hi or lo / 2 <= p <= hi / 2, "<": lo < p, "≤": lo <= p, ">": hi > p, "≥": hi >= p}[op]
+            lo = recompute_p(kind, vals[:-1] + [abs(vals[-1]) + 0.5 * 10**-sdec])
+            hi = recompute_p(kind, vals[:-1] + [max(abs(vals[-1]) - 0.5 * 10**-sdec, 0)])
+            lo, hi = (lo if lo is not None else q) - 0.5 * 10**-dec, (hi if hi is not None else q) + 0.5 * 10**-dec
+            ok = {"=": lo <= p <= hi or lo <= 2 * p <= hi or lo / 2 <= p <= hi / 2, "<": lo < p, "≤": lo <= p, ">": hi > p, "≥": hi >= p}[
+                op
+            ]
             if not ok:
                 flip = (q < 0.05) != (p < 0.05 or (op in "<≤" and p <= 0.05))
                 at = next((i + 1 for i, t in enumerate(prj.paper.pages) if re.sub(r"\s+", "", m.group(0)) in re.sub(r"\s+", "", t)), None)
                 bad.append((flip, f"原文「{m.group(0)}」；由统计量重算 p = {q:.4g}", m.group(0)[:60], at))
-    for flip in (True, False):                     # 同一篇里的同类问题合并成一条
+    for flip in (True, False):  # 同一篇里的同类问题合并成一条
         L = [b for b in bad if b[0] == flip]
         if L:
             pg = sorted({b[3] for b in L if b[3]})
-            res.findings.append(Finding(
-                "numeric.stat_recheck", Severity.HIGH if flip else Severity.MEDIUM, f"{len(L)} 处 p 值与检验统计量不符" + ("，且改变显著性结论" if flip else ""),
-                "\n".join(b[1] for b in L[:12]), location=", ".join(f"p.{p}" for p in pg[:6]), benign="使用了单侧检验或多重比较校正而未说明。",
-                action="重新运行统计检验并给出脚本。", confidence=0.8, key="|".join(b[2] for b in L)[:200]))
+            res.findings.append(
+                Finding(
+                    "numeric.stat_recheck",
+                    Severity.HIGH if flip else Severity.MEDIUM,
+                    f"{len(L)} 处 p 值与检验统计量不符" + ("，且改变显著性结论" if flip else ""),
+                    "\n".join(b[1] for b in L[:12]),
+                    location=", ".join(f"p.{p}" for p in pg[:6]),
+                    benign="使用了单侧检验或多重比较校正而未说明。",
+                    action="重新运行统计检验并给出脚本。",
+                    confidence=0.8,
+                    key="|".join(b[2] for b in L)[:200],
+                )
+            )
     # GRIM：整数量表/计数数据的均值粒度
     G1 = r"\b[Mm](?:ean)?\s*=\s*(?P<m>\d+\.\d{2,3})\s*[,;]\s*(?:SD|sd|s\.d\.)\s*=\s*\d*\.?\d+[^.]{0,40}?\b[nN]\s*=\s*(?P<n>\d+)\b"
     G2 = r"\b[nN]\s*=\s*(?P<n>\d+)\b[^.]{0,80}?(?:integer|Likert|rating|score|scale|questionnaire|count)[^.]{0,60}?\b[Mm](?:ean)?\s*=\s*(?P<m>\d+\.\d{2,3})"
     for m in [*re.finditer(G1, txt), *re.finditer(G2, txt)]:
         mean, k = m.group("m"), int(m.group("n"))
         dec = len(mean.split(".")[1])
-        if k < 10 ** dec / 2:
+        if k < 10**dec / 2:
             n += 1
             if not grim_ok(float(mean), k, dec):
-                res.findings.append(Finding(
-                    "numeric.stat_recheck", Severity.MEDIUM, "均值与样本量不相容（GRIM）",
-                    f"原文「{m.group(0)}」：若原始数据为整数，n={k} 时不可能得到均值 {mean}。",
-                    benign="原始数据不是整数，或有缺失值导致有效样本量不同。", action="给出该均值的原始数据与有效样本量。",
-                    confidence=0.6, key=m.group(0)[:60]))
+                res.findings.append(
+                    Finding(
+                        "numeric.stat_recheck",
+                        Severity.MEDIUM,
+                        "均值与样本量不相容（GRIM）",
+                        f"原文「{m.group(0)}」：若原始数据为整数，n={k} 时不可能得到均值 {mean}。",
+                        benign="原始数据不是整数，或有缺失值导致有效样本量不同。",
+                        action="给出该均值的原始数据与有效样本量。",
+                        confidence=0.6,
+                        key=m.group(0)[:60],
+                    )
+                )
     res.stats["statistics_rechecked"] = n
 
 
@@ -457,8 +574,11 @@ def grim_ok(mean: float, n: int, dec: int, items: int = 1) -> bool:
     k = n * items
     for c in (math.floor(mean * k), math.ceil(mean * k)):
         for v in (c / k,):
-            if abs(round(v + 1e-12, dec) - mean) < 10 ** -dec * 1e-3 or abs(math.floor(v * 10 ** dec + 0.5) / 10 ** dec - mean) < 1e-9 \
-                    or abs(v - mean) <= 0.5 * 10 ** -dec + 1e-12:
+            if (
+                abs(round(v + 1e-12, dec) - mean) < 10**-dec * 1e-3
+                or abs(math.floor(v * 10**dec + 0.5) / 10**dec - mean) < 1e-9
+                or abs(v - mean) <= 0.5 * 10**-dec + 1e-12
+            ):
                 return True
     return False
 
@@ -468,13 +588,13 @@ def abstract_trace(prj: Project, res: CheckResult):
     body = prj.paper.body_text
     flat = re.sub(r"\s+", " ", re.sub(r"-\n(?=[a-z])", "", body))
     m = re.search(r"(?i)\babstract\b", flat[:6000])
-    i = re.search(r"(?i)\b(1|I)\.?\s*introduction\b|\bintroduction\b", flat[(m.end() if m else 0):])
+    i = re.search(r"(?i)\b(1|I)\.?\s*introduction\b|\bintroduction\b", flat[(m.end() if m else 0) :])
     if not i:
         res.note = "未能定位摘要与引言边界。"
         return
     st = m.end() if m else 0
-    ab = flat[st:st + i.start()][:4000]
-    rest = flat[st + i.end():]
+    ab = flat[st : st + i.start()][:4000]
+    rest = flat[st + i.end() :]
     nums = {n for n in re.findall(r"(?<![\w.])\d+\.\d+(?![\w]*\.\d)", ab)}
     res.stats["abstract_numbers"] = len(nums)
     tabvals = {c.val for t in all_tables(prj) for _, r in t.rows for c in r if c and c.is_num}
@@ -488,16 +608,23 @@ def abstract_trace(prj: Project, res: CheckResult):
             continue
         # 差值/比值型声明
         q = ab.find(s)
-        ctx = ab[max(0, q - 80):q + 40]
-        near = ab[max(0, q - 45):q] + " " + ab[q + len(s):q + 30]
+        ctx = ab[max(0, q - 80) : q + 40]
+        near = ab[max(0, q - 45) : q] + " " + ab[q + len(s) : q + 30]
         if len(re.findall(r"[A-Za-z]{2,}", near)) < 6 or re.search(r"(?i)doi|arxiv|isbn|license|version|https?:|v\d", ctx):
-            continue                       # 首页插图里的数字、版权信息
+            continue  # 首页插图里的数字、版权信息
         miss.append((s, ctx))
     # 可能由两个表值相减/相除得到，交给 LLM / 人工；这里只提示
     if miss:
-        res.findings.append(Finding(
-            "numeric.abstract_trace", Severity.MEDIUM if len(miss) >= 2 else Severity.LOW,
-            f"摘要中有 {len(miss)} 个数字在正文和表格里找不到",
-            "\n".join(f"{s}  ← …{c}…" for s, c in miss[:10]), location="摘要",
-            benign="该数字是由表中两值计算得到的提升幅度，或以图片形式出现在正文。",
-            action="在正文给出该数字的计算方式和对应表格位置。", confidence=0.6, key="abstract"))
+        res.findings.append(
+            Finding(
+                "numeric.abstract_trace",
+                Severity.MEDIUM if len(miss) >= 2 else Severity.LOW,
+                f"摘要中有 {len(miss)} 个数字在正文和表格里找不到",
+                "\n".join(f"{s}  ← …{c}…" for s, c in miss[:10]),
+                location="摘要",
+                benign="该数字是由表中两值计算得到的提升幅度，或以图片形式出现在正文。",
+                action="在正文给出该数字的计算方式和对应表格位置。",
+                confidence=0.6,
+                key="abstract",
+            )
+        )

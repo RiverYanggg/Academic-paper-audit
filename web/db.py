@@ -1,4 +1,5 @@
 """SQLite persistence (WAL mode) for jobs, finding triage notes, and Q&A chat messages."""
+
 from __future__ import annotations
 
 import json
@@ -133,12 +134,7 @@ class DB:
                 self.c.execute("ALTER TABLE chat_messages ADD COLUMN session_id TEXT NOT NULL DEFAULT ''")
             self.c.execute("CREATE INDEX IF NOT EXISTS idx_chat_session ON chat_messages(job_id, session_id, id)")
 
-            legacy_jobs = [
-                r[0]
-                for r in self.c.execute(
-                    "SELECT DISTINCT job_id FROM chat_messages WHERE session_id=''"
-                ).fetchall()
-            ]
+            legacy_jobs = [r[0] for r in self.c.execute("SELECT DISTINCT job_id FROM chat_messages WHERE session_id=''").fetchall()]
             now = time.time()
             for jid in legacy_jobs:
                 sid = f"s_{jid[:8]}_0"
@@ -150,7 +146,7 @@ class DB:
                     "SELECT text FROM chat_messages WHERE job_id=? AND session_id='' AND role='user' ORDER BY id LIMIT 1",
                     (jid,),
                 ).fetchone()
-                raw_title = (first_user["text"].strip() if first_user and first_user["text"] else "")
+                raw_title = first_user["text"].strip() if first_user and first_user["text"] else ""
                 title = " ".join(raw_title.split())[:24] or "历史对话"
                 created = float(agg["min_ts"]) if agg and agg["min_ts"] is not None else now
                 updated = float(agg["max_ts"]) if agg and agg["max_ts"] is not None else created
@@ -399,10 +395,7 @@ class DB:
 
     def get_triage(self, job_id: str) -> dict[str, dict[str, Any]]:
         rows = self.all("SELECT fingerprint, status, note, updated FROM finding_triage WHERE job_id=?", job_id)
-        return {
-            r["fingerprint"]: {"status": r["status"], "note": r["note"], "updated": r["updated"]}
-            for r in rows
-        }
+        return {r["fingerprint"]: {"status": r["status"], "note": r["note"], "updated": r["updated"]} for r in rows}
 
     def set_triage(self, job_id: str, fingerprint: str, status: str, note: str) -> dict[str, dict[str, Any]]:
         self.run(

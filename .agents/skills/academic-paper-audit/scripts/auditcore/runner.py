@@ -1,4 +1,5 @@
 """执行检查项并汇总。"""
+
 from __future__ import annotations
 
 import time
@@ -22,21 +23,33 @@ def _no_text(prj) -> str:
 def _image_pages(prj) -> list[int]:
     c = prj.__dict__.get("_imgpages")
     if c is None:
-        c = [i + 1 for i, t in enumerate(prj.paper.pages) if len(t.strip()) < 50 and
-             any(abs((r := fitz_rect(x["bbox"])).width * r.height) > 0.7 * abs(prj.paper.doc[i].rect.width * prj.paper.doc[i].rect.height) for x in prj.paper.doc[i].get_image_info())]
+        c = [
+            i + 1
+            for i, t in enumerate(prj.paper.pages)
+            if len(t.strip()) < 50
+            and any(
+                abs((r := fitz_rect(x["bbox"])).width * r.height) > 0.7 * abs(prj.paper.doc[i].rect.width * prj.paper.doc[i].rect.height)
+                for x in prj.paper.doc[i].get_image_info()
+            )
+        ]
         prj.__dict__["_imgpages"] = c
     return c
 
 
-def run_checks(prj: Project, only: list[str] | None = None, exclude: list[str] | None = None,
-               progress=lambda *_: None, on_start=None, on_event=None) -> list[CheckResult]:
+def run_checks(
+    prj: Project, only: list[str] | None = None, exclude: list[str] | None = None, progress=lambda *_: None, on_start=None, on_event=None
+) -> list[CheckResult]:
     checks = load_all()
     bad = [o for o in (only or []) + (exclude or []) if not any(c.startswith(o) for c in checks)]
-    if bad:                     # 写错检查名不能悄悄变成"什么都没查"
+    if bad:  # 写错检查名不能悄悄变成"什么都没查"
         raise ValueError(f"没有名为 {'、'.join(bad)} 的检查；可用类别：{'、'.join(sorted({c.split('.')[0] for c in checks}))}")
-    sel = [c for c in checks.values()
-           if in_scope(c.id, prj.scope) and (not only or any(c.id.startswith(o) for o in only))
-           and not (exclude and any(c.id.startswith(o) for o in exclude))]
+    sel = [
+        c
+        for c in checks.values()
+        if in_scope(c.id, prj.scope)
+        and (not only or any(c.id.startswith(o) for o in only))
+        and not (exclude and any(c.id.startswith(o) for o in exclude))
+    ]
     if on_event is not None:
         prj.__dict__["_progress_cb"] = on_event
 
@@ -57,7 +70,10 @@ def run_checks(prj: Project, only: list[str] | None = None, exclude: list[str] |
                 raise Skip(why)
             c.func(prj, r)
             if c.id.startswith("text.") and (pg := _image_pages(prj)):
-                r.status, r.note = "partial", (r.note + "；" if r.note else "") + f"第 {'、'.join(map(str, pg[:12]))} 页是整页图片，没有可查的文字"
+                r.status, r.note = (
+                    "partial",
+                    (r.note + "；" if r.note else "") + f"第 {'、'.join(map(str, pg[:12]))} 页是整页图片，没有可查的文字",
+                )
         except Skip as e:
             r.status, r.note = "skipped", str(e)
         except Exception as e:  # 单项失败不能拖垮整体，但必须如实记录
@@ -65,7 +81,7 @@ def run_checks(prj: Project, only: list[str] | None = None, exclude: list[str] |
             r.stats["traceback"] = traceback.format_exc()[-3000:]
         r.seconds = time.time() - t
         r.findings.sort(key=lambda f: (-f.severity, -f.confidence))
-        seen: dict[str, str] = {}                     # 编号必须唯一，否则说明/放行会对不上
+        seen: dict[str, str] = {}  # 编号必须唯一，否则说明/放行会对不上
         uniq = []
         for f in r.findings:
             base, k = f.key or f.location + "|" + f.title, 1
@@ -96,9 +112,10 @@ def run_checks(prj: Project, only: list[str] | None = None, exclude: list[str] |
 def _warmup(prj: Project, remote):
     """在主线程里备好所有需要 MuPDF 的内容，供联网/LLM 线程使用。"""
     from .checks.citations import get_refs
+
     _ = prj.paper.pages, prj.paper.text, prj.paper.body_text, prj.paper.captions(), prj.paper.sha256
     if any(c.network for c in remote):
         try:
             get_refs(prj)
-        except Exception:                       # 真正的错误由对应检查项如实上报
+        except Exception:  # 真正的错误由对应检查项如实上报
             pass

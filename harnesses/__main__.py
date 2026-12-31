@@ -4,6 +4,7 @@ Usage:
   python -m harnesses probe
   python -m harnesses run --harness deepseek --pdf path/to/paper.pdf --out out/run1 [--model deepseek-flash] [--online]
 """
+
 from __future__ import annotations
 
 import argparse
@@ -19,7 +20,7 @@ def _repo_root() -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m harnesses", description="Multi-harness runner for academic-paper-audit")
+    parser = argparse.ArgumentParser(prog="preflight", description="Run an audit from the command line")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_probe = sub.add_parser("probe", help="Inspect available harnesses and configuration (secret-safe)")
@@ -52,6 +53,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "run":
+
         def _log(line: str) -> None:
             if not args.quiet:
                 print(line, file=sys.stderr, flush=True)

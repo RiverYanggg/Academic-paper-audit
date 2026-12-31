@@ -1,4 +1,4 @@
-// Safe, 100% Pure-DOM Markdown Renderer for Academic Paper Audit.
+// Safe, 100% Pure-DOM Markdown Renderer for Preflight.
 // Strictly uses document.createElement / document.createTextNode (ZERO innerHTML).
 // Supports headings, paragraphs, lists (nested ul/ol), blockquotes, GFM tables,
 // fenced code, inline bold/italic/code/strike, http/https links, clickable p.N links,

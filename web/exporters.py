@@ -1,4 +1,5 @@
 """Plain-data exports: structured JSON and Markdown. The formatted report lives in report.py."""
+
 from __future__ import annotations
 
 import json

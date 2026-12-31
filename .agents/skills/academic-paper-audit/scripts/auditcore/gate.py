@@ -2,6 +2,7 @@
 
 核心规则：没检查 ≠ 通过。必需检查未执行、报告过期、台账断链，都不会得到 PASS。
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -19,14 +20,26 @@ ST = {"error": "出错", "skipped": "未执行", "partial": "没有查全"}
 EXIT = {"PASS": 0, "BLOCK": 1, "REVIEW": 2, "INCOMPLETE": 3}
 ZH = {"PASS": "可以投稿", "BLOCK": "不得投稿", "REVIEW": "待解释 / 待放行", "INCOMPLETE": "流程未完成"}
 LEVELS = {
-    "L0": {"code": "L0", "name": "红线底线", "badge": "L0 红线", "desc": "学术不端零容忍（造假、挑种子、图片篡改、数据泄露、假文献/撤稿等），原则上必须确认“是”"},
-    "L1": {"code": "L1", "name": "投稿规范", "badge": "L1 规范", "desc": "投稿合规与一致性要求（查重、超参一致、AI 披露、署名同意等）；确不适用须写明理由"},
+    "L0": {
+        "code": "L0",
+        "name": "红线底线",
+        "badge": "L0 红线",
+        "desc": "学术不端零容忍（造假、挑种子、图片篡改、数据泄露、假文献/撤稿等），原则上必须确认“是”",
+    },
+    "L1": {
+        "code": "L1",
+        "name": "投稿规范",
+        "badge": "L1 规范",
+        "desc": "投稿合规与一致性要求（查重、超参一致、AI 披露、署名同意等）；确不适用须写明理由",
+    },
     "L2": {"code": "L2", "name": "重点加选", "badge": "L2 加选", "desc": "重点论文交叉核验（合作者抽查原始数字、组内独立复现主要结果）"},
 }
 
 
 def _builtin(scope: str = "full") -> dict:
-    return yaml.safe_load((files("auditcore") / "data" / ("checklist_pdf.yaml" if scope == "pdf" else "checklist.yaml")).read_text(encoding="utf-8"))
+    return yaml.safe_load(
+        (files("auditcore") / "data" / ("checklist_pdf.yaml" if scope == "pdf" else "checklist.yaml")).read_text(encoding="utf-8")
+    )
 
 
 def load_checklist(prj: Project) -> dict:
@@ -41,8 +54,14 @@ def policy(prj: Project) -> dict:
     """放行规则本身。写进报告，签名绑定报告，所以规则一变，报告过期、签名失效。"""
     sha = lambda o: hashlib.sha256(json.dumps(o, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]  # noqa: E731
     led = Ledger(prj)
-    return {"scope": prj.scope, "signers": signers(prj), "checklist": sha(load_checklist(prj)), "custom_checklist": str(prj.config.get("checklist") or ""),
-            "roster": sha(led.roster) if led.strict else "", "mirror": bool(led.mirror)}
+    return {
+        "scope": prj.scope,
+        "signers": signers(prj),
+        "checklist": sha(load_checklist(prj)),
+        "custom_checklist": str(prj.config.get("checklist") or ""),
+        "roster": sha(led.roster) if led.strict else "",
+        "mirror": bool(led.mirror),
+    }
 
 
 def signers(prj: Project) -> list[str]:
@@ -65,7 +84,9 @@ def checklist_floor(cl: dict, scope: str = "full") -> list[str]:
     red = [i for s in _builtin(scope)["sections"] for i in s["items"] if i["level"] == "L0"]
     bad = [i["id"] for i in red if have.get(i["id"], {}).get("text") != i["text"] or have[i["id"]].get("level") != "L0"]
     lv = [t for t in ("standard", "full") if "L0" not in cl.get("tiers", {}).get(t, {}).get("levels", [])]
-    return ([f"自定义清单缺少或改写了红线项：{'、'.join(bad)}"] if bad else []) + ([f"自定义清单的 {'、'.join(lv)} 级别没有包含红线项"] if lv else [])
+    return ([f"自定义清单缺少或改写了红线项：{'、'.join(bad)}"] if bad else []) + (
+        [f"自定义清单的 {'、'.join(lv)} 级别没有包含红线项"] if lv else []
+    )
 
 
 def items_for(cl: dict, tier: str) -> list[dict]:
@@ -78,12 +99,14 @@ def report_digest(rep: dict) -> str:
 
 
 def checklist_digest(st: dict) -> str:
-    return hashlib.sha256(json.dumps([st["tier"], st["answers"], st["ai_stages"], st["ai_note"]], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps([st["tier"], st["answers"], st["ai_stages"], st["ai_note"]], ensure_ascii=False, sort_keys=True).encode()
+    ).hexdigest()
 
 
 def evidence_sha(f: dict) -> str:
     """证据变了（例如命中了更多曲线），旧的说明与放行就不再适用。"""
-    sev = (f.get("data") or {}).get("original_severity") or f["severity"]          # AI 复核的措辞每次不同，不算证据变化
+    sev = (f.get("data") or {}).get("original_severity") or f["severity"]  # AI 复核的措辞每次不同，不算证据变化
     return hashlib.sha256(f"{sev}|{f['title']}|{f['evidence'].split(chr(10) + 'AI 复核：')[0]}".encode()).hexdigest()[:16]
 
 
@@ -91,7 +114,11 @@ def live(st: dict, checks: list[dict]) -> dict:
     """剔除针对旧证据的说明/放行；作者改写说明后，导师须重新放行。"""
     ev = {f["fingerprint"]: evidence_sha(f) for c in checks for f in c["findings"]} | {"check:" + c["check"]: check_sha(c) for c in checks}
     ex = {k: v for k, v in st["explain"].items() if v.get("evidence") == ev.get(k)}
-    wv = {k: v for k, v in st["waive"].items() if v.get("evidence") == ev.get(k) and (k.startswith("check:") or k in ex and v.get("explain") == text_sha(ex[k]["text"]))}
+    wv = {
+        k: v
+        for k, v in st["waive"].items()
+        if v.get("evidence") == ev.get(k) and (k.startswith("check:") or k in ex and v.get("explain") == text_sha(ex[k]["text"]))
+    }
     return {**st, "explain": ex, "waive": wv}
 
 
@@ -147,10 +174,21 @@ def evaluate(prj: Project, report: dict | None) -> dict:
         names = {"pdf": "论文 PDF", "tex": "LaTeX 源码", "code": "代码", "data": "数据", "logs": "日志", "manifest": "归档清单"}
         ch = [names[k] for k in names if now.get(k) != report["inputs"].get(k)]
         if ch:
-            inc.append(f"审核之后 {'、'.join(ch)} 又有改动，报告已过期，请重新运行 preflight audit（若审核时用了 --code 等参数，请改写进 preflight.yaml）")
+            inc.append(
+                f"审核之后 {'、'.join(ch)} 又有改动，报告已过期，请重新运行 preflight audit（若审核时用了 --code 等参数，请改写进 preflight.yaml）"
+            )
         if {"scope": "full", **(report.get("policy") or {})} != pol:
-            k = {"scope": "审核范围", "signers": "签名角色", "checklist": "清单内容", "custom_checklist": "清单文件", "roster": "成员名册", "mirror": "台账镜像"}
-            inc.append(f"审核之后放行规则有改动（{'、'.join(k[x] for x in k if (report.get('policy') or {}).get(x, 'full' if x == 'scope' else None) != pol[x])}），请重新运行 preflight audit 并签名")
+            k = {
+                "scope": "审核范围",
+                "signers": "签名角色",
+                "checklist": "清单内容",
+                "custom_checklist": "清单文件",
+                "roster": "成员名册",
+                "mirror": "台账镜像",
+            }
+            inc.append(
+                f"审核之后放行规则有改动（{'、'.join(k[x] for x in k if (report.get('policy') or {}).get(x, 'full' if x == 'scope' else None) != pol[x])}），请重新运行 preflight audit 并签名"
+            )
         if report_digest(report) != report.get("sha") or (st["audit"] or {}).get("report_sha") != report.get("sha"):
             inc.append("报告文件与台账登记的不一致（可能被改动），请重新运行 preflight audit")
         findings = [f for c in report["checks"] for f in c["findings"]]
@@ -179,12 +217,17 @@ def evaluate(prj: Project, report: dict | None) -> dict:
     # 勾选“是”但机器仍有未处理的底线/需解释项
     for i in items_for(cl, st["tier"]):
         if st["answers"].get(i["id"], {}).get("value") == "yes":
-            bad = [f for f in related(i, findings) if Severity[f["severity"]] >= Severity.HIGH and not (f["fingerprint"] in st["explain"] and f["fingerprint"] in st["waive"])]
+            bad = [
+                f
+                for f in related(i, findings)
+                if Severity[f["severity"]] >= Severity.HIGH and not (f["fingerprint"] in st["explain"] and f["fingerprint"] in st["waive"])
+            ]
             if bad:
                 rev.append(f"{i['id']} 勾选为“是”，但自动检查有 {len(bad)} 条相反证据（如 [{bad[0]['fingerprint']}]）")
     dig, pdf = checklist_digest(st), prj.paper.sha256
     need = pol["signers"]
     from .store import ROLES
+
     for r in need:
         s = [x for x in st["signs"] if x["role"] == r]
         ok = [x for x in s if x["pdf_sha256"] == pdf and x["checklist"] == dig and x.get("report_sha") == (report or {}).get("sha")]
@@ -195,7 +238,11 @@ def evaluate(prj: Project, report: dict | None) -> dict:
     names_ = {r: {x["actor"] for x in st["signs"] if x["role"] == r} for r in need}
     if len(need) > 1 and set.intersection(*names_.values()):
         inc.append("同一人不能同时以多个角色签名")
-    self_w = [w for w in st["waive"].values() if any(x["actor"] == w["actor"] and x["role"] == "first_author" for x in st["signs"]) or w["role"] not in ("advisor", "auditor")]
+    self_w = [
+        w
+        for w in st["waive"].values()
+        if any(x["actor"] == w["actor"] and x["role"] == "first_author" for x in st["signs"]) or w["role"] not in ("advisor", "auditor")
+    ]
     if self_w:
         inc.append("存在由第一作者本人放行的条目，须由导师或审核人放行")
     if not led.strict and prj.config.get("web"):
@@ -203,5 +250,17 @@ def evaluate(prj: Project, report: dict | None) -> dict:
     elif not led.strict:
         notes.append("未配置成员名册：签名仅凭姓名，无法防冒签（配置 roster 后启用 SSH 签名）")
     v = "BLOCK" if block else "INCOMPLETE" if inc else "REVIEW" if rev else "PASS"
-    return {"verdict": v, "verdict_zh": ZH[v], "block": block, "incomplete": inc, "review": rev, "notes": notes, "pdf_sha256": pdf, "checklist": dig,
-            "tier": st["tier"], "signers": [ROLES[r] for r in need], "roster": bool(pol["roster"]), "mirror": pol["mirror"]}
+    return {
+        "verdict": v,
+        "verdict_zh": ZH[v],
+        "block": block,
+        "incomplete": inc,
+        "review": rev,
+        "notes": notes,
+        "pdf_sha256": pdf,
+        "checklist": dig,
+        "tier": st["tier"],
+        "signers": [ROLES[r] for r in need],
+        "roster": bool(pol["roster"]),
+        "mirror": pol["mirror"],
+    }

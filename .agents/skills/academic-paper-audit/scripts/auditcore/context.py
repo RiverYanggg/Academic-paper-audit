@@ -1,4 +1,5 @@
 """审核对象：论文 PDF / LaTeX 源码 / 代码 / 数据 / 日志，以及 preflight.yaml 配置。"""
+
 from __future__ import annotations
 
 import hashlib
@@ -14,11 +15,25 @@ import yaml
 pymupdf.TOOLS.mupdf_display_errors(False)
 pymupdf.TOOLS.mupdf_display_warnings(False)
 
-SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", "env", "site-packages", ".idea",
-             ".vscode", ".ipynb_checkpoints", ".preflight", "wandb", ".mypy_cache", ".pytest_cache"}
+SKIP_DIRS = {
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    "env",
+    "site-packages",
+    ".idea",
+    ".vscode",
+    ".ipynb_checkpoints",
+    ".preflight",
+    "wandb",
+    ".mypy_cache",
+    ".pytest_cache",
+}
 
 CODE_EXT = {".py", ".ipynb", ".m", ".r", ".jl", ".sh", ".yaml", ".yml", ".json", ".toml"}
-CODE_UNREAD = {".mlx", ".nb", ".rmd", ".qmd", ".do", ".sas", ".sps"}          # 分析脚本，但本工具读不了
+CODE_UNREAD = {".mlx", ".nb", ".rmd", ".qmd", ".do", ".sas", ".sps"}  # 分析脚本，但本工具读不了
 
 
 def sha256_file(p: Path) -> str:
@@ -29,7 +44,14 @@ def sha256_file(p: Path) -> str:
     return h.hexdigest()
 
 
-def walk_files(root: Path, exts: set[str] | None = None, max_bytes: int | None = None, skip=SKIP_DIRS, skipped: list | None = None, _seen: frozenset = frozenset()):
+def walk_files(
+    root: Path,
+    exts: set[str] | None = None,
+    max_bytes: int | None = None,
+    skip=SKIP_DIRS,
+    skipped: list | None = None,
+    _seen: frozenset = frozenset(),
+):
     """确定性顺序遍历，跟随符号链接（防环）。没有交出去的文件连同原因记入 skipped，供覆盖检查如实报告。"""
     note = (lambda p, why: skipped.append((p, why))) if skipped is not None else (lambda p, why: None)
     if root.is_file():
@@ -65,7 +87,7 @@ def walk_files(root: Path, exts: set[str] | None = None, max_bytes: int | None =
 @dataclass
 class Paper:
     pdf: Path | None = None
-    tex: Path | None = None      # .tex 主文件或目录
+    tex: Path | None = None  # .tex 主文件或目录
 
     @cached_property
     def doc(self) -> pymupdf.Document | None:
@@ -96,10 +118,12 @@ class Paper:
         return "\n\f\n".join(self.pages)
 
     @property
-    def sha256(self) -> str:          # 不缓存：网页长时间开着时，论文可能已被替换
+    def sha256(self) -> str:  # 不缓存：网页长时间开着时，论文可能已被替换
         return sha256_file(self.pdf) if self.pdf else ""
 
-    _REF_HEAD = re.compile(r"(?mi)^\s*(?:\d{1,4}\s+)?(?:\d+\.?\s*)?(?:references|bibliography|literature cited|works cited|参考文献)\s*:?(?:\s+\d{1,4})?\s*$")
+    _REF_HEAD = re.compile(
+        r"(?mi)^\s*(?:\d{1,4}\s+)?(?:\d+\.?\s*)?(?:references|bibliography|literature cited|works cited|参考文献)\s*:?(?:\s+\d{1,4})?\s*$"
+    )
 
     @cached_property
     def ref_page(self) -> int:
@@ -147,7 +171,9 @@ class Paper:
                             used.add(q)
                             return exp(q, depth + 1)
                 return m.group(0)
+
             return re.sub(r"(?<!\\)\\(?:input|include|subfile)\s*\{([^{}]+)\}", sub, re.sub(r"(?<!\\)%[^\n]*", "%", T[p]))
+
         roots = [p for p, t in T.items() if "\\documentclass" in t] or list(T)
         out = {p: exp(p) for p in roots}
         return out | {p: t for p, t in T.items() if p not in used and p not in out}
@@ -179,8 +205,7 @@ class Paper:
                     m = pat.match(line + " ")
                     if m and (li == 0 or len(line) > 25):
                         kind = "Table" if m.group(1).lower().startswith(("tab", "表")) else "Figure"
-                        out.append({"page": i, "kind": kind, "num": m.group(2),
-                                    "text": " ".join(lines[li:]).strip()[:1200], "bbox": b[:4]})
+                        out.append({"page": i, "kind": kind, "num": m.group(2), "text": " ".join(lines[li:]).strip()[:1200], "bbox": b[:4]})
                         break
         return out
 
@@ -223,14 +248,14 @@ class Project:
     data: list[Path] = field(default_factory=list)
     logs: list[Path] = field(default_factory=list)
     offline: bool = False
-    llm: str = "none"                                     # none | claude | codex | openai:<model> | auto
+    llm: str = "none"  # none | claude | codex | openai:<model> | auto
     llm_model: str = ""
     workdir: Path = Path(".preflight")
     config: dict[str, Any] = field(default_factory=dict)
-    scope: str = "full"                                   # full | pdf（只审 PDF，代码与数据由作者在清单中确认）
+    scope: str = "full"  # full | pdf（只审 PDF，代码与数据由作者在清单中确认）
 
     @classmethod
-    def load(cls, path: Path, **overrides) -> "Project":
+    def load(cls, path: Path, **overrides) -> Project:
         """path 可以是 PDF、包含 preflight.yaml 的目录，或 yaml 文件本身。"""
         path = Path(path).expanduser().resolve()
         cfg: dict[str, Any] = {}
@@ -243,13 +268,13 @@ class Project:
             cfg = yaml.safe_load(y.read_text()) or {}
         elif path.suffix in {".yaml", ".yml"}:
             cfg = yaml.safe_load(path.read_text()) or {}
-            if path.name != "preflight.yaml":              # 另起的配置文件用独立台账，不能借用正式配置下的签名
+            if path.name != "preflight.yaml":  # 另起的配置文件用独立台账，不能借用正式配置下的签名
                 cfg.setdefault("workdir", str(root / f".preflight-{path.stem}"))
         elif path.suffix.lower() == ".pdf":
             y = root / "preflight.yaml"
             c0 = (yaml.safe_load(y.read_text()) or {}) if y.exists() else {}
             if c0.get("pdf") and (root / str(c0["pdf"])).resolve() == path:
-                cfg = c0                                   # 目录里已有正式配置：按它来，不能绕过
+                cfg = c0  # 目录里已有正式配置：按它来，不能绕过
             else:
                 cfg = {"pdf": str(path)} | ({"workdir": str(root / f".preflight-{path.stem}")} if y.exists() else {})
         else:
@@ -277,7 +302,15 @@ class Project:
         wd = cfg.get("workdir")
         if cfg.get("scope", "full") not in ("full", "pdf"):
             raise ValueError("scope 只能是 full 或 pdf")
-        return cls(paper=paper, code=rp(cfg.get("code")), data=rps(cfg.get("data")), logs=rps(cfg.get("logs")),
-                   offline=bool(cfg.get("offline", False)),
-                   llm=str(cfg.get("llm", "none")), llm_model=str(cfg.get("llm_model", "") or ""),
-                   workdir=Path(wd).expanduser() if wd else root / ".preflight", config=cfg, scope=str(cfg.get("scope", "full")))
+        return cls(
+            paper=paper,
+            code=rp(cfg.get("code")),
+            data=rps(cfg.get("data")),
+            logs=rps(cfg.get("logs")),
+            offline=bool(cfg.get("offline", False)),
+            llm=str(cfg.get("llm", "none")),
+            llm_model=str(cfg.get("llm_model", "") or ""),
+            workdir=Path(wd).expanduser() if wd else root / ".preflight",
+            config=cfg,
+            scope=str(cfg.get("scope", "full")),
+        )

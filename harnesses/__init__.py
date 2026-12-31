@@ -1,4 +1,5 @@
 """Multi-harness adapters for running the academic-paper-audit skill across CLI agents."""
+
 from .adapters import (
     DEEPSEEK_ANTHROPIC_BASE,
     DEEPSEEK_MODELS,

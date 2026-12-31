@@ -1,4 +1,5 @@
-"""Backend API, DB, worker, locator, exporter, and security tests for Academic Paper Audit Web Studio."""
+"""Backend API, DB, worker, locator, exporter, and security tests."""
+
 from __future__ import annotations
 
 import json
@@ -341,7 +342,16 @@ def test_structured_calculations_preserved_in_workspace_and_exports(client: Test
         "status": "ok",
         "calculations": [
             {"target": "Table 1", "page": 1, "status": "consistent", "kind": "sum", "detail": "10+20=30 一致"},
-            {"target": "Table 2", "page": 2, "status": "mismatch", "kind": "delta", "printed": "5.0", "computed": "6.0", "diff": "1.0", "detail": "差值不符"},
+            {
+                "target": "Table 2",
+                "page": 2,
+                "status": "mismatch",
+                "kind": "delta",
+                "printed": "5.0",
+                "computed": "6.0",
+                "diff": "1.0",
+                "detail": "差值不符",
+            },
             {"target": "Table 3", "page": 3, "status": "uncertain", "detail": "缺原始分布"},
         ],
     }
@@ -359,11 +369,11 @@ def test_structured_calculations_preserved_in_workspace_and_exports(client: Test
     assert "[存疑] Table 3" in md
     html_text = client.get(f"/api/jobs/{jid}/export?format=html").text
     assert "AI 复算不符：Table 2" in html_text
-    assert "<h4>Table 3</h4>" in html_text                 # its own level, 待核实, next to the others
+    assert "<h3>Table 3</h3>" in html_text  # its own level, 待核实, next to the others
     counts = ws["job"]["counts"]
     still_open = len(ws["findings"]) + len(ws["verify_items"])
     assert counts["verify"] == len(ws["verify_items"]) == 1 and sum(counts["open"].values()) == still_open
-    assert f'<ul class="res"><li><b>{still_open}</b>' in html_text
+    assert f'class="verdict">{still_open} 处待处理' in html_text
 
 
 def test_retired_checks_filtered_from_legacy_saved_reports(client: TestClient):
@@ -382,9 +392,36 @@ def test_retired_checks_filtered_from_legacy_saved_reports(client: TestClient):
         "offline": True,
         "sha": "legacysha",
         "checks": [
-            {"check": "text.placeholder", "name": "正文占位", "status": "ok", "note": "", "required": True, "seconds": 0.1, "stats": {}, "findings": []},
-            {"check": "figure.gallery", "name": "历史图库", "status": "partial", "note": "retired", "required": False, "seconds": 0.0, "stats": {}, "findings": []},
-            {"check": "text.overlap", "name": "历史文本重叠", "status": "skipped", "note": "retired", "required": False, "seconds": 0.0, "stats": {}, "findings": []},
+            {
+                "check": "text.placeholder",
+                "name": "正文占位",
+                "status": "ok",
+                "note": "",
+                "required": True,
+                "seconds": 0.1,
+                "stats": {},
+                "findings": [],
+            },
+            {
+                "check": "figure.gallery",
+                "name": "历史图库",
+                "status": "partial",
+                "note": "retired",
+                "required": False,
+                "seconds": 0.0,
+                "stats": {},
+                "findings": [],
+            },
+            {
+                "check": "text.overlap",
+                "name": "历史文本重叠",
+                "status": "skipped",
+                "note": "retired",
+                "required": False,
+                "seconds": 0.0,
+                "stats": {},
+                "findings": [],
+            },
         ],
     }
     legacy_progress = {
@@ -487,14 +524,28 @@ def test_chat_multi_session_lifecycle_and_legacy_migration(tmp_path: Path, monke
     jdir = data_dir / "jobs" / jid
     jdir.mkdir(parents=True)
     (jdir / "report.json").write_text(
-        json.dumps({"version": "1.0.0-skill", "created": "2026-01-01", "pdf": "sample.pdf", "title": "Legacy Paper", "inputs": {"pdf": "abc"}, "llm": "none", "offline": True, "sha": "sha1", "checks": []}),
+        json.dumps(
+            {
+                "version": "1.0.0-skill",
+                "created": "2026-01-01",
+                "pdf": "sample.pdf",
+                "title": "Legacy Paper",
+                "inputs": {"pdf": "abc"},
+                "llm": "none",
+                "offline": True,
+                "sha": "sha1",
+                "checks": [],
+            }
+        ),
         encoding="utf-8",
     )
 
     class _DummyProc:
         pid = 999999
+
         def poll(self):
             return None
+
         def terminate(self):
             pass
 
@@ -552,4 +603,3 @@ def test_chat_multi_session_lifecycle_and_legacy_migration(tmp_path: Path, monke
         assert d_del["session_id"] == legacy_sid
         assert len(d_del["sessions"]) == 1
         assert len(d_del["messages"]) == 2
-

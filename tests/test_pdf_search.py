@@ -1,4 +1,5 @@
 """PDF full-text search used by the viewer's ⌘F / Ctrl+F bar (the viewer shows page images)."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -14,8 +15,11 @@ SAMPLE_PDF = REPO_ROOT / "tests" / "sample.pdf"
 def test_search_returns_normalized_rects_and_snippets(tmp_path: Path):
     app = create_app(data_dir=tmp_path / "web_data", repo_root=REPO_ROOT, workers=1, start_worker_loop=False)
     with TestClient(app) as tc:
-        r = tc.post("/api/jobs", files={"file": ("sample.pdf", SAMPLE_PDF.read_bytes(), "application/pdf")},
-                    data={"mode": "program_only", "online": "0"})
+        r = tc.post(
+            "/api/jobs",
+            files={"file": ("sample.pdf", SAMPLE_PDF.read_bytes(), "application/pdf")},
+            data={"mode": "program_only", "online": "0"},
+        )
         jid = r.json()["id"]
         d = tc.get(f"/api/jobs/{jid}/search", params={"q": "patients"}).json()
         assert len(d["hits"]) >= 3 and not d["truncated"]

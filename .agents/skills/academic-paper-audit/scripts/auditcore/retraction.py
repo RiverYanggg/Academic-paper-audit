@@ -1,4 +1,5 @@
 """Retraction Watch（Crossref 公开数据）本地索引：按 DOI / 标题查撤稿状态。"""
+
 from __future__ import annotations
 
 import csv
@@ -15,14 +16,20 @@ URL = "https://gitlab.com/crossref/retraction-watch-data/-/raw/main/retraction_w
 
 def build(csv_path: Path, out: Path = DB) -> int:
     n = 0
-    csv.field_size_limit(10 ** 9)
+    csv.field_size_limit(10**9)
     with open(csv_path, encoding="utf-8", errors="replace", newline="") as f, gzip.open(out, "wt", encoding="utf-8", compresslevel=9) as g:
         for r in csv.DictReader(f):
             doi = (r["OriginalPaperDOI"] or "").strip().lower()
             doi = "" if doi in {"unavailable", "n/a"} else doi
             reason = ";".join(x.strip("+ ") for x in (r["Reason"] or "").split(";") if x.strip())[:160]
-            row = [doi, norm(r["Title"])[:200], (r["RetractionDate"] or "").split(" ")[0], r["RetractionNature"], reason,
-                   (r["RetractionDOI"] or "").strip().lower()]
+            row = [
+                doi,
+                norm(r["Title"])[:200],
+                (r["RetractionDate"] or "").split(" ")[0],
+                r["RetractionNature"],
+                reason,
+                (r["RetractionDOI"] or "").strip().lower(),
+            ]
             g.write("\t".join(c.replace("\t", " ").replace("\n", " ") for c in row) + "\n")
             n += 1
     return n
@@ -32,6 +39,7 @@ def update(out: Path = DB) -> int:
     import tempfile
 
     import requests
+
     with tempfile.NamedTemporaryFile(suffix=".csv") as tmp:
         with requests.get(URL, stream=True, timeout=120) as r:
             r.raise_for_status()
@@ -76,6 +84,7 @@ def lookup(doi: str = "", title: str = "") -> dict | None:
     def key(r):
         m, d, y = (r["date"].split("/") + ["0", "0", "0"])[:3]
         return int(y or 0), int(m or 0), int(d or 0)
+
     recs = sorted(recs, key=key)
     if recs[-1]["nature"] == "Reinstatement":
         return None

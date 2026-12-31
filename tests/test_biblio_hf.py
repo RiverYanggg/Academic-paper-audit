@@ -1,4 +1,5 @@
 """Tests for Hugging Face citation verification, retry/circuit-breaker events, and live progress."""
+
 from __future__ import annotations
 
 import json
@@ -6,7 +7,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import requests
-
 from auditcore.biblio import Biblio, Http, Rec, SourceDown, hf_clean_title
 from auditcore.checks.citations import _verify, _verify_finding
 from auditcore.refs import _strip_margin_line_numbers, parse_ref
@@ -30,9 +30,11 @@ def test_hf_model_card_parsed_and_verified(tmp_path: Path):
         url="https://huggingface.co/nvidia/GR00T-N1.7-3B",
         names=["nvidia"],
     )
-    with patch.object(bib, "dblp", side_effect=SourceDown("DBLP")), \
-            patch.object(bib, "huggingface", return_value=[hf_rec]), \
-            patch.object(bib, "crossref", return_value=[]):
+    with (
+        patch.object(bib, "dblp", side_effect=SourceDown("DBLP")),
+        patch.object(bib, "huggingface", return_value=[hf_rec]),
+        patch.object(bib, "crossref", return_value=[]),
+    ):
         out = _verify(r, bib, {}, set())
 
     assert out["verdict"] == "ok"
@@ -47,12 +49,14 @@ def test_hf_url_lookup_and_papers_parsing(tmp_path: Path):
 
     def fake_get(url: str, params=None, **kwargs):
         if url == "https://huggingface.co/api/models/nvidia/GR00T-N1.7-3B":
-            return 200, json.dumps({
-                "id": "nvidia/GR00T-N1.7-3B",
-                "author": "nvidia",
-                "tags": ["robotics", "arxiv:2503.14734"],
-                "createdAt": "2026-02-25T00:00:00.000Z",
-            })
+            return 200, json.dumps(
+                {
+                    "id": "nvidia/GR00T-N1.7-3B",
+                    "author": "nvidia",
+                    "tags": ["robotics", "arxiv:2503.14734"],
+                    "createdAt": "2026-02-25T00:00:00.000Z",
+                }
+            )
         if url == "https://huggingface.co/api/models":
             return 200, "[]"
         if url == "https://huggingface.co/api/datasets":
@@ -83,15 +87,17 @@ def test_http_emits_retry_and_trips_on_quota_or_failures(tmp_path: Path):
     with patch.object(h.sess, "get", return_value=Resp(429, '{"error":"Rate limit exceeded","message":"Insufficient budget"}')):
         try:
             h.get("https://api.openalex.org/works", {"filter": "x"})
-            assert False, "expected SourceDown"
+            raise AssertionError("expected SourceDown")
         except SourceDown:
             pass
     assert any(e["kind"] == "source_down" and e["host"] == "api.openalex.org" for e in events)
 
     # 2. Connection timeout emits retry events and trips after _FAIL_TRIP consecutive failures
     events.clear()
-    with patch("auditcore.biblio.time.sleep", return_value=None), \
-            patch.object(h.sess, "get", side_effect=requests.ConnectTimeout("timed out")):
+    with (
+        patch("auditcore.biblio.time.sleep", return_value=None),
+        patch.object(h.sess, "get", side_effect=requests.ConnectTimeout("timed out")),
+    ):
         for _ in range(4):
             try:
                 h.get("https://api.crossref.org/works", {"query": str(_)}, tries=2)
@@ -103,7 +109,7 @@ def test_http_emits_retry_and_trips_on_quota_or_failures(tmp_path: Path):
     with patch.object(h.sess, "get", side_effect=AssertionError("should be circuit-broken")):
         try:
             h.get("https://api.crossref.org/works", {"query": "after"})
-            assert False, "expected SourceDown"
+            raise AssertionError("expected SourceDown")
         except SourceDown:
             pass
 
@@ -147,5 +153,3 @@ def test_strip_center_gutter_line_numbers_and_tex_surnames():
     assert "yagmurlu" in r.authors
     assert "erdincyagmurlu" not in r.authors
     assert "ruhle" in r.authors
-
-

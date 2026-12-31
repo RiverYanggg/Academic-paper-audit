@@ -3,6 +3,7 @@
 python anchors.py lines paper.pdf paper_lines.txt     导出带行编号的全文（论文自带行号已剔除）
 python anchors.py check paper.pdf review.json         核对 review.json 里的 anchors，逐条列出不合格的原因
 """
+
 import json
 import sys
 from pathlib import Path
@@ -20,7 +21,13 @@ def check(ix, review):
             continue
         A = x.get("anchors") or []
         if not A:
-            bad.append({"issue": i, "title": str(x.get("title"))[:60], "problem": "没有 anchors；若确实没有对应原文（例如缺少某项声明）可以保持为空"})
+            bad.append(
+                {
+                    "issue": i,
+                    "title": str(x.get("title"))[:60],
+                    "problem": "没有 anchors；若确实没有对应原文（例如缺少某项声明）可以保持为空",
+                }
+            )
         for j, a in enumerate(A):
             total += 1
             row = {"issue": i, "anchor": j, "title": str(x.get("title"))[:60]}
@@ -39,7 +46,11 @@ def check(ix, review):
                 row["found_at"] = sorted({T.lines[T.chars[a][1]].id for a, _ in h.spans})
             elif h.conf != "exact":
                 got = T.text(h.spans)
-                row["problem"] = "数字、正负号或比较符号与原文不一致" if _signature(got) != _signature(quote) else "quote 与原文不完全一致，或在这些行里出现多次，请多引几个字"
+                row["problem"] = (
+                    "数字、正负号或比较符号与原文不一致"
+                    if _signature(got) != _signature(quote)
+                    else "quote 与原文不完全一致，或在这些行里出现多次，请多引几个字"
+                )
                 row["source"] = got[:300]
             elif focus and raw(focus) not in raw(quote) and norm(focus) not in norm(quote):
                 row["problem"] = "focus 不是 quote 的一部分"

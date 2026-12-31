@@ -1,4 +1,5 @@
 """Configuration, path resolution, secret-safe environment checks, and benchmark discovery."""
+
 from __future__ import annotations
 
 import json
@@ -16,8 +17,16 @@ SKILL_SCRIPTS = SKILL_DIR / "scripts"
 DEFAULT_DATA_DIR = REPO_ROOT / ".local" / "web_data"
 MAX_PDF_BYTES = 80 << 20  # 80 MB
 MAX_PDF_PAGES = 300
-DEFAULT_DAILY_FULL_QUOTA = max(0, int(os.environ.get("PAPER_AUDIT_DAILY_FULL_QUOTA") or "10"))
-MAX_USER_ACTIVE_JOBS = max(0, int(os.environ.get("PAPER_AUDIT_MAX_USER_ACTIVE") or "2"))
+
+
+def default_daily_quota() -> int:
+    """Full checks per member in 24 hours, for new accounts; 0 means no limit."""
+    return max(0, int(os.environ.get("PAPER_AUDIT_DAILY_FULL_QUOTA") or "10"))
+
+
+def max_user_active_jobs() -> int:
+    """Unfinished checks a member can have at once; 0 means no limit."""
+    return max(0, int(os.environ.get("PAPER_AUDIT_MAX_USER_ACTIVE") or "2"))
 
 
 def auth_enabled_from_env() -> bool:
@@ -34,6 +43,7 @@ def enabled_harnesses_from_env() -> frozenset[str] | None:
         return None
     items.add("program_only")
     return frozenset(items)
+
 
 # Ensure skill scripts (auditcore, decisions, etc.) are importable when needed.
 if str(SKILL_SCRIPTS) not in sys.path:
@@ -136,7 +146,7 @@ def dblp_status() -> tuple[bool, str]:
 
         return bool(dblp_local.available()), str(dblp_local.DEFAULT)
     except Exception:
-        home = Path(os.environ.get("PAPER_AUDIT_HOME") or (Path.home() / ".cache" / "academic-paper-audit"))
+        home = Path(os.environ.get("PAPER_AUDIT_HOME") or "~/.cache/academic-paper-audit").expanduser()
         p = home / "dblp.sqlite"
         return p.is_file() and p.stat().st_size > 0, str(p)
 

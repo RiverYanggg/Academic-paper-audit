@@ -1,4 +1,5 @@
 """表格抽取：优先 LaTeX 源码（精确），否则从 PDF 版面重建。统一成 Table 模型。"""
+
 from __future__ import annotations
 
 import re
@@ -16,10 +17,10 @@ NUMRE = re.compile(r"[−\-–+]?\d+(?:,\d{3})*(?:\.\d+)?")
 class Cell:
     text: str
     val: float | None = None
-    dec: int = 0                  # 小数位数
-    err: float | None = None      # ± 后的值
+    dec: int = 0  # 小数位数
+    err: float | None = None  # ± 后的值
     bold: bool = False
-    x: float = 0.0                # 右边界（PDF）
+    x: float = 0.0  # 右边界（PDF）
     pct: bool = False
 
     @property
@@ -30,8 +31,8 @@ class Cell:
 @dataclass
 class Table:
     page: int
-    label: str                               # "Table 3"
-    header: list[list[str]] = field(default_factory=list)   # 每列的表头文字（由上到下）
+    label: str  # "Table 3"
+    header: list[list[str]] = field(default_factory=list)  # 每列的表头文字（由上到下）
     rows: list[tuple[str, list[Cell | None]]] = field(default_factory=list)
     source: str = "pdf"
     caption: str = ""
@@ -52,10 +53,10 @@ def parse_cell(s: str, bold=False, x=0.0) -> Cell:
     m = re.match(r"^\(?([+-]?\d+(?:,\d{3})*(?:\.\d+)?|[+-]?\.\d+)\s*%?\)?", t)
     if not m:
         return c
-    rest = t[m.end():].strip()
+    rest = t[m.end() :].strip()
     e = re.match(r"^(?:±|\\pm|\+/-|\()\s*([+-]?\d*\.?\d+)\)?\s*%?$", rest)
     if rest and not e and not re.fullmatch(r"\(?[+-]?\d*\.?\d+\)?%?", rest):
-        return c                                  # "3B"、"7x" 之类不是纯数字
+        return c  # "3B"、"7x" 之类不是纯数字
     num = m.group(1).replace(",", "")
     c.val = float(num)
     c.dec = len(num.split(".")[1]) if "." in num else 0
@@ -127,7 +128,7 @@ def tables_from_pdf(paper) -> list[Table]:
     out: list[Table] = []
     for i, page in enumerate(paper.doc):
         if not any(c["page"] == i and c["kind"] == "Table" for c in paper.captions()):
-            pass    # 跨页/缺标题的表也尝试解析
+            pass  # 跨页/缺标题的表也尝试解析
         W = page.rect.width
         full = _lines(page)
         # 双栏：分别处理左右两栏与整页
@@ -168,8 +169,7 @@ def _segment(paper, pno, rows) -> list[Table]:
             j += 1
             if flags[j]:
                 last = j
-        body = rows[i:last + 1]
-        if sum(flags[i:last + 1]) >= 2:
+        if sum(flags[i : last + 1]) >= 2:
             t = _build(paper, pno, rows, i, last)
             if t:
                 out.append(t)
@@ -180,7 +180,7 @@ def _segment(paper, pno, rows) -> list[Table]:
 def _build(paper, pno, rows, a, b) -> Table | None:
     # 列聚类：用数字单元的中心
     cent = []
-    for _, cs in rows[a:b + 1]:
+    for _, cs in rows[a : b + 1]:
         for c in cs:
             if parse_cell(c[4]).is_num:
                 cent.append(((c[0] + c[2]) / 2, c[0], c[2]))
@@ -238,9 +238,9 @@ def _build(paper, pno, rows, a, b) -> Table | None:
             # 跨列表头
             span = [j for j, g in enumerate(cols) if min(c[2], g[1]) - max(c[0], g[0]) > 0]
             j = col_of(c)
-            for q in (span or ([j] if j is not None else [])):
+            for q in span or ([j] if j is not None else []):
                 t.header[q].append(c[4])
-    for _, cs in rows[a:b + 1]:
+    for _, cs in rows[a : b + 1]:
         line: list[Cell | None] = [None] * len(cols)
         label = []
         for c in cs:
@@ -264,8 +264,11 @@ def _build(paper, pno, rows, a, b) -> Table | None:
 def _strip_tex(s: str) -> tuple[str, bool]:
     bold = bool(re.search(r"\\(textbf|bf|mathbf|bm|best|boldsymbol)\b", s))
     s = re.sub(r"(?<!\\)%.*", "", s)
-    s = re.sub(r"\\(cite[tp]?|ref|label|footnote|vspace|hspace|cellcolor|rowcolor|color|textcolor)(\[[^\]]*\])*\{[^{}]*\}(\{([^{}]*)\})?",
-               lambda m: m.group(4) or "" if m.group(1) == "textcolor" else "", s)
+    s = re.sub(
+        r"\\(cite[tp]?|ref|label|footnote|vspace|hspace|cellcolor|rowcolor|color|textcolor)(\[[^\]]*\])*\{[^{}]*\}(\{([^{}]*)\})?",
+        lambda m: m.group(4) or "" if m.group(1) == "textcolor" else "",
+        s,
+    )
     s = re.sub(r"\\pm", "±", s)
     for _ in range(6):
         n = re.sub(r"\\[a-zA-Z]+\*?(\[[^\]]*\])?\{([^{}]*)\}", r"\2", s)
@@ -302,7 +305,11 @@ def tables_from_tex(tex_files) -> list[Table]:
 def _tex_tabular(body: str) -> Table | None:
     # 去列格式
     body = re.sub(r"^\s*(\[[^\]]*\])?(\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}){1,2}", "", body, count=1)
-    body = re.sub(r"\\(toprule|midrule|bottomrule|hline|addlinespace(\[[^\]]*\])?|specialrule(\{[^}]*\}){3}|c(mid)?rule(\([^)]*\))?\{[^}]*\}|cline\{[^}]*\}|centering|small|footnotesize)", "", body)
+    body = re.sub(
+        r"\\(toprule|midrule|bottomrule|hline|addlinespace(\[[^\]]*\])?|specialrule(\{[^}]*\}){3}|c(mid)?rule(\([^)]*\))?\{[^}]*\}|cline\{[^}]*\}|centering|small|footnotesize)",
+        "",
+        body,
+    )
     grid = []
     for line in re.split(r"\\\\(?:\[[^\]]*\])?", body):
         if not line.strip():
@@ -340,9 +347,9 @@ def tex_numbers(prj) -> set[str]:
     out = set()
     for f in walk_files(root, {".tex", ".csv", ".dat", ".tsv", ".txt", ".pgf", ".tikz"}, 20 << 20):
         t = f.read_text(errors="replace")
-        for v in (re.sub(r"[{}$~]", " ", t), re.sub(r"[{}$]|\\[a-zA-Z]+", "", t)):       # 宏参数各自独立 / 一个数被宏拆开
+        for v in (re.sub(r"[{}$~]", " ", t), re.sub(r"[{}$]|\\[a-zA-Z]+", "", t)):  # 宏参数各自独立 / 一个数被宏拆开
             out |= {x.lstrip("0") for x in re.findall(r"\d*\.\d+", v)}
-    for f in walk_files(root, {".pdf"}, 20 << 20):                                        # 表格以 PDF 图片形式插入
+    for f in walk_files(root, {".pdf"}, 20 << 20):  # 表格以 PDF 图片形式插入
         try:
             with pymupdf.open(f) as d:
                 if len(d) <= 2:
@@ -361,7 +368,7 @@ def pdf_not_in_tex(prj) -> list[tuple[Table, list[tuple[str, str, str]], int]]:
         for t in tables_from_pdf(prj.paper):
             cells = [(lab, t.colname(j), x) for lab, cs in t.rows for j, x in enumerate(cs) if x and x.is_num and x.dec]
             named = [c for c in cells if re.search(r"[^\W\d_]{2}", c[0])]
-            if len(named) < 0.5 * len(cells):                  # 多半是图的坐标刻度
+            if len(named) < 0.5 * len(cells):  # 多半是图的坐标刻度
                 continue
             cells = named
             if t.label.startswith("Table") and cells and len(cells) > len(best.get((t.page, t.label), (0, []))[1]):
@@ -379,7 +386,7 @@ def all_tables(prj) -> list[Table]:
         cache = tables_from_tex(prj.paper.tex_inlined) if prj.paper.tex else []
         if not cache:
             cache = tables_from_pdf(prj.paper)
-        elif prj.paper.doc:                      # 投出去的是 PDF：源码里对不上的 PDF 表格同样要查
+        elif prj.paper.doc:  # 投出去的是 PDF：源码里对不上的 PDF 表格同样要查
             cache = cache + [t for t, miss, n in pdf_not_in_tex(prj) if len(miss) > 0.1 * n]
         prj.__dict__["_tables"] = cache
     return cache

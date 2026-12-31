@@ -2,6 +2,7 @@
 
 每个事件含前一事件的哈希，改动历史会断链；配置了 roster（组内成员与 SSH 公钥）时，签名与放行必须带有效 SSH 签名。
 """
+
 from __future__ import annotations
 
 import getpass
@@ -18,7 +19,7 @@ import yaml
 
 try:
     import fcntl
-except ImportError:            # Windows
+except ImportError:  # Windows
     fcntl = None
 
 from .context import CODE_EXT, CODE_UNREAD, Project, sha256_file, walk_files
@@ -66,8 +67,13 @@ def tree_digest(root: Path | None, exts: set[str] | None = None) -> str:
 
 def input_digests(prj: Project) -> dict[str, str]:
     d = {"pdf": prj.paper.sha256}
-    tex = prj.paper.tex and (prj.paper.tex if prj.paper.tex.is_dir() else prj.paper.tex.parent)      # 检查读的是整个源码目录
-    for k, roots, ex in (("tex", [tex], None), ("code", [prj.code], CODE_EXT | CODE_UNREAD), ("data", prj.data, None), ("logs", prj.logs, None)):
+    tex = prj.paper.tex and (prj.paper.tex if prj.paper.tex.is_dir() else prj.paper.tex.parent)  # 检查读的是整个源码目录
+    for k, roots, ex in (
+        ("tex", [tex], None),
+        ("code", [prj.code], CODE_EXT | CODE_UNREAD),
+        ("data", prj.data, None),
+        ("logs", prj.logs, None),
+    ):
         r = [tree_digest(x, ex) for x in roots if x]
         if r:
             d[k] = hashlib.sha256("|".join(r).encode()).hexdigest()
@@ -98,7 +104,9 @@ class Ledger:
 
     @staticmethod
     def _hash(e: dict) -> str:
-        return hashlib.sha256(json.dumps({k: v for k, v in e.items() if k not in ("hash", "sig")}, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        return hashlib.sha256(
+            json.dumps({k: v for k, v in e.items() if k not in ("hash", "sig")}, ensure_ascii=False, sort_keys=True).encode()
+        ).hexdigest()
 
     @staticmethod
     def _id(ev: list[dict]) -> str:
@@ -117,20 +125,32 @@ class Ledger:
             yield
 
     def append(self, type_: str, data: dict, actor: str = "", role: str = "system", ssh_key: str | None = None) -> dict:
-        with self._lock():                       # 命令行与网页可能同时写
+        with self._lock():  # 命令行与网页可能同时写
             return self._append(type_, data, actor, role, ssh_key)
 
     def _append(self, type_: str, data: dict, actor: str = "", role: str = "system", ssh_key: str | None = None) -> dict:
         ev = self.events()
-        e = {"seq": len(ev), "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "type": type_, "actor": actor or getpass.getuser(), "role": role, "data": data,
-             "prev": ev[-1]["hash"] if ev else ""}
+        e = {
+            "seq": len(ev),
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "type": type_,
+            "actor": actor or getpass.getuser(),
+            "role": role,
+            "data": data,
+            "prev": ev[-1]["hash"] if ev else "",
+        }
         if self.mirror:
             e["mirrored"] = True
             if ev and any(x.get("mirrored") for x in ev) and not self._mirror_file(ev):
                 raise RuntimeError(f"组内镜像 {self.mirror} 中找不到本项目的台账，请先恢复镜像目录")
         e["hash"] = self._hash(e)
         if ssh_key:
-            r = subprocess.run(["ssh-keygen", "-Y", "sign", "-f", os.path.expanduser(ssh_key), "-n", "preflight"], input=e["hash"], capture_output=True, text=True)
+            r = subprocess.run(
+                ["ssh-keygen", "-Y", "sign", "-f", os.path.expanduser(ssh_key), "-n", "preflight"],
+                input=e["hash"],
+                capture_output=True,
+                text=True,
+            )
             if r.returncode:
                 raise RuntimeError(f"SSH 签名失败：{r.stderr.strip()}")
             e["sig"] = r.stdout
@@ -173,20 +193,38 @@ class Ledger:
         """严格模式下校验 SSH 签名与角色；未配置名册时只能信任填写的姓名。"""
         if not self.strict:
             return True
-        m = next((x for x in self.roster if x["name"] == e["actor"] and e["role"] in ([x["role"]] if isinstance(x["role"], str) else x["role"])), None)
+        m = next(
+            (x for x in self.roster if x["name"] == e["actor"] and e["role"] in ([x["role"]] if isinstance(x["role"], str) else x["role"])),
+            None,
+        )
         if not m or not e.get("sig"):
             return False
         with tempfile.TemporaryDirectory() as td:
             t = Path(td)
             (t / "allowed").write_text(f"member {' '.join(m['key'].split()[:2])}\n")
             (t / "sig").write_text(e["sig"])
-            r = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(t / "allowed"), "-I", "member", "-n", "preflight", "-s", str(t / "sig")],
-                               input=e["hash"], capture_output=True, text=True)
+            r = subprocess.run(
+                ["ssh-keygen", "-Y", "verify", "-f", str(t / "allowed"), "-I", "member", "-n", "preflight", "-s", str(t / "sig")],
+                input=e["hash"],
+                capture_output=True,
+                text=True,
+            )
         return r.returncode == 0
 
     # ---------------------------------------------------------------- 由事件折叠出的当前状态
     def state(self) -> dict:
-        s = {"tier": "standard", "answers": {}, "ai_stages": [], "ai_note": "", "explain": {}, "waive": {}, "signs": [], "audit": None, "archives": [], "had_roster": False}
+        s = {
+            "tier": "standard",
+            "answers": {},
+            "ai_stages": [],
+            "ai_note": "",
+            "explain": {},
+            "waive": {},
+            "signs": [],
+            "audit": None,
+            "archives": [],
+            "had_roster": False,
+        }
         for e in self.events():
             d, t = e["data"], e["type"]
             s["had_roster"] |= bool(e.get("sig"))
@@ -228,7 +266,21 @@ def write_manifest(prj: Project, roots: list[Path], readonly: bool) -> tuple[Pat
             fs[rel_key(prj, f)] = {"sha256": sha256_file(f), "size": f.stat().st_size}
             if readonly:
                 f.chmod(f.stat().st_mode & ~0o222)
-    out.write_text(json.dumps(jsonable({"created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "readonly": readonly, "files": fs}), ensure_ascii=False, indent=1), encoding="utf-8")
-    Ledger(prj).append("archive", jsonable({"manifest": sha256_file(out), "files": len(fs), "changed": sorted(k for k in old if k in fs and fs[k]["sha256"] != old[k]["sha256"])[:200],
-                                            "removed": sorted(k for k in old if k not in fs)[:200]}))
+    out.write_text(
+        json.dumps(
+            jsonable({"created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "readonly": readonly, "files": fs}), ensure_ascii=False, indent=1
+        ),
+        encoding="utf-8",
+    )
+    Ledger(prj).append(
+        "archive",
+        jsonable(
+            {
+                "manifest": sha256_file(out),
+                "files": len(fs),
+                "changed": sorted(k for k in old if k in fs and fs[k]["sha256"] != old[k]["sha256"])[:200],
+                "removed": sorted(k for k in old if k not in fs)[:200],
+            }
+        ),
+    )
     return out, len(fs)

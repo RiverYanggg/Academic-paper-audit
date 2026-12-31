@@ -1,6 +1,7 @@
 """Stable keys for cards that are not report findings (AI recalculations, unverified references).
 
 The API builds the cards and the worker computes their PDF positions; both must derive the same fingerprint."""
+
 from __future__ import annotations
 
 import hashlib
@@ -33,8 +34,13 @@ def positionable_cards(report: dict[str, Any], signals: dict[str, Any] | None) -
                 if not isinstance(c, dict) or str(c.get("status") or "").lower() not in ("mismatch", "uncertain"):
                     continue
                 page, printed = _calc_page(c), str(c.get("printed") or "").strip()
-                f = {"check": "logic.agent", "title": str(c.get("target") or ""), "location": (f"p.{page} " if page else "") + str(c.get("target") or ""),
-                     "evidence": f"原文「{printed}」" if printed and "「" not in printed else printed, "data": {"source": "agent", "anchors": c.get("anchors") or None}}
+                f = {
+                    "check": "logic.agent",
+                    "title": str(c.get("target") or ""),
+                    "location": (f"p.{page} " if page else "") + str(c.get("target") or ""),
+                    "evidence": f"原文「{printed}」" if printed and "「" not in printed else printed,
+                    "data": {"source": "agent", "anchors": c.get("anchors") or None},
+                }
                 out += [(_vfp(_calc_key(c), "c"), f), (_vfp(_calc_key(c)), f)]
         elif chk.get("check") == "citation.verify":
             for kind, key in (("unverified", "unverified_refs"), ("id", "id_unchecked_refs")):
@@ -42,8 +48,17 @@ def positionable_cards(report: dict[str, Any], signals: dict[str, Any] | None) -
                     if isinstance(r, dict):
                         raw = str(r.get("raw") or "").strip()
                         label = str(r.get("label") or (f"[{r['idx']}]" if r.get("idx") is not None else "")).strip()
-                        out.append((_vfp(ref_key(kind, label, raw)), {"check": "citation.verify", "title": "", "evidence": raw,
-                                                                      "location": str(r.get("location") or f"参考文献 {label}")}))
-    for chk in (signals or {}).get("checks") or []:            # alerts the AI review left out are still listed
+                        out.append(
+                            (
+                                _vfp(ref_key(kind, label, raw)),
+                                {
+                                    "check": "citation.verify",
+                                    "title": "",
+                                    "evidence": raw,
+                                    "location": str(r.get("location") or f"参考文献 {label}"),
+                                },
+                            )
+                        )
+    for chk in (signals or {}).get("checks") or []:  # alerts the AI review left out are still listed
         out += [(f["fingerprint"], f) for f in chk.get("findings") or [] if f.get("fingerprint")]
     return out

@@ -166,7 +166,7 @@ export function loginView(onAuthed) {
 
       set(card,
         h('div.auth-head',
-          h('h1', '论文核查'),
+          h('h1', 'Preflight'),
           h('p.sub', '初始化管理员账号')),
         form);
       setTimeout(() => uIn.focus(), 0);
@@ -214,8 +214,8 @@ export function loginView(onAuthed) {
 
       set(card,
         h('div.auth-head',
-          h('h1', '论文核查'),
-          h('p.sub', 'Academic Paper Audit')),
+          h('h1', 'Preflight'),
+          h('p.sub', '论文核查')),
         tabs,
         form);
       setTimeout(() => uIn.focus(), 0);
@@ -265,7 +265,7 @@ export function loginView(onAuthed) {
 
     set(card,
       h('div.auth-head',
-        h('h1', '论文核查'),
+        h('h1', 'Preflight'),
         h('p.sub', '使用课题组邀请码注册')),
       tabs,
       form);

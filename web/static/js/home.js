@@ -58,7 +58,7 @@ export async function homeView() {
 
   render(
     userMenu && h('header.home-top', userMenu.el),
-    h('main.home', h('h1', '论文核查'), composer, hist));
+    h('main.home', h('h1', 'Preflight'), composer, hist));
 
   const current = () => engines.find(x => x.id === engine);
 

@@ -1,0 +1,64 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "preflight"
+description = "Check a whole research paper before you submit it: 21 PDF checks plus an AI read-through, every finding linked to its source text."
+readme = "README.md"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE"]
+requires-python = ">=3.11,<3.13"
+dynamic = ["version"]
+keywords = ["research-integrity", "peer-review", "pdf", "citation-verification", "agent-skills"]
+dependencies = [
+  # Checks. Keep in step with .agents/skills/academic-paper-audit/requirements.txt, which serves the standalone skill.
+  "numpy>=1.26",
+  "opencv-python-headless",
+  "openpyxl",
+  "pillow",
+  "pymupdf>=1.24",
+  "pyyaml",
+  "rapidfuzz",
+  "rapidocr-onnxruntime",
+  "requests",
+  "scipy>=1.11",
+  # Web app
+  "fastapi>=0.115",
+  "python-multipart>=0.0.9",
+  "uvicorn[standard]>=0.30",
+]
+
+[project.urls]
+Repository = "https://github.com/RiverYanggg/Preflight"
+Issues = "https://github.com/RiverYanggg/Preflight/issues"
+
+[project.scripts]
+preflight = "web.cli:main"
+
+[dependency-groups]
+dev = ["httpx>=0.27", "jsonschema", "pytest>=8", "pytest-xdist", "ruff"]
+
+[tool.setuptools]
+packages = ["harnesses", "web"]
+
+[tool.setuptools.dynamic]
+version = { attr = "web.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", ".agents/skills/academic-paper-audit/scripts"]
+
+[tool.ruff]
+line-length = 140
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]
+# Short loop names, lambdas and closures inside loops are used on purpose in the numeric code.
+ignore = ["B007", "B008", "B023", "B905", "E731", "E741"]
+
+[tool.ruff.lint.per-file-ignores]
+"benchmark/tools/*.py" = ["E402", "F403", "F405"]
+".agents/**/scripts/*.py" = ["E402"]
+"tests/*.py" = ["E402"]

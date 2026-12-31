@@ -4,6 +4,7 @@
 - 换行、断词、连字、空格不影响匹配；跨栏、跨页的句子在 buf 里是连续的；
 - 坐标统一换算到显示方向（含旋转页），取值为占页宽/页高的比例。
 """
+
 from __future__ import annotations
 
 import re
@@ -14,7 +15,7 @@ from collections import Counter, defaultdict
 import pymupdf
 
 _DASH = dict.fromkeys(map(ord, "‐‑‒–—―−﹣－"), "-") | {0xAD: None}
-_QUOTE = {ord(a): b for a, b in zip("“”„‟«»‘’‚‛′`´", '""""""\'\'\'\'\'\'\'')}
+_QUOTE = {ord(a): b for a, b in zip("“”„‟«»‘’‚‛′`´", "\"\"\"\"\"\"'''''''")}
 _INT = re.compile(r"\d{1,5}")
 
 
@@ -36,7 +37,7 @@ def _line_numbers(words: list[tuple]) -> tuple[set[int], list[tuple[float, float
     bands = []
     if len(ints) < 5 or len(body) < 30:
         return drop, bands
-    for edge in (0, 2):                                    # 左对齐或右对齐
+    for edge in (0, 2):  # 左对齐或右对齐
         cols = defaultdict(list)
         for i in ints:
             cols[round(words[i][edge] / 6)].append(i)
@@ -44,10 +45,10 @@ def _line_numbers(words: list[tuple]) -> tuple[set[int], list[tuple[float, float
             c = sorted(set(cols[k] + cols.get(k + 1, [])), key=lambda i: words[i][1])
             v = [int(words[i][4]) for i in c]
             step, hits = Counter(b - a for a, b in zip(v, v[1:])).most_common(1)[0] if len(v) > 1 else (0, 0)
-            if step not in (1, 2, 5, 10) or len(c) < (8 if step == 1 else 5) or hits < .8 * (len(v) - 1):
+            if step not in (1, 2, 5, 10) or len(c) < (8 if step == 1 else 5) or hits < 0.8 * (len(v) - 1):
                 continue
             x0, x1 = min(words[i][0] for i in c), max(words[i][2] for i in c)
-            if min(sum(w[0] < x1 for w in body), sum(w[2] > x0 for w in body)) <= .03 * len(body):
+            if min(sum(w[0] < x1 for w in body), sum(w[2] > x0 for w in body)) <= 0.03 * len(body):
                 drop |= set(c)
                 bands.append((x0, x1))
     return drop, bands
@@ -62,11 +63,11 @@ class Line:
 
 class TextMap:
     def __init__(self, doc: pymupdf.Document):
-        self.chars: list[tuple] = []        # (page, line, x0, y0, x1, y1, c)
-        self.skip: set[int] = set()         # 行号字符
+        self.chars: list[tuple] = []  # (page, line, x0, y0, x1, y1, c)
+        self.skip: set[int] = set()  # 行号字符
         self.lines: list[Line] = []
         self.page_rect, self.matrix = [], []
-        self.page_words: list[list[tuple]] = []           # (x0, y0, x1, y1, text, a, b)，a/b 为字符区间
+        self.page_words: list[list[tuple]] = []  # (x0, y0, x1, y1, text, a, b)，a/b 为字符区间
         for pno, page in enumerate(doc):
             self.page_rect.append(page.rect)
             self.matrix.append(page.rotation_matrix)
@@ -91,8 +92,17 @@ class TextMap:
                         while j < b and not self.chars[j][6].isspace():
                             j += 1
                         q = self.chars[i:j]
-                        words.append((min(c[2] for c in q), min(c[3] for c in q), max(c[4] for c in q), max(c[5] for c in q),
-                                      "".join(c[6] for c in q), i, j))
+                        words.append(
+                            (
+                                min(c[2] for c in q),
+                                min(c[3] for c in q),
+                                max(c[4] for c in q),
+                                max(c[5] for c in q),
+                                "".join(c[6] for c in q),
+                                i,
+                                j,
+                            )
+                        )
                         i = j
             self.page_words.append(words)
         self._mark_line_numbers()
@@ -103,7 +113,7 @@ class TextMap:
         found = [_line_numbers(w) for w in self.page_words]
         n = sum(bool(d) for d, _ in found)
         self.line_number_pages = 0
-        if not n or n < .5 * len(found):                   # 只在个别页出现的多半是算法步骤或坐标刻度
+        if not n or n < 0.5 * len(found):  # 只在个别页出现的多半是算法步骤或坐标刻度
             return
         self.line_number_pages = n
         bands = sorted({(round(a), round(b)) for _, bs in found for a, b in bs})
@@ -148,7 +158,7 @@ class TextMap:
             for n, (c, i) in enumerate(zip(self.rbuf, self.rown)):
                 j = self.rown[n + 1] if n + 1 < len(self.rown) else i
                 if c == "-" and self.chars[j][1] != self.chars[i][1] and self.chars[j][6].islower() and n and self.rbuf[n - 1].isalpha():
-                    continue                               # 行尾断词
+                    continue  # 行尾断词
                 for d in c.lower():
                     t.append(d)
                     o.append(i)
@@ -175,7 +185,7 @@ class TextMap:
         if not 0 <= j < len(self.chars) or self.chars[j][1] != self.chars[i][1] or j in self.skip:
             return False
         c, d = self.chars[i][6], self.chars[j][6]
-        if c.isdigit() and d in ".,":                      # 小数点或千分位
+        if c.isdigit() and d in ".,":  # 小数点或千分位
             k = j + step
             return 0 <= k < len(self.chars) and self.chars[k][1] == self.chars[i][1] and self.chars[k][6].isdigit()
         if c.isdigit():
@@ -203,7 +213,10 @@ class TextMap:
     def rel(self, page: int, box) -> list[float]:
         r = self.page_rect[page]
         q = pymupdf.Rect(box) * self.matrix[page]
-        return [round(min(1, max(0, v)), 4) for v in ((q.x0 - r.x0) / r.width, (q.y0 - r.y0) / r.height, (q.x1 - r.x0) / r.width, (q.y1 - r.y0) / r.height)]
+        return [
+            round(min(1, max(0, v)), 4)
+            for v in ((q.x0 - r.x0) / r.width, (q.y0 - r.y0) / r.height, (q.x1 - r.x0) / r.width, (q.y1 - r.y0) / r.height)
+        ]
 
     def rects(self, spans: list[tuple[int, int]]) -> list[tuple[int, list[list[float]]]]:
         """[(page, rects)]，每个视觉行一条；同一行内相邻的合并，隔得远的（表格单元格）分开。"""
@@ -220,7 +233,7 @@ class TextMap:
             out = pages.setdefault(p, [])
             m = out[-1] if out else None
             h = q[3] - q[1]
-            if m and min(m[3], q[3]) - max(m[1], q[1]) > .5 * min(h, m[3] - m[1]) and -h < q[0] - m[2] < 1.2 * h:
+            if m and min(m[3], q[3]) - max(m[1], q[1]) > 0.5 * min(h, m[3] - m[1]) and -h < q[0] - m[2] < 1.2 * h:
                 m[0], m[1], m[2], m[3] = min(m[0], q[0]), min(m[1], q[1]), max(m[2], q[2]), max(m[3], q[3])
             else:
                 out.append(q)

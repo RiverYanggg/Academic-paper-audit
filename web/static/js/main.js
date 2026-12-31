@@ -20,7 +20,7 @@ async function route() {
   const mine = ++turn;
   cleanup?.();
   cleanup = null;
-  document.title = '论文核查';
+  document.title = 'Preflight · 论文核查';
   const [head, id] = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   try {
     const st = await loadAuth();

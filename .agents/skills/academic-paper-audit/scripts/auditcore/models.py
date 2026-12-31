@@ -6,6 +6,7 @@
 * 每条 Finding 必须带可复核的证据，以及常见的无辜解释（benign）。
 * 检查项没跑、跑挂、缺材料，都必须显式记录，绝不能等同于"通过"。
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -21,7 +22,7 @@ def jsonable(o):
     if isinstance(o, (list, tuple, set)):
         return [jsonable(v) for v in o]
     if isinstance(o, str):
-        return o.encode("utf-8", "replace").decode()          # 非 UTF-8 文件名带来的代理字符
+        return o.encode("utf-8", "replace").decode()  # 非 UTF-8 文件名带来的代理字符
     if hasattr(o, "item") and getattr(o, "ndim", 0) == 0:
         return o.item()
     if hasattr(o, "tolist"):
@@ -30,11 +31,11 @@ def jsonable(o):
 
 
 class Severity(IntEnum):
-    INFO = 0      # 仅提示
-    LOW = 1       # 建议修改
-    MEDIUM = 2    # 应当核对
-    HIGH = 3      # 必须书面解释，经导师/审核人确认后才能放行
-    BLOCKER = 4   # 底线问题：不修复不得投稿
+    INFO = 0  # 仅提示
+    LOW = 1  # 建议修改
+    MEDIUM = 2  # 应当核对
+    HIGH = 3  # 必须书面解释，经导师/审核人确认后才能放行
+    BLOCKER = 4  # 底线问题：不修复不得投稿
 
     @property
     def zh(self) -> str:
@@ -55,17 +56,17 @@ CATEGORIES = {
 
 @dataclass
 class Finding:
-    check: str                 # 检查项 id，如 "randomness.prng_curve"
+    check: str  # 检查项 id，如 "randomness.prng_curve"
     severity: Severity
-    title: str                 # 一句话结论
-    evidence: str              # 可复核的证据（数字、原文、匹配对象）
-    location: str = ""         # "p.9 Figure 4" / "train.py:120"
-    benign: str = ""           # 可能的无辜解释
-    action: str = ""           # 作者需要做什么
-    confidence: float = 0.8    # 0~1，检测器对"现象存在"的把握，不是对"造假"的把握
-    repro: str = ""            # 可直接运行的复现代码 / 命令
+    title: str  # 一句话结论
+    evidence: str  # 可复核的证据（数字、原文、匹配对象）
+    location: str = ""  # "p.9 Figure 4" / "train.py:120"
+    benign: str = ""  # 可能的无辜解释
+    action: str = ""  # 作者需要做什么
+    confidence: float = 0.8  # 0~1，检测器对"现象存在"的把握，不是对"造假"的把握
+    repro: str = ""  # 可直接运行的复现代码 / 命令
     data: dict[str, Any] = field(default_factory=dict)
-    key: str = ""              # 稳定标识（用于跨次运行匹配作者说明）
+    key: str = ""  # 稳定标识（用于跨次运行匹配作者说明）
 
     @property
     def category(self) -> str:
@@ -89,16 +90,27 @@ class Finding:
 class CheckResult:
     check: str
     name: str
-    status: str                          # ok | partial（有输入没读到）| skipped | error
+    status: str  # ok | partial（有输入没读到）| skipped | error
     findings: list[Finding] = field(default_factory=list)
-    note: str = ""                       # 跳过原因 / 错误信息 / 覆盖范围
+    note: str = ""  # 跳过原因 / 错误信息 / 覆盖范围
     seconds: float = 0.0
     stats: dict[str, Any] = field(default_factory=dict)
-    required: bool = False               # 该项未执行时，是否阻止放行
+    required: bool = False  # 该项未执行时，是否阻止放行
+
+    def capped(self, total: int, limit: int, what: str) -> None:
+        """数量超出上限时如实记录：没查全的检查不能显示为通过。"""
+        if total > limit:
+            self.status = "partial"
+            self.note += ("；" if self.note else "") + f"共 {total} {what}，只检查了 {limit} {what[0]}"
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "check": self.check, "name": self.name, "status": self.status, "note": self.note,
-            "seconds": round(self.seconds, 2), "stats": jsonable(self.stats), "required": self.required,
+            "check": self.check,
+            "name": self.name,
+            "status": self.status,
+            "note": self.note,
+            "seconds": round(self.seconds, 2),
+            "stats": jsonable(self.stats),
+            "required": self.required,
             "findings": [f.to_dict() for f in self.findings],
         }

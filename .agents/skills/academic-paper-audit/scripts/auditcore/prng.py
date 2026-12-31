@@ -8,6 +8,7 @@
 为什么 p 值可信：零假设下 y 与随机流无关，流的分布完全已知，因此对任意固定的 y，t·x 的方差可以由
 流的自相关与 y 的自相关精确算出（见 `_dof`），不依赖 y 本身服从什么分布。
 """
+
 from __future__ import annotations
 
 import math
@@ -18,11 +19,64 @@ import numpy as np
 import scipy.fft as sfft
 from scipy import signal, special, stats
 
-COMMON_SEEDS = sorted(set(list(range(0, 129)) + [
-    200, 222, 233, 256, 300, 314, 333, 400, 404, 420, 444, 500, 512, 555, 600, 666, 700, 777, 800, 888, 900, 908,
-    999, 1000, 1024, 1111, 1234, 1337, 2000, 2048, 2222, 3407, 4096, 4242, 5489, 8888, 9999, 10000, 12345, 31337,
-    42424, 54321, 65535, 100000, 114514, 123456, 654321, 1234567, 12345678, 123456789,
-] + list(range(2010, 2031))))
+COMMON_SEEDS = sorted(
+    set(
+        list(range(0, 129))
+        + [
+            200,
+            222,
+            233,
+            256,
+            300,
+            314,
+            333,
+            400,
+            404,
+            420,
+            444,
+            500,
+            512,
+            555,
+            600,
+            666,
+            700,
+            777,
+            800,
+            888,
+            900,
+            908,
+            999,
+            1000,
+            1024,
+            1111,
+            1234,
+            1337,
+            2000,
+            2048,
+            2222,
+            3407,
+            4096,
+            4242,
+            5489,
+            8888,
+            9999,
+            10000,
+            12345,
+            31337,
+            42424,
+            54321,
+            65535,
+            100000,
+            114514,
+            123456,
+            654321,
+            1234567,
+            12345678,
+            123456789,
+        ]
+        + list(range(2010, 2031))
+    )
+)
 BROAD_SEEDS = sorted(set(range(0, 1025)) - set(COMMON_SEEDS))
 
 
@@ -69,6 +123,7 @@ def _torch_randn(seed: int, n: int) -> np.ndarray:
 
 def _py(seed: int, n: int, dist: str) -> np.ndarray:
     import random
+
     r = random.Random(seed)
     if dist == "uniform":
         return np.array([r.random() for _ in range(n)])
@@ -80,7 +135,7 @@ def stream(gen: str, dist: str, seed: int, n: int) -> np.ndarray:
     if gen == "legacy":
         rs = np.random.RandomState(seed)
         x = rs.standard_normal(n) if dist == "normal" else rs.random_sample(n)
-    elif gen == "legacy+1":       # 先消耗过奇数个 rand() 之后的 randn 流
+    elif gen == "legacy+1":  # 先消耗过奇数个 rand() 之后的 randn 流
         rs = np.random.RandomState(seed)
         rs.random_sample(1)
         x = rs.standard_normal(n)
@@ -104,7 +159,10 @@ def code_for(gen: str, dist: str, seed: int, n: int, offset: int, stride: int = 
     sl = f"[{offset}:{total}{':' + str(stride) if stride > 1 else ''}]"
     fn = {
         ("legacy", "normal"): f"np.random.seed({seed}); z = np.random.randn({total}){sl}",
-        ("legacy", "uniform"): f"np.random.seed({seed}); z = np.random.rand({total}){sl}   # 与 MATLAB rng({0 if seed == 5489 else seed}); rand 相同",
+        (
+            "legacy",
+            "uniform",
+        ): f"np.random.seed({seed}); z = np.random.rand({total}){sl}   # 与 MATLAB rng({0 if seed == 5489 else seed}); rand 相同",
         ("legacy+1", "normal"): f"np.random.seed({seed}); np.random.rand(1); z = np.random.randn({total}){sl}",
         ("pcg64", "normal"): f"z = np.random.default_rng({seed}).standard_normal({total}){sl}",
         ("pcg64", "uniform"): f"z = np.random.default_rng({seed}).random({total}){sl}",
@@ -135,9 +193,19 @@ def _gauss(s):
 FILTERS = {
     "id": lambda x: x,
     "cumsum": lambda x: np.cumsum(x, axis=-1),
-    "MA3": _ma(3), "MA5": _ma(5), "MA7": _ma(7), "MA9": _ma(9), "MA10": _ma(10), "MA15": _ma(15),
-    "EMA0.5": _ema(0.5), "EMA0.7": _ema(0.7), "EMA0.8": _ema(0.8), "EMA0.9": _ema(0.9),
-    "gauss1": _gauss(1), "gauss2": _gauss(2), "gauss3": _gauss(3),
+    "MA3": _ma(3),
+    "MA5": _ma(5),
+    "MA7": _ma(7),
+    "MA9": _ma(9),
+    "MA10": _ma(10),
+    "MA15": _ma(15),
+    "EMA0.5": _ema(0.5),
+    "EMA0.7": _ema(0.7),
+    "EMA0.8": _ema(0.8),
+    "EMA0.9": _ema(0.9),
+    "gauss1": _gauss(1),
+    "gauss2": _gauss(2),
+    "gauss3": _gauss(3),
 }
 
 
@@ -148,10 +216,10 @@ def d2(x: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------- 模板
 @dataclass
 class Template:
-    ref: object              # 调用者自带的标识
-    t: np.ndarray            # 零均值模板
-    start: int               # 模板首点在原序列中的下标
-    mode: str                # "hp"：二阶差分空间； "raw"：原值空间
+    ref: object  # 调用者自带的标识
+    t: np.ndarray  # 零均值模板
+    start: int  # 模板首点在原序列中的下标
+    mode: str  # "hp"：二阶差分空间； "raw"：原值空间
     dists: tuple = ("normal", "uniform")
     label: str = ""
 
@@ -163,18 +231,24 @@ class Hit:
     dist: str
     seed: int
     filt: str
-    offset: int              # 序列第 0 点对应的随机流下标（可为负，表示滤波器延迟）
+    offset: int  # 序列第 0 点对应的随机流下标（可为负，表示滤波器延迟）
     stride: int
     r: float
     n: int
-    logp: float              # log10(Bonferroni 校正后的 p)
+    logp: float  # log10(Bonferroni 校正后的 p)
     mode: str
     label: str = ""
 
     @property
     def desc(self) -> str:
-        g = {"legacy": "np.random.seed", "legacy+1": "np.random.seed", "pcg64": "np.random.default_rng",
-             "python": "random.seed", "torch": "torch.manual_seed", "R": "R set.seed"}[self.gen]
+        g = {
+            "legacy": "np.random.seed",
+            "legacy+1": "np.random.seed",
+            "pcg64": "np.random.default_rng",
+            "python": "random.seed",
+            "torch": "torch.manual_seed",
+            "R": "R set.seed",
+        }[self.gen]
         f = "" if self.filt == "id" else f"，经 {self.filt} 平滑"
         return f"{g}({self.seed}) 的{'正态' if self.dist == 'normal' else '均匀'}流{f}"
 
@@ -188,7 +262,7 @@ def hp_templates(y: np.ndarray, ref, win: int = 256) -> list[Template]:
         return out
     starts = [0] if n <= win else sorted({0, n - win} | ({(n - win) // 2} if n > 2.5 * win else set()))
     for s in starts:
-        t = d2(y[s:s + win])
+        t = d2(y[s : s + win])
         sd = t.std()
         if not np.isfinite(sd) or sd < 1e-9:
             continue
@@ -198,7 +272,7 @@ def hp_templates(y: np.ndarray, ref, win: int = 256) -> list[Template]:
         out.append(Template(ref, t - t.mean(), s, "hp", label="d2"))
         if len(t) >= 40:
             k = 15
-            loc = np.sqrt(signal.fftconvolve(np.pad(t ** 2, k // 2, mode="reflect"), np.ones(k) / k, mode="valid").clip(1e-18))
+            loc = np.sqrt(signal.fftconvolve(np.pad(t**2, k // 2, mode="reflect"), np.ones(k) / k, mode="valid").clip(1e-18))
             u = t / np.maximum(loc, 0.05 * np.median(loc) + 1e-12)
             out.append(Template(ref, u - u.mean(), s, "hp", label="d2-norm"))
     return out
@@ -230,7 +304,7 @@ def raw_templates(v: np.ndarray, ref, win: int = 256, sub: int = 40, label="") -
 # ---------------------------------------------------------------- 搜索
 def _autocorr(x: np.ndarray, k: int) -> np.ndarray:
     x = x - x.mean()
-    c = np.array([np.dot(x[:len(x) - i], x[i:]) if i < len(x) else 0.0 for i in range(k)])
+    c = np.array([np.dot(x[: len(x) - i], x[i:]) if i < len(x) else 0.0 for i in range(k)])
     return c / c[0]
 
 
@@ -262,7 +336,7 @@ def _logp(r: np.ndarray, dof: float) -> np.ndarray:
 
 @dataclass
 class _Bank:
-    specs: list            # (gen, dist, seed, stride, phase)
+    specs: list  # (gen, dist, seed, stride, phase)
     length: int
     filts: tuple
     mode: str
@@ -278,26 +352,33 @@ def default_banks(mode: str, length: int = 8192, seeds=None, deep: bool = False)
         b.append(_Bank(core, length if seeds else 2048, tuple(f for f in FILTERS if f != "id"), mode))
         b.append(_Bank(uni, length, ("id",), mode))
         few = [k for k in s if k <= 100 or k in (123, 1234, 2023, 2024, 2025, 2026, 2027, 3407, 12345)]
-        b.append(_Bank([(g, d, k, 1, 0) for g in ("python", "torch", "R") for d in ("normal", "uniform") for k in few],
-                       2048, ("id",), mode))
+        b.append(
+            _Bank([(g, d, k, 1, 0) for g in ("python", "torch", "R") for d in ("normal", "uniform") for k in few], 2048, ("id",), mode)
+        )
         if not seeds:
             b.append(_Bank([(g, "normal", k, 1, 0) for g in ("legacy", "pcg64") for k in BROAD_SEEDS], 2048, ("id",), mode))
     else:
-        core = [(g, d, k, st, ph) for g in ("legacy", "pcg64") for d in ("normal", "uniform") for k in s
-                for st, ph in ((1, 0), (2, 0), (2, 1))]
+        core = [
+            (g, d, k, st, ph) for g in ("legacy", "pcg64") for d in ("normal", "uniform") for k in s for st, ph in ((1, 0), (2, 0), (2, 1))
+        ]
         core += [("legacy+1", "normal", k, 1, 0) for k in s]
         b.append(_Bank(core, length, ("id",), mode))
         few = [k for k in s if k <= 100 or k in (123, 1234, 2023, 2024, 2025, 2026, 2027, 3407, 12345)]
-        b.append(_Bank([(g, d, k, 1, 0) for g in ("python", "torch", "R") for d in ("normal", "uniform") for k in few],
-                       2048, ("id",), mode))
+        b.append(
+            _Bank([(g, d, k, 1, 0) for g in ("python", "torch", "R") for d in ("normal", "uniform") for k in few], 2048, ("id",), mode)
+        )
         if not seeds:
-            b.append(_Bank([(g, d, k, 1, 0) for g in ("legacy", "pcg64") for d in ("normal", "uniform")
-                            for k in BROAD_SEEDS], 2048, ("id",), mode))
+            b.append(
+                _Bank(
+                    [(g, d, k, 1, 0) for g in ("legacy", "pcg64") for d in ("normal", "uniform") for k in BROAD_SEEDS], 2048, ("id",), mode
+                )
+            )
     return b
 
 
-def search(templates: list[Template], *, alpha_log10: float = -5.0, banks=None, workers: int = -1,
-           chunk: int = 384, length: int = 8192) -> list[Hit]:
+def search(
+    templates: list[Template], *, alpha_log10: float = -5.0, banks=None, workers: int = -1, chunk: int = 384, length: int = 8192
+) -> list[Hit]:
     """返回每个 ref 的最佳命中（已做多重比较校正）。"""
     if not templates:
         return []
@@ -317,8 +398,8 @@ def search(templates: list[Template], *, alpha_log10: float = -5.0, banks=None, 
 
     for bank in all_banks:
         for c0 in range(0, len(bank.specs), chunk):
-            specs = bank.specs[c0:c0 + chunk]
-            S = np.stack([stream(g, d, k, bank.length * st)[ph::st][:bank.length] for g, d, k, st, ph in specs])
+            specs = bank.specs[c0 : c0 + chunk]
+            S = np.stack([stream(g, d, k, bank.length * st)[ph::st][: bank.length] for g, d, k, st, ph in specs])
             is_norm = np.array([s[1] == "normal" for s in specs])
             for fname in bank.filts:
                 X = FILTERS[fname](S)
@@ -365,11 +446,11 @@ def verify_against_wrong_seeds(y: np.ndarray, hit: Hit, k: int = 200) -> dict:
 
     def r_for(seed):
         lo = max(hit.offset, 0)
-        need = (lo + (n + 1) * hit.stride + 8)
+        need = lo + (n + 1) * hit.stride + 8
         x = FILTERS[hit.filt](stream(hit.gen, hit.dist, seed, need))
         a = max(0, -hit.offset // hit.stride) if hit.offset < 0 else 0
-        x = x[hit.offset + a * hit.stride::hit.stride][:n - a]
-        z = y[a:a + len(x)]
+        x = x[hit.offset + a * hit.stride :: hit.stride][: n - a]
+        z = y[a : a + len(x)]
         if hit.mode == "hp":
             z, x = d2(z), d2(x)
         elif "rank" in hit.label:

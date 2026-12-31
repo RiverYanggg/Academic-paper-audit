@@ -1,4 +1,5 @@
-"""FastAPI backend for Academic Paper Audit Web Studio."""
+"""FastAPI backend of the Preflight web app."""
+
 from __future__ import annotations
 
 import asyncio
@@ -13,36 +14,38 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 from urllib.parse import quote, urlparse
 
 from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, auth as auth_mod, report
+from . import __version__, report
+from . import auth as auth_mod
+from .cards import _calc_key, _calc_page, _vfp, ref_key
+from .chat_context import build_prompt, page_texts
 from .config import (
     CATEGORIES_ZH,
-    DEFAULT_DAILY_FULL_QUOTA,
     DEFAULT_DATA_DIR,
     MAX_PDF_BYTES,
     MAX_PDF_PAGES,
-    MAX_USER_ACTIVE_JOBS,
     REPO_ROOT,
     auth_enabled_from_env,
+    default_daily_quota,
     enabled_harnesses_from_env,
     get_harnesses_info,
     list_benchmarks,
     load_local_env,
+    max_user_active_jobs,
     redact_secrets,
     resolve_benchmark_entry,
     resolve_python,
 )
-from .chat_context import build_prompt, page_texts
-from .cards import _calc_key, _calc_page, _vfp, ref_key
 from .db import DB
 from .exporters import export_json, export_markdown
 from .worker import (
@@ -62,6 +65,7 @@ SEV_ZH = {"BLOCKER": "底线", "HIGH": "需解释", "MEDIUM": "需核对", "LOW"
 RETIRED_CHECKS = frozenset({"figure.gallery", "text.overlap"})
 MAX_CHATS = 4
 _TEXT_MAP_LOCK = threading.Lock()
+LOCAL_NAMES = {"127.0.0.1", "localhost", "::1"}
 _PUBLIC_API_PATHS = frozenset(
     {
         "/api/health",
@@ -344,18 +348,34 @@ def _calc_mismatch_findings(
             page = _calc_page(c)
             target = str(c.get("target") or "").strip() or "AI 复算项"
             fp = _vfp(_calc_key(c), "c")
-            ev = "\n".join(x for x in (
-                f"原文：{c['printed']}" if c.get("printed") else "",
-                f"复算：{c['computed']}" if c.get("computed") else "",
-                f"差异：{c['diff']}" if c.get("diff") else "",
-                str(c.get("detail") or "").strip(),
-            ) if x)
+            ev = "\n".join(
+                x
+                for x in (
+                    f"原文：{c['printed']}" if c.get("printed") else "",
+                    f"复算：{c['computed']}" if c.get("computed") else "",
+                    f"差异：{c['diff']}" if c.get("diff") else "",
+                    str(c.get("detail") or "").strip(),
+                )
+                if x
+            )
             row = _finding_row(
-                {"fingerprint": fp, "check": "logic.agent", "severity": "MEDIUM", "title": f"AI 复算不符：{target}",
-                 "evidence": ev, "location": f"p.{page}" if page else "", "action": str(c.get("action") or "").strip()
-                 or "核对该处数字与计算过程，修正数值或表述。", "benign": "AI 的复算可能误读了表格或口径；请对照原始数据确认。",
-                 "confidence": 0.7, "data": {"source": "agent", "certainty": "likely"}},
-                "logic.agent", "AI 数值复算", locate_map.get(fp) or [], triage_map.get(fp))
+                {
+                    "fingerprint": fp,
+                    "check": "logic.agent",
+                    "severity": "MEDIUM",
+                    "title": f"AI 复算不符：{target}",
+                    "evidence": ev,
+                    "location": f"p.{page}" if page else "",
+                    "action": str(c.get("action") or "").strip() or "核对该处数字与计算过程，修正数值或表述。",
+                    "benign": "AI 的复算可能误读了表格或口径；请对照原始数据确认。",
+                    "confidence": 0.7,
+                    "data": {"source": "agent", "certainty": "likely"},
+                },
+                "logic.agent",
+                "AI 数值复算",
+                locate_map.get(fp) or [],
+                triage_map.get(fp),
+            )
             row["page"] = page
             row["calc_only"] = True
             extra.append(row)
@@ -378,29 +398,58 @@ def _verify_items(
     def add(key: str, row: dict[str, Any]) -> None:
         fp = _vfp(key)
         tr = triage_map.get(fp) or {"status": "open", "note": "", "updated": None}
-        out.append({
-            "fingerprint": fp, "kind": "verify", "severity": "INFO", "severity_zh": "待核实",
-            "confidence": 0.5, "repro": "", "source": "program", "certainty": "uncertain", "impact": None,
-            "requires_correction": False, "locate": locate_map.get(fp) or [],
-            "triage": {"status": tr.get("status", "open"), "note": tr.get("note", ""), "updated": tr.get("updated"), "ts": tr.get("updated")},
-            **row,
-        })
+        out.append(
+            {
+                "fingerprint": fp,
+                "kind": "verify",
+                "severity": "INFO",
+                "severity_zh": "待核实",
+                "confidence": 0.5,
+                "repro": "",
+                "source": "program",
+                "certainty": "uncertain",
+                "impact": None,
+                "requires_correction": False,
+                "locate": locate_map.get(fp) or [],
+                "triage": {
+                    "status": tr.get("status", "open"),
+                    "note": tr.get("note", ""),
+                    "updated": tr.get("updated"),
+                    "ts": tr.get("updated"),
+                },
+                **row,
+            }
+        )
 
     for c in calculations or []:
         if not isinstance(c, dict) or str(c.get("status") or "").strip().lower() != "uncertain":
             continue
         target = str(c.get("target") or "").strip() or "AI 复算项"
         page = _calc_page(c)
-        ev = "\n".join(x for x in (
-            f"原文：{c['printed']}" if c.get("printed") else "",
-            f"复算：{c['computed']}" if c.get("computed") else "",
-            str(c.get("detail") or "").strip(),
-        ) if x)
-        add(_calc_key(c), {
-            "verify_type": "calc", "check": "logic.agent", "check_name": "AI 数值复算", "category": "numeric",
-            "title": target, "evidence": ev, "location": f"p.{page}" if page else "", "page": page,
-            "benign": "", "action": "AI 没能确认这里的数字是否正确（通常是缺原始数据或证据不足），不等于有错。请对照原始实验结果核对；必要时在正文补充依据或调整表述。",
-        })
+        ev = "\n".join(
+            x
+            for x in (
+                f"原文：{c['printed']}" if c.get("printed") else "",
+                f"复算：{c['computed']}" if c.get("computed") else "",
+                str(c.get("detail") or "").strip(),
+            )
+            if x
+        )
+        add(
+            _calc_key(c),
+            {
+                "verify_type": "calc",
+                "check": "logic.agent",
+                "check_name": "AI 数值复算",
+                "category": "numeric",
+                "title": target,
+                "evidence": ev,
+                "location": f"p.{page}" if page else "",
+                "page": page,
+                "benign": "",
+                "action": "AI 没能确认这里的数字是否正确（通常是缺原始数据或证据不足），不等于有错。请对照原始实验结果核对；必要时在正文补充依据或调整表述。",
+            },
+        )
 
     cit = next((c for c in checks if c.get("check") == "citation.verify"), None)
     st = (cit or {}).get("stats") or {}
@@ -422,11 +471,21 @@ def _verify_items(
                 title = f"arXiv 编号未核对：{short}"
                 ev = f"{raw}\n\n文献本身已在其他数据库找到，但 arXiv 当时没有响应，编号 {r.get('arxiv') or ''} 是否指向这篇论文没有核对。"
                 act = "打开 arxiv.org 上该编号的页面，确认题名与作者一致。"
-            add(ref_key(kind, label, raw), {
-                "verify_type": "ref", "check": "citation.verify", "check_name": (cit or {}).get("name", "citation.verify"),
-                "category": "citation", "title": title, "evidence": ev, "location": loc,
-                "page": int(m.group(1)) if m else None, "benign": "", "action": act,
-            })
+            add(
+                ref_key(kind, label, raw),
+                {
+                    "verify_type": "ref",
+                    "check": "citation.verify",
+                    "check_name": (cit or {}).get("name", "citation.verify"),
+                    "category": "citation",
+                    "title": title,
+                    "evidence": ev,
+                    "location": loc,
+                    "page": int(m.group(1)) if m else None,
+                    "benign": "",
+                    "action": act,
+                },
+            )
     return out
 
 
@@ -501,6 +560,7 @@ def create_app(
     start_worker_loop: bool = True,
     auth_enabled: bool = False,
     enabled_harnesses: Iterable[str] | None = None,
+    local_only: bool = False,
 ) -> FastAPI:
     root_repo = Path(repo_root or REPO_ROOT).resolve()
     load_local_env(root_repo)
@@ -556,6 +616,14 @@ def create_app(
             return VALID_HARNESSES
         return tuple(h for h in VALID_HARNESSES if h in allowed_harnesses)
 
+    def _client_ip(req: Request) -> str:
+        """Address used for rate limits. A proxy on this machine is trusted to name the client; anyone else could forge it."""
+        peer = req.client.host if req.client else ""
+        if peer in ("127.0.0.1", "::1"):
+            # A proxy appends the address it saw, so only the last entry is reliable.
+            peer = (req.headers.get("x-forwarded-for") or "").split(",")[-1].strip() or peer
+        return peer or "local"
+
     def _cookie_secure(req: Request) -> bool:
         proto = (req.headers.get("x-forwarded-proto") or req.url.scheme or "").split(",")[0].strip().lower()
         return proto == "https"
@@ -599,8 +667,9 @@ def create_app(
     def _check_user_job_limits(user: dict[str, Any] | None, *, mode: str, precomputed: bool = False) -> None:
         if not auth_on or not user or precomputed or user.get("role") == "admin":
             return
-        if MAX_USER_ACTIVE_JOBS > 0 and db.count_user_active_jobs(user["id"]) >= MAX_USER_ACTIVE_JOBS:
-            raise _bad(f"您当前已有 {MAX_USER_ACTIVE_JOBS} 个进行中或排队中的任务，请等待完成后再提交", 429)
+        limit = max_user_active_jobs()
+        if limit > 0 and db.count_user_active_jobs(user["id"]) >= limit:
+            raise _bad(f"您当前已有 {limit} 个进行中或排队中的任务，请等待完成后再提交", 429)
         if mode == "full":
             quota = int(user.get("daily_full_quota") or 0)
             if quota > 0 and db.count_user_recent_full_jobs(user["id"], time.time() - 86400) >= quota:
@@ -737,7 +806,7 @@ def create_app(
                 _kill_proc_group(p)
         db.close()
 
-    app = FastAPI(title="Academic Paper Audit Studio", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="Preflight", version=__version__, lifespan=lifespan)
     app.state.db = db
     app.state.data_dir = data
     app.state.repo_root = root_repo
@@ -754,16 +823,27 @@ def create_app(
         )
         if req.url.path.startswith("/api/") and "cache-control" not in resp.headers:
             resp.headers["Cache-Control"] = "no-store"
-        elif "cache-control" not in resp.headers and (
-            req.url.path in ("/", "") or req.url.path.endswith((".html", ".js", ".css"))
-        ):
+        elif "cache-control" not in resp.headers and (req.url.path in ("/", "") or req.url.path.endswith((".html", ".js", ".css"))):
             resp.headers["Cache-Control"] = "no-cache"
         return resp
+
+    def _cross_site(req: Request) -> bool:
+        """A change requested by a page of another site. Browsers always name the page in Origin; other clients send none."""
+        origin = (req.headers.get("origin") or "").strip()
+        if req.method in ("GET", "HEAD", "OPTIONS") or not origin:
+            return False
+        host = (req.headers.get("x-forwarded-host") or req.headers.get("host") or "").split(",")[0].strip().lower()
+        return urlparse(origin).netloc.lower() != host
 
     @app.middleware("http")
     async def security_headers(req: Request, call_next):
         req.state.user = None
         req.state.session_hash = None
+        if local_only and (urlparse(f"//{req.headers.get('host', '')}").hostname or "") not in LOCAL_NAMES:
+            # Without a login, another name for this address means a web page is trying to reach the app.
+            return _apply_security_headers(req, JSONResponse({"detail": "仅限本机访问"}, status_code=403))
+        if _cross_site(req):
+            return _apply_security_headers(req, JSONResponse({"detail": "禁止跨站请求"}, status_code=403))
         if auth_on and req.url.path.startswith("/api/"):
             raw_tok = req.cookies.get(auth_mod.COOKIE_NAME) or ""
             if raw_tok:
@@ -772,14 +852,6 @@ def create_app(
                 if u:
                     req.state.user = u
                     req.state.session_hash = tok_hash
-            # Reject cross-origin mutating requests when an Origin header is supplied.
-            if req.method not in ("GET", "HEAD", "OPTIONS"):
-                origin = (req.headers.get("origin") or "").strip()
-                if origin:
-                    req_host = (req.headers.get("x-forwarded-host") or req.headers.get("host") or "").split(",")[0].strip().lower()
-                    origin_host = (urlparse(origin).netloc or "").strip().lower()
-                    if req_host and origin_host and origin_host != req_host:
-                        return _apply_security_headers(req, JSONResponse({"detail": "禁止跨站请求"}, status_code=403))
             if req.url.path not in _PUBLIC_API_PATHS and req.state.user is None:
                 return _apply_security_headers(req, JSONResponse({"detail": "请先登录"}, status_code=401))
             if req.url.path.startswith("/api/admin/") and (not req.state.user or req.state.user["role"] != "admin"):
@@ -803,7 +875,7 @@ def create_app(
             "requires_correction": 0,
             "gaps": 0,
             "resolved": 0,
-            "open": {"BLOCKER": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0, "VERIFY": 0},      # not yet handled, by severity
+            "open": {"BLOCKER": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0, "VERIFY": 0},  # not yet handled, by severity
         }
         unresolved_high = 0
         if rep:
@@ -935,7 +1007,7 @@ def create_app(
         rep = _read_json(jdir / "report.json")
         if rep and isinstance(rep.get("checks"), list):
             rep = {**rep, "checks": [c for c in rep["checks"] if c.get("check") not in RETIRED_CHECKS]}
-            if row.get("mode") == "citation_only":      # checks outside the chosen scope are not gaps
+            if row.get("mode") == "citation_only":  # checks outside the chosen scope are not gaps
                 rep["checks"] = [c for c in rep["checks"] if str(c.get("check")).startswith("citation.") or c.get("findings")]
         loc = ensure_locate(jdir, rep) if rep else _read_json(jdir / "locate.json", {}) or {}
         live = _read_json(jdir / "live.json", []) or []
@@ -955,8 +1027,12 @@ def create_app(
         triage = {k: {**v, "ts": v["updated"]} for k, v in triage_raw.items()}
         findings, checks, agent_meta = _build_findings_and_checks(rep, loc, triage_raw)
         restored, excluded = _ai_excluded(
-            _read_json(jdir / "signals.json") if rep else None, findings, triage_raw, loc,
-            [agent_meta["fallback"], agent_meta["limitations"], agent_meta["summary"]])
+            _read_json(jdir / "signals.json") if rep else None,
+            findings,
+            triage_raw,
+            loc,
+            [agent_meta["fallback"], agent_meta["limitations"], agent_meta["summary"]],
+        )
         if restored:
             findings = sorted(findings + restored, key=lambda x: (SEV_RANK.get(x["severity"], 9), x["page"] or 9999, x["title"]))
         calc_extra, calc_links = _calc_mismatch_findings(agent_meta["calculations"], findings, triage_raw, loc) if rep else ([], [])
@@ -1071,7 +1147,7 @@ def create_app(
     def api_auth_login(req: Request, body: dict[str, Any] = Body()):
         if not auth_on:
             raise _bad("当前未启用用户认证", 400)
-        client_ip = (req.headers.get("x-forwarded-for") or (req.client.host if req.client else "") or "local").split(",")[0].strip()
+        client_ip = _client_ip(req)
         raw_u = str(body.get("username") or "").strip().lower()
         pw = str(body.get("password") or "")
         rkey = f"{client_ip}:{raw_u}"
@@ -1101,7 +1177,7 @@ def create_app(
     def api_auth_register(req: Request, body: dict[str, Any] = Body()):
         if not auth_on:
             raise _bad("当前未启用用户认证", 400)
-        client_ip = (req.headers.get("x-forwarded-for") or (req.client.host if req.client else "") or "local").split(",")[0].strip()
+        client_ip = _client_ip(req)
         if login_limiter.is_limited(f"reg:{client_ip}"):
             raise _bad("注册尝试过于频繁，请稍后再试", 429)
 
@@ -1127,7 +1203,7 @@ def create_app(
                 display_name=dname,
                 password_hash=pw_hash,
                 role=inv["role"] if inv["role"] in auth_mod.VALID_ROLES else "member",
-                daily_full_quota=int(inv.get("daily_full_quota", DEFAULT_DAILY_FULL_QUOTA)),
+                daily_full_quota=int(inv.get("daily_full_quota", default_daily_quota())),
             )
             db.update_user(user["id"], last_login=time.time())
             raw_tok, tok_hash = auth_mod.new_session_token()
@@ -1171,12 +1247,7 @@ def create_app(
         if not auth_on:
             raise _bad("当前未启用用户认证", 400)
         rows = db.list_users()
-        return {
-            "users": [
-                {**(auth_mod.public_user(r) or {}), "job_count": int(r.get("job_count") or 0)}
-                for r in rows
-            ]
-        }
+        return {"users": [{**(auth_mod.public_user(r) or {}), "job_count": int(r.get("job_count") or 0)} for r in rows]}
 
     @app.post("/api/admin/users")
     def api_admin_create_user(body: dict[str, Any] = Body()):
@@ -1192,7 +1263,7 @@ def create_app(
         if role not in auth_mod.VALID_ROLES:
             raise _bad("角色只能是 admin 或 member", 400)
         try:
-            quota = max(0, int(body.get("daily_full_quota", 0 if role == "admin" else DEFAULT_DAILY_FULL_QUOTA)))
+            quota = max(0, int(body.get("daily_full_quota", 0 if role == "admin" else default_daily_quota())))
         except (TypeError, ValueError):
             raise _bad("每日配额必须为非负整数", 400) from None
         with state_lock:
@@ -1268,7 +1339,7 @@ def create_app(
         try:
             max_uses = max(1, min(200, int(body.get("max_uses", 1))))
             days = max(0, min(365, int(body.get("expires_days", 7))))
-            quota = max(0, int(body.get("daily_full_quota", DEFAULT_DAILY_FULL_QUOTA)))
+            quota = max(0, int(body.get("daily_full_quota", default_daily_quota())))
         except (TypeError, ValueError):
             raise _bad("邀请码参数必须为有效整数", 400) from None
         note = str(body.get("note") or "").strip()[:120]
@@ -1398,7 +1469,15 @@ def create_app(
             now = time.time()
 
             if precomputed_dir is not None:
-                for fname in ("report.json", "locate.json", "locate_meta.json", "live.json", "progress.json", "signals.json", "review.json"):
+                for fname in (
+                    "report.json",
+                    "locate.json",
+                    "locate_meta.json",
+                    "live.json",
+                    "progress.json",
+                    "signals.json",
+                    "review.json",
+                ):
                     src_f = precomputed_dir / fname
                     if src_f.is_file():
                         shutil.copyfile(src_f, jdir / fname)
@@ -1507,7 +1586,10 @@ def create_app(
                 if isinstance(pg.get("steps"), list):
                     pg = {**pg, "steps": [s for s in pg["steps"] if s.get("id") not in RETIRED_CHECKS]}
                 pg["now"] = time.time()
-                pg_sig = json.dumps([summary["state"], summary["stage"], pg.get("percent"), len(pg.get("pages") or []), pg.get("steps"), pg.get("agent")], ensure_ascii=False)
+                pg_sig = json.dumps(
+                    [summary["state"], summary["stage"], pg.get("percent"), len(pg.get("pages") or []), pg.get("steps"), pg.get("agent")],
+                    ensure_ascii=False,
+                )
                 if pg_sig != last_pg_sig:
                     last_pg_sig = pg_sig
                     yield _fmt("progress", {"job": summary, "progress": pg})
@@ -1578,7 +1660,17 @@ def create_app(
         model = str(b["model"]).strip()[:120] if "model" in b and b["model"] is not None else row["model"]
         online = _as_bool(b.get("online"), default=True)
 
-        for fname in ("report.json", "live.json", "locate.json", "locate_meta.json", "review.json", "paper_lines.txt", "error.txt", "result.json", "worker.log"):
+        for fname in (
+            "report.json",
+            "live.json",
+            "locate.json",
+            "locate_meta.json",
+            "review.json",
+            "paper_lines.txt",
+            "error.txt",
+            "result.json",
+            "worker.log",
+        ):
             (jdir / fname).unlink(missing_ok=True)
         db.update_job(
             job_id,
@@ -1755,8 +1847,11 @@ def create_app(
             raise _bad("导出格式仅支持 pdf、html、md 或 json")
         stem = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff_\-]+", "_", ws["job"]["title"])[:50].strip("_") or job_id
         disp = "inline" if inline and fmt in ("html", "pdf") else "attachment"
-        return Response(content=content, media_type=media if fmt == "pdf" else f"{media}; charset=utf-8",
-                        headers={"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(f'{stem}_核查报告.{fmt}')}"})
+        return Response(
+            content=content,
+            media_type=media if fmt == "pdf" else f"{media}; charset=utf-8",
+            headers={"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(f'{stem}_核查报告.{fmt}')}"},
+        )
 
     # ------------------------------------------------------------ Follow-up Q&A Chat (Multi-Session)
     def _chat_thread(job_id: str, session_id: str | None = None) -> dict[str, Any]:
@@ -1872,13 +1967,21 @@ def create_app(
                 raise _bad("您有一条提问正在回答中，请稍候完成后再继续提问", 429)
 
             fp = str(body.get("fingerprint") or "").strip() or None
-            finding = next((f for f in ws["findings"] + ws.get("verify_items", []) + ws.get("ai_excluded", [])
-                            if f["fingerprint"] == fp), None) if fp else None
+            finding = (
+                next((f for f in ws["findings"] + ws.get("verify_items", []) + ws.get("ai_excluded", []) if f["fingerprint"] == fp), None)
+                if fp
+                else None
+            )
             page_hint = body.get("page")
 
             full_prompt = build_prompt(
-                ws, page_texts(jdir / "paper.pdf"), question, finding=finding,
-                page=int(page_hint) if str(page_hint or "").isdigit() else None, history=db.list_chat(job_id, sid))
+                ws,
+                page_texts(jdir / "paper.pdf"),
+                question,
+                finding=finding,
+                page=int(page_hint) if str(page_hint or "").isdigit() else None,
+                history=db.list_chat(job_id, sid),
+            )
             allowed_ai = tuple(h for h in _effective_allowed_harnesses() if h != "program_only")
             req_harness = str(body.get("harness") or "").strip()
             if not req_harness or req_harness not in allowed_ai:
@@ -1999,9 +2102,10 @@ def serve(
         workers=workers,
         auth_enabled=eff_auth,
         enabled_harnesses=eff_harnesses,
+        local_only=not eff_auth and host.strip().lower() in LOCAL_NAMES,
     )
     shown_host = "127.0.0.1" if host == "0.0.0.0" else host
-    print(f"Academic Paper Audit Studio: http://{shown_host}:{port} (bind={host})", flush=True)
+    print(f"Preflight: http://{shown_host}:{port} (bind={host})", flush=True)
     print(f"Data directory: {app.state.data_dir}", flush=True)
     print(f"Auth mode: {'ENABLED (multi-user)' if app.state.auth_enabled else 'DISABLED (local single-user)'}", flush=True)
     uvicorn.run(app, host=host, port=port, log_level="warning")

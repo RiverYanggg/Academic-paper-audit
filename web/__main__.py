@@ -1,4 +1,5 @@
-"""CLI entrypoint: `python -m web [--host 127.0.0.1] [--port 8800] [--data .local/web_data] [--auth]`."""
+"""Start the web app: `preflight` or `python -m web [--host 127.0.0.1] [--port 8800] [--data .local/web_data] [--auth]`."""
+
 from __future__ import annotations
 
 import argparse
@@ -6,14 +7,12 @@ import os
 import re
 from pathlib import Path
 
-from .app import serve
-from .config import DEFAULT_DATA_DIR, auth_enabled_from_env
-
-_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+from .app import LOCAL_NAMES, serve
+from .config import DEFAULT_DATA_DIR, auth_enabled_from_env, load_local_env
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="python -m web", description="Academic Paper Audit Web Studio")
+    p = argparse.ArgumentParser(prog="preflight", description="Preflight web app")
     p.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1)")
     p.add_argument("--port", type=int, default=8800, help="Bind port (default: 8800)")
     p.add_argument("--data", type=Path, default=DEFAULT_DATA_DIR, help="SQLite & job artifacts directory")
@@ -28,7 +27,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = p.parse_args(argv)
 
-    non_loopback = args.host.strip().lower() not in _LOOPBACK_HOSTS
+    load_local_env()  # before anything below reads a setting
+    non_loopback = args.host.strip().lower() not in LOCAL_NAMES
     if args.auth:
         auth_enabled = True
     elif args.no_auth:

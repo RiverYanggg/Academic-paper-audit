@@ -1,4 +1,5 @@
 """从 PDF 矢量图中恢复曲线 / 散点坐标。"""
+
 from __future__ import annotations
 
 import re
@@ -10,12 +11,12 @@ import numpy as np
 @dataclass
 class Series:
     page: int
-    kind: str                 # line | scatter
-    pts: np.ndarray           # n×2，PDF 坐标，y 已翻转为向上
+    kind: str  # line | scatter
+    pts: np.ndarray  # n×2，PDF 坐标，y 已翻转为向上
     color: tuple | None
     width: float = 0.0
     opacity: float = 1.0
-    order: int = 0            # 绘制顺序
+    order: int = 0  # 绘制顺序
     bbox: tuple = (0, 0, 0, 0)
     key: str = ""
 
@@ -35,7 +36,7 @@ class PageVec:
     page: int
     lines: list[Series] = field(default_factory=list)
     scatters: list[Series] = field(default_factory=list)
-    ticks: list[tuple] = field(default_factory=list)      # 短刻度线 (x0,y0,x1,y1)
+    ticks: list[tuple] = field(default_factory=list)  # 短刻度线 (x0,y0,x1,y1)
 
 
 def _rgb(c):
@@ -83,8 +84,18 @@ def extract_page(page, pno: int, max_items: int = 60000) -> PageVec:
                 if (np.mean(dx >= -1e-6) > 0.995 or np.mean(dx <= 1e-6) > 0.995) and np.ptp(p[:, 0]) > 15:
                     if dx.sum() < 0:
                         p = p[::-1]
-                    out.lines.append(Series(pno, "line", p, stroke, float(d.get("width") or 0), op, oi,
-                                            (p[:, 0].min(), H - p[:, 1].max(), p[:, 0].max(), H - p[:, 1].min())))
+                    out.lines.append(
+                        Series(
+                            pno,
+                            "line",
+                            p,
+                            stroke,
+                            float(d.get("width") or 0),
+                            op,
+                            oi,
+                            (p[:, 0].min(), H - p[:, 1].max(), p[:, 0].max(), H - p[:, 1].min()),
+                        )
+                    )
 
         for it in items:
             if it[0] == "l":
@@ -107,8 +118,19 @@ def extract_page(page, pno: int, max_items: int = 60000) -> PageVec:
         p = p[keep]
         if len(p) < 10 or np.ptp(p[:, 0]) < 5 or np.ptp(p[:, 1]) < 2:
             continue
-        out.scatters.append(Series(pno, "scatter", p, k[2] or k[3], 0, v[0][3], v[0][0],
-                                   (p[:, 0].min(), H - p[:, 1].max(), p[:, 0].max(), H - p[:, 1].min()), key=str(k[:2])))
+        out.scatters.append(
+            Series(
+                pno,
+                "scatter",
+                p,
+                k[2] or k[3],
+                0,
+                v[0][3],
+                v[0][0],
+                (p[:, 0].min(), H - p[:, 1].max(), p[:, 0].max(), H - p[:, 1].min()),
+                key=str(k[:2]),
+            )
+        )
     return out
 
 

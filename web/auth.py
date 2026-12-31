@@ -8,6 +8,7 @@ CLI usage:
     python -m web.auth --data .local/web_data reset-password --username alice --password ...
     python -m web.auth --data .local/web_data list-users
 """
+
 from __future__ import annotations
 
 import argparse
@@ -22,7 +23,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from .config import DEFAULT_DAILY_FULL_QUOTA, DEFAULT_DATA_DIR
+from .config import DEFAULT_DATA_DIR, default_daily_quota, load_local_env
 
 COOKIE_NAME = "pa_session"
 SESSION_TTL_SEC = 14 * 86400
@@ -118,7 +119,7 @@ def public_user(row: dict[str, Any] | None) -> dict[str, Any] | None:
         "display_name": row["display_name"],
         "role": row["role"],
         "enabled": bool(row.get("enabled", 1)),
-        "daily_full_quota": int(row.get("daily_full_quota", DEFAULT_DAILY_FULL_QUOTA)),
+        "daily_full_quota": int(row.get("daily_full_quota", default_daily_quota())),
         "created": row.get("created"),
         "last_login": row.get("last_login"),
     }
@@ -167,8 +168,9 @@ class LoginRateLimiter:
 def _cli(argv: list[str] | None = None) -> int:
     from .db import DB
 
-    p = argparse.ArgumentParser(prog="python -m web.auth", description="Manage Academic Paper Audit Studio users & invites")
-    p.add_argument("--data", type=Path, default=DEFAULT_DATA_DIR, help="Web Studio data directory")
+    load_local_env()
+    p = argparse.ArgumentParser(prog="preflight users", description="Manage accounts and invites")
+    p.add_argument("--data", type=Path, default=DEFAULT_DATA_DIR, help="Data directory")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     for cmd_name, def_role in (("create-admin", "admin"), ("create-user", "member")):
@@ -176,7 +178,7 @@ def _cli(argv: list[str] | None = None) -> int:
         sp.add_argument("--username", required=True)
         sp.add_argument("--display-name", default="")
         sp.add_argument("--password", default="")
-        sp.add_argument("--quota", type=int, default=0 if def_role == "admin" else DEFAULT_DAILY_FULL_QUOTA)
+        sp.add_argument("--quota", type=int, default=0 if def_role == "admin" else default_daily_quota())
 
     sp_pw = sub.add_parser("reset-password")
     sp_pw.add_argument("--username", required=True)
@@ -185,7 +187,7 @@ def _cli(argv: list[str] | None = None) -> int:
     sp_inv = sub.add_parser("create-invite")
     sp_inv.add_argument("--max-uses", type=int, default=1)
     sp_inv.add_argument("--days", type=int, default=7)
-    sp_inv.add_argument("--quota", type=int, default=DEFAULT_DAILY_FULL_QUOTA)
+    sp_inv.add_argument("--quota", type=int, default=default_daily_quota())
     sp_inv.add_argument("--role", choices=VALID_ROLES, default="member")
     sp_inv.add_argument("--note", default="")
 

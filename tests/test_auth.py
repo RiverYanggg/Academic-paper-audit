@@ -1,4 +1,5 @@
 """Multi-user auth, tenancy isolation, quotas, admin controls, CSRF guard, and Codex-only mode tests."""
+
 from __future__ import annotations
 
 import json
@@ -101,16 +102,22 @@ def test_invite_registration_and_strict_cross_user_isolation(tmp_path: Path):
         assert r_reg.json()["user"]["role"] == "member"
 
         # Exhausted invite fails for Bob
-        assert bob.post(
-            "/api/auth/register",
-            json={"invite_code": code, "username": "bob", "password": "BobPassword123"},
-        ).status_code == 400
+        assert (
+            bob.post(
+                "/api/auth/register",
+                json={"invite_code": code, "username": "bob", "password": "BobPassword123"},
+            ).status_code
+            == 400
+        )
 
         # Admin creates Bob directly, Bob logs in
-        assert admin.post(
-            "/api/admin/users",
-            json={"username": "bob", "display_name": "Bob", "password": "BobPassword123", "daily_full_quota": 1},
-        ).status_code == 200
+        assert (
+            admin.post(
+                "/api/admin/users",
+                json={"username": "bob", "display_name": "Bob", "password": "BobPassword123", "daily_full_quota": 1},
+            ).status_code
+            == 200
+        )
         assert bob.post("/api/auth/login", json={"username": "bob", "password": "BobPassword123"}).status_code == 200
 
         # Alice uploads and runs a program_only job
@@ -235,10 +242,7 @@ def test_password_change_and_login_rate_limit(tmp_path: Path):
 
         # Rate limit after repeated failures
         assert c.post("/api/auth/logout").status_code == 200
-        statuses = [
-            c.post("/api/auth/login", json={"username": "admin", "password": f"WrongPass{i}"}).status_code
-            for i in range(12)
-        ]
+        statuses = [c.post("/api/auth/login", json={"username": "admin", "password": f"WrongPass{i}"}).status_code for i in range(12)]
         assert 429 in statuses
 
 
@@ -286,3 +290,42 @@ def test_enabled_harnesses_codex_only_and_codex_home(tmp_path: Path, monkeypatch
         assert c.post("/api/jobs", json={"benchmark_id": "sample", "mode": "full", "harness": "claude"}).status_code == 400
         assert c.post("/api/jobs", json={"benchmark_id": "sample", "mode": "full", "harness": "deepseek"}).status_code == 400
         assert c.post("/api/jobs", json={"benchmark_id": "sample", "mode": "full", "harness": "codex"}).status_code == 200
+
+
+def test_rate_limit_cannot_be_dodged_with_a_forged_header(tmp_path: Path):
+    def statuses(folder: str, peer: str, forwarded) -> set[int]:
+        with TestClient(_make_auth_app(tmp_path / folder), client=(peer, 5000)) as c:
+            body = {"username": "x", "password": "nope"}
+            return {c.post("/api/auth/login", json=body, headers={"x-forwarded-for": forwarded(i)}).status_code for i in range(12)}
+
+    assert 429 in statuses("direct", "198.51.100.7", lambda i: f"203.0.113.{i}")  # no proxy: the header is ignored
+    assert 429 in statuses("proxied", "127.0.0.1", lambda i: f"203.0.113.{i}, 198.51.100.7")  # only the proxy's own entry counts
+    assert 429 not in statuses("many", "127.0.0.1", lambda i: f"203.0.113.{i}")  # separate visitors behind a proxy stay separate
+
+
+def test_other_web_pages_cannot_use_the_local_app(tmp_path: Path):
+    app = create_app(data_dir=tmp_path / "data", repo_root=REPO_ROOT, workers=1, start_worker_loop=False, local_only=True)
+    pdf = {"file": ("a.pdf", SAMPLE_PDF.read_bytes(), "application/pdf")}
+    form = {"mode": "program_only", "online": "0"}
+    with TestClient(app, base_url="http://127.0.0.1:8800") as c:
+        send = lambda **headers: c.post("/api/jobs", files=pdf, data=form, headers=headers).status_code
+        assert send(origin="https://evil.example") == send(origin="null") == 403
+        assert send(origin="http://evil.example:8800", host="evil.example:8800") == 403  # a name that was pointed at this machine
+        assert c.get("/api/jobs", headers={"host": "evil.example:8800"}).status_code == 403
+        assert c.get("/api/jobs").json() == []
+        assert send(origin="http://127.0.0.1:8800") == 200 and send() == 200
+        assert c.get("/api/health", headers={"host": "localhost:8800"}).status_code == 200
+
+
+def test_settings_in_the_env_file_are_used(monkeypatch, tmp_path: Path):
+    from web import __main__, config
+
+    (tmp_path / ".env").write_text("PAPER_AUDIT_AUTH=1\nPAPER_AUDIT_DAILY_FULL_QUOTA=3\n", encoding="utf-8")
+    for k in ("PAPER_AUDIT_AUTH", "PAPER_AUDIT_DAILY_FULL_QUOTA"):
+        monkeypatch.setenv(k, "")  # so that both are restored afterwards
+        monkeypatch.delenv(k)
+    load, seen = config.load_local_env, {}
+    monkeypatch.setattr(__main__, "load_local_env", lambda: load(tmp_path))
+    monkeypatch.setattr(__main__, "serve", lambda **kw: seen.update(kw))
+    __main__.main(["--port", "1"])
+    assert seen["auth_enabled"] is True and config.default_daily_quota() == 3

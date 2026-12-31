@@ -32,6 +32,7 @@ All papers are 100% synthetic educational fixtures designed to exercise real det
    - `citation.retracted` (HIGH): genuine retracted paper matched by DOI (`[7]`)
    - `citation.placeholder` (BLOCKER): unedited placeholder reference (`[8]`)
 """
+
 from __future__ import annotations
 
 import io
