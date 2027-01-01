@@ -155,37 +155,40 @@ def test_strip_center_gutter_line_numbers_and_tex_surnames():
     assert "ruhle" in r.authors
 
 
-def test_http_keeps_to_the_limits_of_each_site(tmp_path: Path):
+def test_http_spaces_requests_as_each_site_allows(tmp_path: Path):
+    for polite, gap in ((False, 1.05), (True, 0.35)):
+        h = Http(tmp_path / f"{polite}.sqlite", polite=polite)
+        # 时钟停住：三个请求同时到，依次排在 0、1、2 个间隔之后
+        with patch("auditcore.biblio.time.time", return_value=1000.0), patch("auditcore.biblio.time.sleep") as sleep:
+            for _ in range(3):
+                h._pace("api.crossref.org")
+        assert [round(c.args[0], 2) for c in sleep.call_args_list] == [gap, 2 * gap]
+
+
+def test_http_runs_no_more_requests_at_once_than_each_site_allows(tmp_path: Path):
     import threading
-    import time
     from concurrent.futures import ThreadPoolExecutor
 
     class Resp:
         status_code, text, headers = 200, "{}", {}
 
-    def run(polite):
+    for polite, slots in ((False, 1), (True, 3)):
         h = Http(tmp_path / f"{polite}.sqlite", polite=polite)
-        h.rate["api.crossref.org"] /= 20  # 只测相对快慢，不真等
-        lock, starts, now, peak = threading.Lock(), [], [0], [0]
+        lock, now, peak = threading.Lock(), [0], [0]
+        together = threading.Barrier(slots, timeout=30)  # 凑不齐 slots 个并发请求就会超时报错
 
-        def get(*_, **__):
+        def get(*_, lock=lock, now=now, peak=peak, together=together, **__):
             with lock:
-                starts.append(time.time())
                 now[0] += 1
                 peak[0] = max(peak[0], now[0])
-            time.sleep(0.1)
+            together.wait()
             with lock:
                 now[0] -= 1
             return Resp()
 
-        with patch.object(h.sess, "get", side_effect=get), ThreadPoolExecutor(6) as ex:
-            list(ex.map(lambda i: h.get("https://api.crossref.org/works", {"query": str(i)}), range(6)))
-        return peak[0], min(b - a for a, b in zip(starts, starts[1:])), h.rate["api.crossref.org"]
-
-    peak, _, _ = run(False)
-    assert peak == 1
-    peak, gap, rate = run(True)
-    assert 2 <= peak <= 3 and gap >= rate * 0.5
+        with patch.object(h, "_pace"), patch.object(h.sess, "get", side_effect=get), ThreadPoolExecutor(6) as ex:
+            list(ex.map(lambda i, h=h: h.get("https://api.crossref.org/works", {"query": str(i)}), range(6)))
+        assert peak[0] == slots
 
 
 def test_contact_address_and_key_do_not_split_the_cache(tmp_path: Path):
