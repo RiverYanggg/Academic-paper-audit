@@ -37,6 +37,7 @@ class PageVec:
     lines: list[Series] = field(default_factory=list)
     scatters: list[Series] = field(default_factory=list)
     ticks: list[tuple] = field(default_factory=list)  # 短刻度线 (x0,y0,x1,y1)
+    numbers: list[tuple] | None = None  # 页面上的数字 (x0, y, x1, 文字)，首次用到时才取
 
 
 def _rgb(c):
@@ -166,12 +167,13 @@ NUM = re.compile(r"^[−\-–]?\d+(?:[.,]\d+)?(?:[eE][−\-+]?\d+)?%?$")
 def calibrate_y(page, vec: PageVec, s: Series) -> tuple[float, float, float] | None:
     """用 y 轴刻度线 + 刻度文字拟合 value = a*y + b；返回 (a, b, 最大残差)。"""
     H = page.rect.height
-    words = [(w[0], H - (w[1] + w[3]) / 2, w[2], w[4]) for w in page.get_text("words") if NUM.match(w[4])]
+    if vec.numbers is None:
+        vec.numbers = [(w[0], H - (w[1] + w[3]) / 2, w[2], w[4]) for w in page.get_text("words") if NUM.match(w[4])]
     x0 = s.pts[:, 0].min()
     tk = [t for t in vec.ticks if abs(t[1] - t[3]) < 0.01 and x0 - 60 < max(t[0], t[2]) < x0 + 5]
     ys = s.pts[:, 1]
     pairs = []
-    for wx0, wy, wx1, txt in words:
+    for _, wy, wx1, txt in vec.numbers:
         if not (x0 - 80 < wx1 < x0 + 3) or not (ys.min() - 80 < wy < ys.max() + 80):
             continue
         near = [t for t in tk if abs(t[1] - wy) < 3 and 0 <= min(t[0], t[2]) - wx1 < 12]

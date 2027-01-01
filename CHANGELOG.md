@@ -14,6 +14,7 @@
 ### Changed
 
 - Looking up references is faster. DataCite, which takes 10 to 20 seconds per search, is no longer asked about entries from well-known venues or arXiv, and is not asked twice. With `OPENALEX_API_KEY`, OpenAlex is asked before Crossref. With `PREFLIGHT_MAILTO`, Crossref is asked 3 times a second instead of once. Retraction notices are looked up while references are checked, not afterwards.
+- Checking figures for random-number traces and garbled lettering is faster, with the same findings. A paper with many curves that took nine minutes now takes about one.
 
 ### Fixed
 

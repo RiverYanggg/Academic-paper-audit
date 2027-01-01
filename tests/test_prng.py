@@ -30,3 +30,14 @@ def test_prng_no_false_hit():
 
 def test_r_stream():
     assert prng.stream("R", "uniform", 1, 3) == pytest.approx([0.2655087, 0.3721239, 0.5728534], abs=1e-6)
+
+
+@pytest.mark.parametrize("start", [0, 3000, 8192 - 120])  # 随机流的开头、中间和最末尾
+def test_position_is_exact_and_threads_do_not_matter(start):
+    y = np.random.default_rng(7).normal(size=8192)[start : start + 120]
+    banks = prng.default_banks("hp", seeds=[7, 42]) + prng.default_banks("raw", seeds=[7, 42])
+    templates = prng.hp_templates(y, 0) + prng.raw_templates(y, 0)
+    one, four = (prng.search(templates, banks=banks, workers=w) for w in (1, 4))
+    assert one == four
+    h = min(one, key=lambda h: h.logp)
+    assert (h.gen, h.seed, h.offset) == ("pcg64", 7, start)

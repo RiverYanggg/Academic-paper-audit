@@ -227,7 +227,7 @@ def run_job(job_dir: Path) -> int:
     prj = Project(paper, scope="pdf", workdir=job_dir, offline=not online)
     if cache_db:
         prj.config["cache_db"] = str(cache_db)
-    prng.search.__kwdefaults__["workers"] = 2
+    prng.search.__kwdefaults__["workers"] = min(4, os.cpu_count() or 1)  # 服务器可能同时查几篇，不占满所有核
 
     ix = Index(paper)
     scan_lock = threading.Lock()

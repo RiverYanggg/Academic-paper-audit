@@ -12,6 +12,8 @@
 from __future__ import annotations
 
 import math
+import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -396,46 +398,73 @@ def search(
     for i, t in enumerate(templates):
         groups.setdefault((t.mode, len(t.t)), []).append(i)
 
-    for bank in all_banks:
-        for c0 in range(0, len(bank.specs), chunk):
-            specs = bank.specs[c0 : c0 + chunk]
-            S = np.stack([stream(g, d, k, bank.length * st)[ph::st][: bank.length] for g, d, k, st, ph in specs])
-            is_norm = np.array([s[1] == "normal" for s in specs])
-            for fname in bank.filts:
-                X = FILTERS[fname](S)
-                if bank.mode == "hp":
-                    X = d2(X)
-                X = X / X.std(axis=1, keepdims=True)
-                L = X.shape[1]
-                F = None
-                cs1 = np.concatenate([np.zeros((len(X), 1)), np.cumsum(X, axis=1)], axis=1)
-                cs2 = np.concatenate([np.zeros((len(X), 1)), np.cumsum(X * X, axis=1)], axis=1)
-                for (mode, n), idx in groups.items():
-                    if mode != bank.mode or n >= L // 2:
-                        continue
-                    if F is None:
-                        nfft = sfft.next_fast_len(L + 512, real=True)
-                        F = sfft.rfft(X.astype(np.float32), nfft, axis=1, workers=workers)
-                    m = L - n + 1
-                    var = (cs2[:, n:] - cs2[:, :-n]) - (cs1[:, n:] - cs1[:, :-n]) ** 2 / n
-                    inv = (1 / np.sqrt(np.maximum(var, 1e-9))).astype(np.float32)
-                    for i in idx:
+    order = {i: k for k, i in enumerate(i for idx in groups.values() for i in idx)}
+    unit = [(t.t / np.linalg.norm(t.t)).astype(np.float32) for t in templates]
+    dofs: dict[tuple, float] = {}
+
+    def scan(bank: _Bank, specs: list, S: np.ndarray, fname: str) -> dict[int, tuple]:
+        """一小块随机流：每个模板 |r| 最大的位置 {模板: (|r|, 行, 列, r)}，不到 0.35 的不记。"""
+        X = FILTERS[fname](S)
+        if bank.mode == "hp":
+            X = d2(X)
+        X = X / X.std(axis=1, keepdims=True)
+        L = X.shape[1]
+        todo = [(n, idx) for (mode, n), idx in groups.items() if mode == bank.mode and n < L // 2]
+        if not todo:
+            return {}
+        uniform = np.array([s[1] != "normal" for s in specs])
+        cs1 = np.concatenate([np.zeros((len(X), 1)), np.cumsum(X, axis=1)], axis=1)
+        cs2 = np.concatenate([np.zeros((len(X), 1)), np.cumsum(X * X, axis=1)], axis=1)
+        nfft = sfft.next_fast_len(L, real=True)  # 只取不越界的位置，不必为循环相关补零
+        F = sfft.rfft(X.astype(np.float32), nfft, axis=1)
+        P = np.empty_like(F)
+        out = {}
+        for n, idx in todo:
+            m = L - n + 1
+            var = (cs2[:, n:] - cs2[:, :-n]) - (cs1[:, n:] - cs1[:, :-n]) ** 2 / n
+            inv = (1 / np.sqrt(np.maximum(var, 1e-9))).astype(np.float32)
+            for i in idx:
+                only_normal = "uniform" not in templates[i].dists
+                if only_normal and uniform.all():
+                    continue
+                np.multiply(F, np.conj(sfft.rfft(unit[i], nfft)), out=P)
+                r = sfft.irfft(P, nfft, axis=1, overwrite_x=True)[:, :m]
+                r *= inv
+                if only_normal:
+                    r[uniform] = 0
+                if max(r.max(), -r.min()) < 0.35:  # 绝大多数到此为止
+                    continue
+                row, off = divmod(int(np.abs(r).argmax()), m)
+                out[i] = abs(float(r[row, off])), row, off, float(r[row, off])
+        return out
+
+    block = 32  # 每块约 1 MB，放得进缓存
+    with ThreadPoolExecutor(workers if workers > 0 else os.cpu_count() or 1) as ex:
+        for bank in all_banks:
+
+            def rows(specs, bank=bank):
+                return np.stack([stream(g, d, k, bank.length * st)[ph::st][: bank.length] for g, d, k, st, ph in specs])
+
+            for c0 in range(0, len(bank.specs), chunk):
+                specs = bank.specs[c0 : c0 + chunk]
+                parts = range(0, len(specs), block)
+                S = list(ex.map(rows, [specs[p : p + block] for p in parts]))
+                found = [(f, [ex.submit(scan, bank, specs[p : p + block], s, f) for p, s in zip(parts, S)]) for f in bank.filts]
+                for fname, futures in found:
+                    top: dict[int, tuple] = {}
+                    for p, fu in zip(parts, futures):
+                        for i, (a, row, off, rv) in fu.result().items():
+                            if i not in top or a > top[i][0]:
+                                top[i] = (a, p + row, off, rv)
+                    for i in sorted(top, key=order.get):
+                        _, row, off, rv = top[i]
                         tp = templates[i]
-                        tt = (tp.t / np.linalg.norm(tp.t)).astype(np.float32)
-                        G = np.conj(sfft.rfft(tt, nfft))
-                        r = sfft.irfft(F * G, nfft, axis=1, workers=workers)[:, :m] * inv
-                        a = np.abs(r)
-                        if "uniform" not in tp.dists:
-                            a[~is_norm] = 0
-                        j = int(a.argmax())
-                        row, off = divmod(j, m)
-                        rv = float(r[row, off])
-                        if abs(rv) < 0.35:
-                            continue
-                        lp = float(_logp(np.array([rv]), _dof(tp.t, fname, mode))[0]) + corr_log[mode]
+                        if (i, fname) not in dofs:
+                            dofs[i, fname] = _dof(tp.t, fname, tp.mode)
+                        lp = float(_logp(np.array([rv]), dofs[i, fname])[0]) + corr_log[tp.mode]
                         if lp < alpha_log10 and (i not in best or lp < best[i].logp):
                             g, d, k, st, ph = specs[row]
-                            best[i] = Hit(tp.ref, g, d, k, fname, (off - tp.start) * st + ph, st, rv, n, lp, mode, tp.label)
+                            best[i] = Hit(tp.ref, g, d, k, fname, (off - tp.start) * st + ph, st, rv, len(tp.t), lp, tp.mode, tp.label)
     return list(best.values())
 
 

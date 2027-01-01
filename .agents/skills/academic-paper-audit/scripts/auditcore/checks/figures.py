@@ -6,6 +6,8 @@ import gzip
 import hashlib
 import os
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -398,13 +400,6 @@ def vocab() -> frozenset:
     return frozenset(gzip.open(p, "rt").read().split()) if p.exists() else frozenset()
 
 
-@lru_cache(maxsize=1)
-def _ocr():
-    from rapidocr_onnxruntime import RapidOCR
-
-    return RapidOCR(intra_op_num_threads=min(4, os.cpu_count() or 1), inter_op_num_threads=1)  # 默认会占满所有核
-
-
 _SHORT = frozenset(
     "a i of to in is it by at on or as we an be if no up us he me my do so go am the and for are was not you all any can had her him his how its may new now old one our out own "
     "per put say see set she too two use way who why yes let get got has did low top end run red big few via age day sum max min bar key log map bed car eye far off".split()
@@ -465,43 +460,51 @@ def _score(r, own):
 @check("figure.garbled_text", "图中文字乱码（AI 生成插图特征）")
 def garbled(prj: Project, res: CheckResult):
     try:
-        ocr = _ocr()
+        from rapidocr_onnxruntime import RapidOCR
     except ImportError as e:
         raise Skip("未安装 OCR（pip install rapidocr-onnxruntime）") from e
     own = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", prj.paper.text)}
     imgs = sorted([im for im in paper_images(prj) if min(im.color.shape[:2]) >= 200], key=lambda im: -im.px.size)
     res.capped(len(imgs), MAX_OCR, "张图片")
-    n = 0
-    seen = set()
+    first: dict[str, object] = {}
     for im in imgs[:MAX_OCR]:
-        if im.md5 in seen:
-            continue
-        seen.add(im.md5)
-        r, _ = ocr(im.color)
-        if not r:
-            continue
-        n += 1
-        words, bad, strong, ratio = _score(r, own)
-        # 图在 PDF 里可能横放、倒放或镜像存储（靠变换矩阵摆正），OCR 会读出乱码：换个方向再认
-        for tr in (np.flipud, np.fliplr, *(lambda a, k=k: np.rot90(a, k) for k in (1, 2, 3))):
+        first.setdefault(im.md5, im)
+    local = threading.local()
+
+    def ocr(img):
+        if not hasattr(local, "run"):  # RapidOCR 的实例不能多线程共用，每个线程建一个
+            local.run = RapidOCR(intra_op_num_threads=2, inter_op_num_threads=1)
+        return local.run(np.ascontiguousarray(img))[0] or []
+
+    n = 0
+    with ThreadPoolExecutor(max(1, min(3, (os.cpu_count() or 1) // 2))) as ex:  # 不占满所有核
+        for im, r in zip(first.values(), list(ex.map(ocr, [im.color for im in first.values()]))):
+            if not r:
+                continue
+            n += 1
+            words, bad, strong, ratio = _score(r, own)
             if not (len(strong) >= 5 and ratio > 0.22):
-                break
-            q = _score(ocr(np.ascontiguousarray(tr(im.color)))[0] or [], own)
-            if len(q[0]) >= 0.5 * len(words) and q[3] < ratio:
-                words, bad, strong, ratio = q
-        if len(strong) >= 5 and ratio > 0.22:
-            res.findings.append(
-                Finding(
-                    "figure.garbled_text",
-                    Severity.HIGH if ratio > 0.33 and len(strong) >= 7 else Severity.MEDIUM,
-                    f"{im.label} 图中文字大量不成词，疑似 AI 生成插图",
-                    f"识别到 {len(words)} 个英文词，{len(bad)} 个不成词：{', '.join(b.strip('~') for b in bad[:25])}",
-                    location=im.label,
-                    benign="图像分辨率低导致 OCR 误识；非英语文字；基因/蛋白/化学名。",
-                    action="人工放大检查图中文字；AI 生成的示意图须重画并声明。",
-                    confidence=min(0.9, 0.5 + ratio),
-                    key=f"{im.label}|{im.md5[:8]}",
-                    data={"ratio": ratio, "bad": bad[:60]},
+                continue
+            # 图在 PDF 里可能横放、倒放或镜像存储（靠变换矩阵摆正），OCR 会读出乱码：换个方向再认
+            turned = [np.flipud(im.color), np.fliplr(im.color), *(np.rot90(im.color, k) for k in (1, 2, 3))]
+            for q in [_score(x, own) for x in ex.map(ocr, turned)]:
+                if len(q[0]) >= 0.5 * len(words) and q[3] < ratio:
+                    words, bad, strong, ratio = q
+                if not (len(strong) >= 5 and ratio > 0.22):
+                    break
+            if len(strong) >= 5 and ratio > 0.22:
+                res.findings.append(
+                    Finding(
+                        "figure.garbled_text",
+                        Severity.HIGH if ratio > 0.33 and len(strong) >= 7 else Severity.MEDIUM,
+                        f"{im.label} 图中文字大量不成词，疑似 AI 生成插图",
+                        f"识别到 {len(words)} 个英文词，{len(bad)} 个不成词：{', '.join(b.strip('~') for b in bad[:25])}",
+                        location=im.label,
+                        benign="图像分辨率低导致 OCR 误识；非英语文字；基因/蛋白/化学名。",
+                        action="人工放大检查图中文字；AI 生成的示意图须重画并声明。",
+                        confidence=min(0.9, 0.5 + ratio),
+                        key=f"{im.label}|{im.md5[:8]}",
+                        data={"ratio": ratio, "bad": bad[:60]},
+                    )
                 )
-            )
     res.stats["images_ocr"] = n
