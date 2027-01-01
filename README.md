@@ -54,8 +54,11 @@ You need [Git](https://git-scm.com) and [uv](https://docs.astral.sh/uv/), on mac
 ```sh
 git clone https://github.com/RiverYanggg/Preflight.git
 cd Preflight
+uv run preflight dblp   # once: the latest DBLP index, for looking up references
 uv run preflight
 ```
+
+The DBLP index lets Preflight find most computer science papers on your own disk, in milliseconds. Installing it downloads 1.1 GB, keeps 3.3 GB and can take half an hour or more. You can skip it or do it later: references are then looked up online only, which is slower, and most venue and year checks are left out. Run the command again every few months to update it.
 
 Open <http://127.0.0.1:8800> and drop in a PDF. No paper at hand? Try one of the [four example papers](examples/README.md), written with mistakes planted in them.
 

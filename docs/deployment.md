@@ -5,6 +5,7 @@ How to run Preflight for yourself, how to share it with a group, and what the AI
 ## For yourself
 
 ```sh
+uv run preflight dblp   # once, see "The DBLP index" below
 uv run preflight
 ```
 
@@ -19,7 +20,7 @@ This listens on `http://127.0.0.1:8800`, without a login. Anyone who can use thi
 | `--auth`, `--no-auth` | see below | Turn accounts on or off |
 | `--harnesses` | all | Engines to allow, for example `codex,claude` |
 
-Other commands: `preflight run` checks one PDF without the app, `preflight probe` lists the engines it finds, `preflight users` manages accounts. Each has `--help`.
+Other commands: `preflight run` checks one PDF without the app, `preflight probe` lists the engines it finds, `preflight dblp` installs or updates the [DBLP index](#the-dblp-index), `preflight users` manages accounts. Each has `--help`.
 
 To update, stop the server, then run `git pull` and start it again. Checks that were running start over.
 
@@ -49,12 +50,6 @@ None is required. The server reads the process environment first, then `.local/.
 | `PREFLIGHT_WEB_SEARCH` | `0` stops the web search for references that no database has. On by default in a full check. |
 | `PAPER_AUDIT_HOME` | Folder with an optional local DBLP index, `dblp.sqlite`. Default `~/.cache/academic-paper-audit` |
 
-The DBLP index finds computer science papers without asking anyone, and most venue and year checks need it. It takes about 4 GB. Download [dblp.xml.gz](https://dblp.org/xml/dblp.xml.gz), then:
-
-```sh
-cd .agents/skills/academic-paper-audit/scripts && uv run python -m auditcore.dblp_local ~/Downloads/dblp.xml.gz
-```
-
 **Server**
 
 | Variable | Meaning |
@@ -66,6 +61,21 @@ cd .agents/skills/academic-paper-audit/scripts && uv run python -m auditcore.dbl
 | `CHROME_BIN` | Browser used to export PDF reports, if none is found |
 
 To export PDF reports, the server needs Chrome, Chromium or Edge, and a Chinese font. On Debian and Ubuntu: `apt install fonts-noto-cjk`. If either is missing, the app opens the print dialog of your own browser instead.
+
+## The DBLP index
+
+[DBLP](https://dblp.org) lists about nine million computer science papers, including arXiv preprints, and gives its data away under CC0. With a copy on your disk, most references are found in milliseconds without asking anyone. Most venue and year checks need it.
+
+```sh
+uv run preflight dblp
+```
+
+This downloads the file that DBLP publishes every day (1.1 GB), checks it, and builds the index. Allow half an hour or more: the download depends on DBLP's server, and building takes about five minutes. It needs 5 GB of free space while it runs and keeps 3.3 GB. No GPU is needed. If the download stops, run the command again and it continues.
+
+- **The index does not update itself.** Run the same command every few months. The old index stays in use until the new one is ready, and the server does not have to be restarted. To do it every month with cron: `0 3 1 * * cd /srv/Preflight && .venv/bin/preflight dblp`.
+- **Newer papers are not reported as missing.** What is not in the index is looked up online.
+- **Without a good connection on the server,** download [dblp.xml.gz](https://dblp.org/xml/dblp.xml.gz) elsewhere, copy it over and run `uv run preflight dblp dblp.xml.gz`.
+- **Another folder:** set `PAPER_AUDIT_HOME`, for example to share one index between several users of a machine.
 
 ## For a group
 
@@ -80,7 +90,9 @@ To export PDF reports, the server needs Chrome, Chromium or Edge, and a Chinese 
 
    It asks for the password. If you use another data folder, put it before the subcommand: `preflight users --data /srv/preflight create-admin …`. Papers checked earlier without accounts are assigned to this administrator.
 
-2. **Start the server with accounts on.**
+2. **Install the [DBLP index](#the-dblp-index)**, with the account that runs the server: `uv run preflight dblp`.
+
+3. **Start the server with accounts on.**
 
    ```sh
    uv run preflight --auth --harnesses codex
@@ -88,9 +100,9 @@ To export PDF reports, the server needs Chrome, Chromium or Edge, and a Chinese 
 
    Accounts turn on by themselves only when `--host` is not a loopback address. Behind a proxy the server still listens on `127.0.0.1`, so `--auth` is required there.
 
-3. **Put HTTPS in front of it**, as shown [below](#reverse-proxy).
+4. **Put HTTPS in front of it**, as shown [below](#reverse-proxy).
 
-4. **Invite people.** Create codes in the app or on the command line. Each person registers with a code.
+5. **Invite people.** Create codes in the app or on the command line. Each person registers with a code.
 
    ```sh
    uv run preflight users create-invite --max-uses 5 --days 7 --quota 10

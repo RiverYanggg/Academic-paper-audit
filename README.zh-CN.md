@@ -56,8 +56,11 @@ Preflight 像一位细心的审稿人那样读论文。给它一份 PDF，它会
 ```sh
 git clone https://github.com/RiverYanggg/Preflight.git
 cd Preflight
+uv run preflight dblp   # 只需一次：安装最新的 DBLP 索引，用来核对参考文献
 uv run preflight
 ```
+
+有了 DBLP 索引，大多数计算机类文献在本地几毫秒就能查到。安装时下载 1.1 GB，装好后占 3.3 GB，通常要半小时以上。也可以跳过，以后再装：那样参考文献只能联网查，会慢一些，多数出处和年份也核对不了。每隔几个月再运行一次这条命令，就会更新到最新版。
 
 打开 <http://127.0.0.1:8800>，拖入 PDF。手边没有论文时，可以用 [4 篇示例论文](examples/README.md)，里面预先埋了错误。
 

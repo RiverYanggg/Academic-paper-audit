@@ -8,6 +8,7 @@
 - References that exist are also compared with their record: venue, year and full author list. The finding shows the right entry as BibTeX, with a button to copy it.
 - One grouped, low-level suggestion each for preprints that have since been published, conference years off by one, and duplicate entries. Withdrawn arXiv papers are reported.
 - Europe PMC and Open Library as further sources.
+- `preflight dblp` downloads the latest DBLP data and builds the local index. Run it again to update.
 - A full check searches the web for references that no database has, opens the page and compares title and authors. `PREFLIGHT_WEB_SEARCH=0` turns this off, `preflight probe --web` tests it.
 
 ### Changed

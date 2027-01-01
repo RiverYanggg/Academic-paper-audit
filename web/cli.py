@@ -4,6 +4,7 @@ preflight                 start the web app (same as `serve`)
 preflight serve --port 9000
 preflight run --harness codex --pdf paper.pdf --out out/ --online
 preflight probe           list the AI engines found on this machine
+preflight dblp            download the latest DBLP index for fast reference lookup, or update it
 preflight users --help    manage accounts for a shared server
 """
 
@@ -22,6 +23,13 @@ def main(argv: list[str] | None = None) -> int | None:
         from harnesses.__main__ import main as harness_main
 
         return harness_main(args)
+    if command == "dblp":
+        from .config import load_local_env
+
+        load_local_env()  # PAPER_AUDIT_HOME may be set there
+        from auditcore import dblp_local
+
+        return dblp_local.main(args[1:])
     if command == "users":
         from .auth import _cli
 

@@ -6,12 +6,18 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import html
 import os
 import re
+import shutil
 import sqlite3
+import sys
 import threading
+import time
 from pathlib import Path
+
+import requests
 
 from .refs import norm
 from .venues import STREAMS, keywords, same_series
@@ -19,7 +25,69 @@ from .venues import STREAMS, keywords, same_series
 URL = "https://dblp.org/xml/dblp.xml.gz"
 DEFAULT = Path(os.environ.get("PAPER_AUDIT_HOME") or "~/.cache/academic-paper-audit").expanduser() / "dblp.sqlite"
 TYPES = ("article", "inproceedings", "proceedings", "book", "incollection", "phdthesis", "mastersthesis", "data")
+NEED_GB = 5  # 压缩包 1.1 GB 加索引 3.3 GB，实测最多占 4.2 GB
 _local = threading.local()
+
+
+def fetch(folder: Path, progress=print) -> Path:
+    """下载官方当天的 dblp.xml.gz：中断后接着下，下完按官方 md5 校验。"""
+    headers = {"User-Agent": "preflight-citation-checker/0.1", "Accept-Encoding": "identity"}
+    r = requests.get(URL + ".md5", headers=headers, timeout=30)
+    r.raise_for_status()
+    want = r.text.split()[0].lower()
+    part = folder / f".dblp-{want}.part"
+    for old in folder.glob(".dblp-*.part"):  # 以前没下完的旧版本
+        if old != part:
+            old.unlink()
+    have, total, idle, shown = part.stat().st_size if part.exists() else 0, 0, 0, -1
+    while not total or have < total:
+        before = have
+        try:
+            with requests.get(URL, headers=headers | ({"Range": f"bytes={have}-"} if have else {}), stream=True, timeout=(15, 60)) as r:
+                if r.status_code == 416:  # 已经下完
+                    break
+                r.raise_for_status()
+                if r.status_code != 206:
+                    have = 0
+                total = have + int(r.headers.get("Content-Length") or 0)
+                with part.open("ab" if have else "wb") as f:
+                    for chunk in r.iter_content(1 << 20):
+                        f.write(chunk)
+                        have += len(chunk)
+                        if total and (pct := have * 100 // total) // 5 != shown:
+                            shown = pct // 5
+                            progress(f"  {pct}% of {total / 1e9:.1f} GB")
+            if not total:  # 没有给出长度，只能靠校验值判断
+                break
+        except requests.RequestException as e:
+            idle = 0 if have > before else idle + 1
+            if idle >= 5:
+                raise
+            progress(f"  connection lost ({type(e).__name__}), continuing")
+            time.sleep(3 * (idle + 1))
+    with part.open("rb") as f:
+        got = hashlib.file_digest(f, "md5").hexdigest()
+    if got != want:
+        part.unlink()
+        raise ValueError("the downloaded file does not match its checksum")
+    return part
+
+
+def install(out: Path = DEFAULT, progress=print) -> int:
+    """下载官方最新数据并建索引；建好才替换旧索引，期间照常可用。"""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if (free := shutil.disk_usage(out.parent).free / 1e9) < NEED_GB:
+        raise OSError(f"{out.parent} has {free:.1f} GB free, about {NEED_GB} GB are needed")
+    progress(f"Downloading {URL}")
+    try:
+        src = fetch(out.parent, progress)
+    except ValueError:  # 官方每天重建，下载途中可能正好换了新文件
+        progress("The file changed during the download, starting again")
+        src = fetch(out.parent, progress)
+    progress("Building the index")
+    n = build(src, out, progress)
+    src.unlink()
+    return n
 
 
 def _records(fp):
@@ -48,6 +116,16 @@ def build(src: Path, out: Path = DEFAULT, progress=print) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")
     tmp.unlink(missing_ok=True)
+    try:
+        n = _build(src, tmp, progress)
+        tmp.replace(out)
+    finally:
+        tmp.unlink(missing_ok=True)
+    build_aux(out)
+    return n
+
+
+def _build(src: Path, tmp: Path, progress) -> int:
     db = sqlite3.connect(tmp)
     db.executescript("""pragma journal_mode=off; pragma synchronous=off;
         create table pub(id integer primary key, nt text, title text, authors text, year int, key text);
@@ -78,15 +156,13 @@ def build(src: Path, out: Path = DEFAULT, progress=print) -> int:
                 db.executemany("insert into ft(rowid,nt) values(?,?)", B)
                 A, B = [], []
                 if n % 1000000 == 0:
-                    progress(f"  {n} 条")
+                    progress(f"  {n:,} records")
     db.executemany("insert into pub values(?,?,?,?,?,?)", A)
     db.executemany("insert into ft(rowid,nt) values(?,?)", B)
     db.execute("create index i_nt on pub(nt)")
     db.execute("insert into ft(ft) values('optimize')")
     db.commit()
     db.close()
-    tmp.replace(out)
-    build_aux(out)
     return n
 
 
@@ -95,10 +171,12 @@ def available(path: Path | None = None) -> bool:
 
 
 def _db(path: Path):
+    st = path.stat()
+    stamp = (path, st.st_ino, st.st_mtime_ns)  # 核查途中更新了索引就重新打开：出处索引里的编号只对得上同一版
     c = getattr(_local, "db", None)
-    if c is None or getattr(_local, "path", None) != path:
+    if c is None or getattr(_local, "db_stamp", None) != stamp:
         c = _local.db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, check_same_thread=False)
-        _local.path = path
+        _local.db_stamp = stamp
     return c
 
 
@@ -304,7 +382,25 @@ def series_titles(stream: str, path: Path | None = None) -> list[str]:
     return [r[0] for r in _aux(path).execute("select nt from series where stream=? order by id desc limit 12", (stream,))]
 
 
-if __name__ == "__main__":  # python -m auditcore.dblp_local dblp.xml.gz
-    import sys
+def main(argv: list[str]) -> int:
+    """不带参数时下载官方最新数据；也可以给一个已经下载好的 dblp.xml.gz。"""
+    if argv and (argv[0].startswith("-") or len(argv) > 1):
+        print(
+            "Usage: preflight dblp [dblp.xml.gz]\n\nDownload the latest DBLP data and build the local index, or build it from a file you have."
+        )
+        return 0 if argv[0] in ("-h", "--help") else 2
+    say = lambda s: print(s, flush=True)  # noqa: E731
+    try:
+        n = build(Path(argv[0]), progress=say) if argv else install(progress=say)
+    except KeyboardInterrupt:
+        print("\nStopped. Run the same command to continue.", file=sys.stderr)
+        return 130
+    except (OSError, ValueError, EOFError, sqlite3.Error) as e:  # 网络错误也是 OSError
+        print(f"Could not install the DBLP index: {e}\nRun the same command to try again.", file=sys.stderr)
+        return 1
+    print(f"{n:,} records in {DEFAULT}")
+    return 0
 
-    print(f"{build(Path(sys.argv[1])):,} -> {DEFAULT}")
+
+if __name__ == "__main__":  # python -m auditcore.dblp_local [dblp.xml.gz]
+    raise SystemExit(main(sys.argv[1:]))

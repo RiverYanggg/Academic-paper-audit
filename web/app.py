@@ -36,6 +36,7 @@ from .config import (
     MAX_PDF_PAGES,
     REPO_ROOT,
     auth_enabled_from_env,
+    dblp_status,
     default_daily_quota,
     enabled_harnesses_from_env,
     get_harnesses_info,
@@ -2109,4 +2110,6 @@ def serve(
     print(f"Preflight: http://{shown_host}:{port} (bind={host})", flush=True)
     print(f"Data directory: {app.state.data_dir}", flush=True)
     print(f"Auth mode: {'ENABLED (multi-user)' if app.state.auth_enabled else 'DISABLED (local single-user)'}", flush=True)
+    if not dblp_status()[0]:
+        print("Reference lookup is slower without the DBLP index. To install it: uv run preflight dblp", flush=True)
     uvicorn.run(app, host=host, port=port, log_level="warning")
