@@ -61,8 +61,8 @@ export function createProgress(id, { cancel }) {
     if (D.job.mode === 'full' && D.job.harness !== 'program_only') {
       const end = pg.agent?.state === 'ok' ? 'ok' : 'part';
       const second = pg.agent?.pass === 2;
-      out.push({ name: 'AI 通读全文', state: second ? 'ok' : stage === 'agent_review' ? 'run' : past(2) ? end : 'wait' });
-      if (D.job.harness === 'codex') out.push({ name: 'AI 查漏', state: past(2) ? end : second ? 'run' : 'wait' });
+      out.push({ name: 'AI 通读全文', state: second ? 'ok' : past(2) ? end : pg.agent?.state === 'running' ? 'run' : 'wait' });
+      out.push({ name: D.job.harness === 'codex' ? 'AI 查漏与核对' : 'AI 核对程序提醒', state: past(2) ? end : second ? 'run' : 'wait' });
     }
     out.push({ name: '生成报告', state: stage === 'done' ? 'ok' : stage === 'export' ? 'run' : 'wait' });
     return out;

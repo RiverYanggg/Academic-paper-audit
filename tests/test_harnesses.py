@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -185,7 +186,7 @@ def test_extract_and_validate_review_json(tmp_path):
     extracted = adapters.extract_review_json(tmp_path / "missing.json", final_text=fenced)
     assert extracted is not None
     cleaned = adapters.validate_review_payload(extracted, schema_path=schema_path)
-    assert set(cleaned.keys()) == {"summary", "limitations", "issues", "fallback", "status", "calculations"}
+    assert set(cleaned.keys()) == {"summary", "limitations", "issues", "fallback", "status", "calculations", "alerts"}
     assert cleaned["issues"][0]["severity"] == "HIGH"
     assert "extra_field_should_be_stripped" not in cleaned["issues"][0]
 
@@ -474,8 +475,86 @@ def test_second_pass_cancel_and_other_harnesses(monkeypatch, tmp_path):
         res, _, prompts, _ = _run_passes(m, tmp_path / "a", [_review("合计错误"), 130])
     assert not res["ok"] and res["exit_code"] == 130 and len(prompts) == 2
     with monkeypatch.context() as m:
-        res, _, prompts, passes = _run_passes(m, tmp_path / "b", [_review("合计错误")], harness="deepseek")
-    assert res["ok"] and len(prompts) == 1 and passes == []
+        res, _, prompts, passes = _run_passes(m, tmp_path / "b", [_review("合计错误"), _review()], harness="deepseek")
+    assert res["ok"] and passes == [2]  # other engines only check the program results, they do not search again
+    assert adapters.CHECK_ONLY_PROMPT in prompts[1] and adapters.SECOND_PASS_PROMPT not in prompts[1]
+
+
+def _alert(fp, severity="MEDIUM", check="numeric.table_mean", location="Table 2 (p.4)"):
+    return {"fingerprint": fp, "severity": severity, "check": check, "location": location, "title": f"提醒 {fp}", "evidence": "证据"}
+
+
+def _signals(*alerts, tables=(), **checks):
+    rows = [{"check": "numeric.table_mean", "status": "ok", "stats": {"numeric_tables": list(tables)}, "findings": list(alerts)}]
+    return {"offline": True, "checks": rows + [{"check": k, "status": v, "note": "没有网络", "findings": []} for k, v in checks.items()]}
+
+
+def test_only_a_reasoned_rejection_drops_a_program_alert():
+    review = adapters.validate_review_payload(_review("表 2 均值算错"))
+    answer = lambda i, v, reason="查过原文", issue="": dict(id=i, verdict=v, reason=reason, issue=issue)
+    review["alerts"] = [
+        answer("a", "adopted", issue="表 2 均值算错"),  # the first pass had reported it
+        answer("b", "adopted", issue="忘了写进清单"),  # claimed, but there is no such issue
+        answer("c", "rejected"),
+        answer("d", "rejected", reason=""),
+        answer("e", "unverified", reason="缺少原始数据"),
+        answer("f", "unverified", reason="缺少原始数据"),
+    ]
+    adapters.settle_alerts(review, _signals(*map(_alert, "abcde"), _alert("f", "LOW"), _alert("g", "BLOCKER"), _alert("h", "INFO")))
+    assert [x["title"] for x in review["issues"]] == ["表 2 均值算错", "提醒 b", "提醒 d", "提醒 e", "提醒 g"]
+    kept = {x["title"]: x for x in review["issues"]}
+    assert kept["提醒 b"]["requires_correction"] and not kept["提醒 e"]["requires_correction"]
+    assert kept["提醒 g"]["severity"] == "HIGH" and kept["提醒 g"]["page"] == 4 and "没有答复" in kept["提醒 g"]["evidence"]
+    assert "".join(a["id"] for a in review["alerts"]) == "abcdefg"
+    assert review["status"] == "partial" and review["limitations"].startswith("2 条程序提醒没有得到 AI 答复")
+
+
+def test_tables_without_a_recalculation():
+    sig = _signals(tables=[f"Table {n}" for n in (1, 2, 3, 4, 5, 11, "A1", "IV")])
+    calc = lambda t, d="": dict(target=t, status="consistent", detail=d)
+    assert adapters.missing_tables(sig, [calc("表1–3"), calc("附录", "Table A1 与 Table IV 一致"), "Tables 4 and 5"]) == ["Table 11"]
+    assert adapters.missing_tables(sig, [calc("Table 11")])[0] == "Table 1"
+    sig = _signals(tables=["Table D.1", "Table H.2", "Table H.4", "Table H.5", "Table 2"])
+    assert adapters.missing_tables(sig, [calc("表H.1–H.4"), calc("附录 Table D.1")]) == ["Table H.5", "Table 2"]
+    first, second = (adapters.validate_review_payload(_review(calcs=c)) for c in ([calc("Table 1")], [calc("Table 11"), calc("Table 2")]))
+    assert [c["target"] for c in adapters.merge_reviews(first, second, ["Table 11"])["calculations"]] == ["Table 1", "Table 11"]
+
+
+def test_second_pass_prompt_lists_what_is_left_to_do():
+    sig = _signals(_alert("a"), _alert("h", "INFO"), **{"citation.verify": "skipped"})
+    text = adapters.build_second_pass_prompt("任务", [], search=False, signals=sig, tables=["Table 4"])
+    assert text.startswith("任务") and '"id": "a"' in text and '"id": "h"' not in text
+    assert "citation.verify（skipped）" in text and "复算记录：Table 4" in text
+
+
+def test_paper_is_read_while_the_checks_still_run(monkeypatch, tmp_path):
+    import hashlib
+
+    sig, events = tmp_path / "signals.json", []
+    (tmp_path / "p1.jpg").write_bytes(b"x")
+    monkeypatch.setattr(adapters, "build_harness_command", lambda h, prompt, **kw: (["fake", prompt], {}, [], "m"))
+    real_run, started = adapters._run_subprocess_streaming, threading.Event()
+
+    def fake_run(cmd, **kwargs):
+        if cmd[0] != "fake":
+            return real_run(cmd, **kwargs)
+        events.append(("read", sig.is_file(), "提醒 a" in cmd[1]))
+        started.set()
+        (tmp_path / "review.json").write_text(json.dumps(_review(), ensure_ascii=False), encoding="utf-8")
+        return 0, "", "", False, False
+
+    def wait():
+        assert started.wait(10)
+        pdf = hashlib.sha256(SAMPLE_PDF.read_bytes()).hexdigest()
+        sig.write_text(json.dumps({"pdf": pdf, **_signals(_alert("a"))}), encoding="utf-8")
+        return True
+
+    monkeypatch.setattr(adapters, "_run_subprocess_streaming", fake_run)
+    run = lambda w: adapters.run_harness_audit(
+        "codex", SAMPLE_PDF, tmp_path, repo_root=REPO_ROOT, timeout_sec=120, signals_path=sig, wait_signals=w
+    )
+    assert run(wait)["ok"] and events == [("read", False, False), ("read", True, True)]
+    assert not run(lambda: False)["ok"]
 
 
 def test_results_of_an_earlier_run_are_not_reused(tmp_path):

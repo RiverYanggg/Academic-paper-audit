@@ -61,6 +61,8 @@ def _spans(t: Table, J: int, avgcols: list[int]):
 def table_mean(prj: Project, res: CheckResult):
     T = all_tables(prj)
     res.stats["tables"] = len(T)
+    numeric = [t.label for t in T if t.label and sum(c is not None and c.is_num for _, row in t.rows for c in row) >= 4]
+    res.stats["numeric_tables"] = list(dict.fromkeys(numeric))  # AI 通读后据此核对有没有漏算的表
     res.stats["avg_columns_checked"] = 0
     if not T:
         res.note = "未能抽取到表格；建议提供 LaTeX 源码（tex:）以便精确解析。"

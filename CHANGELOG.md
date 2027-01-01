@@ -15,9 +15,13 @@
 
 - Looking up references is faster. DataCite, which takes 10 to 20 seconds per search, is no longer asked about entries from well-known venues or arXiv, and is not asked twice. With `OPENALEX_API_KEY`, OpenAlex is asked before Crossref. With `PREFLIGHT_MAILTO`, Crossref is asked 3 times a second instead of once. Retraction notices are looked up while references are checked, not afterwards.
 - Checking figures for random-number traces and garbled lettering is faster, with the same findings. A paper with many curves that took nine minutes now takes about one.
+- The AI reads the paper before it sees the program results, and starts while references are still being looked up.
+- The AI answers every program alert. Only a rejection with a reason removes an alert from the report; the reason is shown.
+- Tables with numbers that the AI did not recalculate are named in the report.
 
 ### Fixed
 
+- Alerts the AI had reported were sometimes listed as excluded, with an unrelated reason.
 - Bibliographies in Elsevier, Harvard and two-column layouts, with LaTeX in titles, or with URLs split over two lines are parsed more reliably. "URL", "doi:" and "Accessed" are no longer taken for the title.
 - Splitting the bibliography could take minutes on papers with a long appendix. It now takes seconds.
 - Numbered lists in answers of 问问 AI kept starting again at 1.

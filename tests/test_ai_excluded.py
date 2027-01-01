@@ -56,6 +56,15 @@ def test_adopted_alerts_are_not_listed():
     assert [f["fingerprint"] for f in _ai_excluded(_sig(CIT), other, {}, {}, [])[1]] == ["fpcit"]
 
 
+def test_answers_decide_what_is_listed():
+    answer = lambda v: [{"id": "fpcit", "verdict": v, "reason": "查到了出版页"}]
+    # the wording and place no longer matter, and the reason is the one the AI gave
+    (row,) = _ai_excluded(_sig(CIT), [], {}, {}, [FALLBACK], answer("rejected"))[1]
+    assert row["ai_reason"] == "查到了出版页"
+    assert _ai_excluded(_sig(CIT), [], {}, {}, [], answer("adopted")) == ([], [])
+    assert _ai_excluded(_sig(CIT), [], {}, {}, [], answer("unverified")) == ([], [])  # kept as a finding
+
+
 def test_restore_moves_alert_back_into_findings():
     tri = {"fpcit": {"status": "open", "note": "", "updated": 1.0}}
     restored, excluded = _ai_excluded(_sig(CIT, AID), [], tri, {}, [FALLBACK])

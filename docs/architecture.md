@@ -31,19 +31,24 @@ flowchart TD
 2. **Queue.** `web/app.py` starts `web/worker.py` as a separate process for each job, two at a time by default (`--workers`). The worker writes files into the job's folder and never touches the database.
 3. **Render.** Every page becomes a JPEG, for the viewer and for engines that can look at images.
 4. **Program checks.** Results go to `signals.json`. Local checks run one after another because MuPDF is not thread-safe. Checks that use the network run in parallel.
-5. **Reading.** The engine gets the PDF, the page images, `signals.json` and the full text with a number on every line. It is told to read the paper first and look at the program results second. It writes `review.json`.
-   Before that, `harnesses/websearch.py` searches the web for references no database has, and `auditcore/webpage.py` checks each page it finds. The results are written into `signals.json`.
+5. **Reading.** The engine gets the PDF, the page images and the full text with a number on every line. It starts together with step 4 and does not see the program results yet.
+   Meanwhile, `harnesses/websearch.py` searches the web for references no database has, and `auditcore/webpage.py` checks each page it finds. The results are written into `signals.json`.
+   A second session then checks the program results. See [Two reading passes](#two-reading-passes). The engine writes `review.json`.
 6. **Report.** `export.py` merges the review with the status of each check, and `locate.py` finds each finding in the PDF.
 7. **Review.** You mark findings as handled or as false alarms (a reason is required) and add notes.
 8. **Sign and export.** The signature covers the report, the PDF's SHA-256, and the status and note of every finding. If any of these changes, the signature is no longer valid and is left out of the export. PDF export needs Chrome, Chromium or Edge and a Chinese font on the machine that runs Preflight. Without them, use your browser's print dialog.
 
-In a full check, the report holds what the AI wrote after checking the program results. Program alerts it did not adopt are not lost: the checks tab lists them as excluded, with the AI's reason when it gave one. You can restore them. Until you do, they are not in the exported report.
+In a full check, the AI has to answer every program alert: adopted, rejected with a reason, or could not be settled. Only a rejection with a reason takes an alert out of the report. The checks tab lists those as excluded, with the reason, and you can restore them. An alert that was adopted but not written up, not settled or not answered stays in the report for you to decide. Hints of the lowest level are the exception: unless adopted, they are listed as excluded too.
 
 ## Two reading passes
 
-One pass can stop at the first mistake in a place, or take a wrong number in the paper for granted. So after the first pass a new session starts. It gets the same material plus the page, place and title of each finding already reported, and looks only for what was missed. New findings are added. Nothing from the first pass is removed.
+The first pass reads the paper without the program results, so they cannot steer it. It runs while references are still being looked up.
 
-This was measured with Codex only, so only engines in `SECOND_PASS_HARNESSES` (`harnesses/adapters.py`), currently `codex`, run it. It takes more time and produces more findings to go through. See the [benchmark](../benchmark/README.md).
+Then a new session starts. It gets the same material plus the page, place and title of each finding already reported. It answers the program alerts, looks into checks that did not finish, and recalculates tables with numbers that the first pass left no record of. Tables still without a record are named in the report, and the reading is marked `partial`.
+
+One pass can stop at the first mistake in a place, or take a wrong number in the paper for granted. So with Codex the second session also searches for what was missed. New findings are added. Nothing from the first pass is removed.
+
+This search was measured with Codex only, so only engines in `SECOND_PASS_HARNESSES` (`harnesses/adapters.py`), currently `codex`, do it. It takes more time and produces more findings to go through. See the [benchmark](../benchmark/README.md).
 
 ## When something fails
 
@@ -64,7 +69,7 @@ Only `ok` can be shown as passed. The other three appear as unfinished in the ap
 | A bibliography service | Other services are tried. References that stay open are listed for you to verify, not reported as fake. |
 | The AI engine, first pass | The job fails. You can retry, or keep a report from the program checks alone. |
 | The AI engine, after it wrote a valid review | The review is used. |
-| The second pass | The first review is kept. The reading is marked `partial` and the report says why. |
+| The second pass | The first review is kept, and program alerts stay in the report unchecked. The reading is marked `partial` and the report says why. |
 | Locating a finding | No box is drawn. The viewer opens the page if it is known. |
 | The server restarts | Running jobs go back to the queue and start again. |
 

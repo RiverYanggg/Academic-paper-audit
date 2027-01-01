@@ -255,12 +255,15 @@ def _ai_excluded(
     triage_map: dict[str, dict[str, Any]],
     locate_map: dict[str, Any],
     texts: list[str],
+    alerts: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Program alerts (signals.json) that the AI review did not carry into the final report.
 
     Returns (restored, excluded): alerts the author re-opened (they carry a triage record and are shown
     as ordinary findings) and alerts that stay excluded, each with the AI's reason where one is written.
+    Reviews made before the AI had to answer every alert (`alerts`) are matched by place and wording.
     """
+    answers = {a["id"]: a for a in alerts or []}
     if not signals:
         return [], []
     fps = {f["fingerprint"] for f in findings}
@@ -274,10 +277,13 @@ def _ai_excluded(
             fp = f.get("fingerprint")
             if not fp or fp in fps or f.get("severity") == "INFO":
                 continue
+            answer = answers.get(fp)
+            if answer and (answer["verdict"] == "adopted" or answer["verdict"] == "unverified" and f.get("severity") != "LOW"):
+                continue  # already among the findings
             page = _extract_page_num(f, locate_map.get(fp) or [])
             loc = str(f.get("location") or "")
             adopted = False
-            for g in findings:
+            for g in [] if answer else findings:
                 if g.get("check") != cid:
                     continue
                 if cid.startswith("citation."):
@@ -290,7 +296,7 @@ def _ai_excluded(
                 continue
             row = _finding_row(f, cid, chk.get("name", cid), locate_map.get(fp) or [], triage_map.get(fp))
             row["ai_excluded"] = True
-            row["ai_reason"] = _ai_exclusion_reason(f, texts)
+            row["ai_reason"] = answer["reason"] if answer else _ai_exclusion_reason(f, texts)
             (restored if fp in triage_map else excluded).append(row)
     return restored, excluded
 
@@ -525,6 +531,7 @@ def _build_findings_and_checks(
             st = chk.get("stats") or {}
             agent_meta["summary"] = str(st.get("summary") or "")
             agent_meta["fallback"] = str(st.get("fallback") or "")
+            agent_meta["alerts"] = st.get("alerts") or []
             agent_meta["calculations"] = [
                 x if isinstance(x, dict) else str(x)
                 for x in (st.get("calculations") or [])
@@ -1034,6 +1041,7 @@ def create_app(
             triage_raw,
             loc,
             [agent_meta["fallback"], agent_meta["limitations"], agent_meta["summary"]],
+            agent_meta.get("alerts"),
         )
         if restored:
             findings = sorted(findings + restored, key=lambda x: (SEV_RANK.get(x["severity"], 9), x["page"] or 9999, x["title"]))

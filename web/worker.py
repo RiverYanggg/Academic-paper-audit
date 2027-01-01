@@ -12,6 +12,7 @@ import signal
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -210,6 +211,7 @@ def run_job(job_dir: Path) -> int:
     # Stage 2: Deterministic Program Scan
     pg["stage"] = "program_scan"
     append_log(log_path, "阶段 2/4：运行确定性程序核验 (scan)…")
+    pg_lock = threading.Lock()  # the scan and the reading both report progress
 
     from auditcore import prng
     from auditcore.context import Paper, Project
@@ -230,14 +232,13 @@ def run_job(job_dir: Path) -> int:
     prng.search.__kwdefaults__["workers"] = min(4, os.cpu_count() or 1)  # 服务器可能同时查几篇，不占满所有核
 
     ix = Index(paper)
-    scan_lock = threading.Lock()
     done_steps = [0]
     last_ev_flush = [0.0]
     total_steps = max(1, len(sel))
     scan_span = 30 if is_full else 75
 
     def _on_check_start(chk):
-        with scan_lock:
+        with pg_lock:
             step = next((s for s in pg["steps"] if s["id"] == chk.id), None)
             if step is not None and step["state"] == "wait":
                 step["state"] = "running"
@@ -249,7 +250,7 @@ def run_job(job_dir: Path) -> int:
             return
         now = time.time()
         should_flush = False
-        with scan_lock:
+        with pg_lock:
             step = next((s for s in pg["steps"] if s["id"] == chk_id), None)
             if step is not None and step["state"] in ("wait", "running"):
                 step["state"] = "running"
@@ -264,7 +265,7 @@ def run_job(job_dir: Path) -> int:
             append_log(log_path, f"  [{chk_id}] {msg}")
 
     def _on_check_done(chk, res):
-        with scan_lock:
+        with pg_lock:
             done_steps[0] += 1
             step = next((s for s in pg["steps"] if s["id"] == chk.id), None)
             n_med = sum(1 for f in res.findings if int(f.severity) >= 2)
@@ -291,16 +292,69 @@ def run_job(job_dir: Path) -> int:
         append_log(log_path, f"  [{res.status}] {chk.name} ({res.seconds:.1f}s, {n_med} 条中高等级线索)")
 
     scan_started = time.time()
-    check_results = [
-        c.to_dict()
-        for c in run_checks(
-            prj,
-            only=only,
-            progress=_on_check_done,
-            on_start=_on_check_start,
-            on_event=_on_check_event,
+    scan_done = threading.Event()
+    if is_full:  # the AI reads the paper while the checks run; it gets their results afterwards
+        from harnesses.adapters import run_harness_audit
+
+        append_log(log_path, f"同时启动 {harness} 通读论文…")
+        agent_t0 = time.time()
+        span = [agent_t0, 50, 70]  # share of the progress bar for the current pass: start time, from, to
+        last_pg_flush = [0.0]
+        pg["agent"] = {"state": "running", "act": f"正在调用 {harness} 通读论文…", "seconds": 0}
+
+        def _on_pass(n: int):
+            append_log(log_path, "第一遍通读完成，开始第二遍：查漏并核对程序提醒…")
+            with pg_lock:
+                span[:] = [time.time(), 70, 88]
+                pg["agent"].update({"pass": n, "act": "核对程序提醒"})
+                pg["percent"] = 70
+                atomic_write_json(progress_path, pg)
+
+        def _on_harness_log(line: str):
+            clean = redact_secrets(str(line)).strip()
+            if not clean:
+                return
+            append_log(log_path, clean)
+            with pg_lock:
+                now = time.time()
+                if now - last_pg_flush[0] < 1.2:
+                    return
+                last_pg_flush[0] = now
+                pg["agent"]["act"] = clean[:140]
+                pg["agent"]["seconds"] = round(now - agent_t0, 1)
+                if pg["stage"] == "agent_review":  # until then the bar belongs to the checks
+                    t0, lo, hi = span
+                    pg["percent"] = min(hi, lo + int((hi - lo) * (1.0 - 1.0 / (1.0 + (now - t0) / 90.0))))
+                atomic_write_json(progress_path, pg)
+
+        def _wait_signals() -> bool:
+            while not scan_done.wait(0.5):
+                if cancel_event.is_set():
+                    return False
+            return not cancel_event.is_set()
+
+        reading = ThreadPoolExecutor(1).submit(
+            run_harness_audit,
+            harness,
+            pdf_path,
+            job_dir,
+            repo_root=repo_root,
+            signals_path=signals_path,
+            model=model or None,
+            online=online,
+            timeout_sec=int(cfg.get("timeout_sec") or 1200),
+            on_log=_on_harness_log,
+            cancel_event=cancel_event,
+            on_pass=_on_pass,
+            wait_signals=_wait_signals,
         )
-    ]
+
+    try:
+        results = run_checks(prj, only=only, progress=_on_check_done, on_start=_on_check_start, on_event=_on_check_event)
+    except BaseException:
+        cancel_event.set()  # do not leave the reading waiting for results that will never come
+        raise
+    check_results = [c.to_dict() for c in results]
     for c in check_results:
         st = c.get("stats") or {}
         if (
@@ -332,55 +386,14 @@ def run_job(job_dir: Path) -> int:
     # Stage 3: Agent Review (Full Mode)
     actual_model = model
     if is_full:
-        pg["stage"] = "agent_review"
-        pg["percent"] = 48
-        pg["agent"] = {"state": "running", "act": f"正在调用 {harness} 通读论文与复核信号…", "seconds": 0}
-        atomic_write_json(progress_path, pg)
-        append_log(log_path, f"阶段 3/4：启动 {harness} Agent 通读与复核…")
-
-        from harnesses.adapters import SECOND_PASS_HARNESSES, run_harness_audit
-
-        agent_t0 = time.time()
-        # Share of the progress bar for the current reading pass: start time, from, to.
-        span = [agent_t0, 50, 70 if harness in SECOND_PASS_HARNESSES else 88]
-
-        def _on_pass(n: int):
-            append_log(log_path, "第一遍通读完成，开始第二遍查漏…")
-            span[:] = [time.time(), 70, 88]
-            pg["agent"].update({"pass": n, "act": "第二遍查漏"})
-            pg["percent"] = 70
+        with pg_lock:
+            pg["stage"] = "agent_review"
+            pg["percent"] = max(48, pg["percent"])
+            span[0] = time.time()
             atomic_write_json(progress_path, pg)
-
-        last_pg_flush = [0.0]
-
-        def _on_harness_log(line: str):
-            clean = redact_secrets(str(line)).strip()
-            if not clean:
-                return
-            append_log(log_path, clean)
-            now = time.time()
-            if now - last_pg_flush[0] >= 1.2:
-                last_pg_flush[0] = now
-                pg["agent"]["act"] = clean[:140]
-                pg["agent"]["seconds"] = round(now - agent_t0, 1)
-                # Gentle asymptotic progress within the current pass
-                t0, lo, hi = span
-                pg["percent"] = min(hi, lo + int((hi - lo) * (1.0 - 1.0 / (1.0 + (now - t0) / 90.0))))
-                atomic_write_json(progress_path, pg)
-
-        res = run_harness_audit(
-            harness,
-            pdf_path,
-            job_dir,
-            repo_root=repo_root,
-            signals_path=signals_path,
-            model=model or None,
-            online=online,
-            timeout_sec=int(cfg.get("timeout_sec") or 1200),
-            on_log=_on_harness_log,
-            cancel_event=cancel_event,
-            on_pass=_on_pass,
-        )
+        append_log(log_path, "阶段 3/4：程序结果已就绪，等待通读完成后核对…")
+        scan_done.set()
+        res = reading.result()
         pg["agent"]["seconds"] = round(time.time() - agent_t0, 1)
 
         if cancel_event.is_set():

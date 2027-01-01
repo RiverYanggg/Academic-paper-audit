@@ -131,7 +131,7 @@ On the 59 held-out papers it found 76 of 80, and 1.7% of the findings that could
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/flow-en-dark.webp"><img alt="PDF, 21 program checks, AI reads the full paper, a second pass looks only for what was missed, findings linked to the source text, review and sign" src="docs/assets/flow-en-light.webp" width="100%"></picture>
 </p>
 
-The second pass currently runs with Codex only. If a step fails, the result says so and keeps what was already found. More in [docs/architecture.md](docs/architecture.md).
+Only Codex searches a second time for missed problems. If a step fails, the result says so and keeps what was already found. More in [docs/architecture.md](docs/architecture.md).
 
 ## Privacy
 

@@ -20,8 +20,19 @@ def page(title, body):
 
 
 def signals(title="检索不到该文献：Changes in dorsal…", severity="MEDIUM", offline=False):
-    f = {"check": "citation.verify", "severity": severity, "severity_zh": "需核对", "title": title, "evidence": "e", "action": "a"}
-    return {"offline": offline, "checks": [{"check": "citation.verify", "findings": [f | {"data": {"verdict": "missing", "raw": RAW}}]}]}
+    f = {
+        "check": "citation.verify",
+        "severity": severity,
+        "severity_zh": "需核对",
+        "title": title,
+        "evidence": "e",
+        "action": "a",
+        "fingerprint": "f1",
+    }
+    return {
+        "offline": offline,
+        "checks": [{"check": "citation.verify", "status": "ok", "findings": [f | {"data": {"verdict": "missing", "raw": RAW}}]}],
+    }
 
 
 @pytest.fixture
@@ -149,10 +160,12 @@ def test_the_reading_engine_gets_the_results(monkeypatch, tmp_path, root):
     monkeypatch.setenv("PAPER_AUDIT_HOME", str(tmp_path))
     monkeypatch.setattr(W, "ask", lambda *a: ["https://example.org/a"])
     monkeypatch.setattr(webpage, "fetch", lambda u: page(TITLE, "Lee Chen"))
+    write = f'open({str(out / "review.json")!r}, \'w\').write(\'{{"summary": "", "issues": []}}\')'
     monkeypatch.setattr(
-        adapters, "build_harness_command", lambda h, prompt, **k: prompts.append(prompt) or ([sys.executable, "-c", ""], {}, [], "m")
+        adapters, "build_harness_command", lambda h, prompt, **k: prompts.append(prompt) or ([sys.executable, "-c", write], {}, [], "m")
     )
     adapters.run_harness_audit("claude", pdf, out, repo_root=root, signals_path=given, online=True, timeout_sec=60)
     f = json.loads((out / "signals.json").read_text(encoding="utf-8"))["checks"][0]["findings"][0]
-    assert f["data"]["verdict"] == "web_found" and str(out / "signals.json") in prompts[0]
+    assert f["data"]["verdict"] == "web_found" and str(out / "signals.json") in prompts[1]
+    assert "web_found" not in prompts[0] and len(prompts) == 2
     assert given.read_bytes() == before

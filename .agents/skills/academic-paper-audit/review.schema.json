@@ -221,6 +221,39 @@
           }
         ]
       }
+    },
+    "alerts": {
+      "type": "array",
+      "description": "对每条程序提醒的答复，仅在调用方给出提醒时填写",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "adopted",
+              "rejected",
+              "unverified"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "issue": {
+            "type": "string",
+            "description": "adopted 时对应的 issues 标题"
+          }
+        },
+        "required": [
+          "id",
+          "verdict",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [

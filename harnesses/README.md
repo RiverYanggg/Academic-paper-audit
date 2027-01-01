@@ -10,7 +10,7 @@ This folder connects Preflight to AI command-line tools. All of them run the sam
 | `deepseek` | DeepSeek Harness, `dsh headless` | `DEEPSEEK_API_KEY` is set | `deepseek-flash` |
 | `program_only` | None. Program checks only | Always | None |
 
-Codex reads each paper twice, the others once. See [Two reading passes](../docs/architecture.md#two-reading-passes).
+Every engine reads the paper first and checks the program results in a second session. Codex also uses that session to search for what it missed. See [Two reading passes](../docs/architecture.md#two-reading-passes).
 
 The chat about a result needs a `DEEPSEEK_API_KEY` for every engine except Codex and AntiGravity, also if Claude Code is signed in.
 
@@ -52,4 +52,4 @@ Everything is in [adapters.py](adapters.py), except step 5.
 5. Add the id to `VALID_HARNESSES` in [web/app.py](../web/app.py), and its name to `ENGINE` in [dom.js](../web/static/js/dom.js) and `ENGINE_ZH` in [report.py](../web/report.py).
 6. Add tests to [test_harnesses.py](../tests/test_harnesses.py). They replace the executables with stand-ins, so no account is needed.
 
-Leave the second pass off until you have measured that it helps with this engine.
+Add it to `SECOND_PASS_HARNESSES` only after you have measured that searching a second time helps with this engine.

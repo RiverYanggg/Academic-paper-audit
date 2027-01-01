@@ -53,7 +53,12 @@ def export(pdf, signals, review, out, pages=False, *, llm=None, harness=None):
                 stats=dict(r.get("stats", {}), candidates=len(r.get("findings", []))),
                 seconds=r.get("seconds", 0),
             )
-    agent_stats = {"summary": review["summary"], "fallback": review.get("fallback", ""), "calculations": review.get("calculations", [])}
+    agent_stats = {
+        "summary": review["summary"],
+        "fallback": review.get("fallback", ""),
+        "calculations": review.get("calculations", []),
+        "alerts": review.get("alerts", []),
+    }
     if harness_name:
         agent_stats["harness"] = harness_name
     if llm_label:

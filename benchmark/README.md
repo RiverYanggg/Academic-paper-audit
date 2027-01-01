@@ -58,6 +58,7 @@ It adds about seven findings per paper (27 instead of 20) and takes longer: abou
 - **The development group was used to choose the method.** Its result is not independent.
 - **Three held-out problems had been seen earlier.** Without them, the result is 74/77.
 - **115 of the 253 results were carried over** from an earlier version: planted errors and fabricated references.
+- **The order of reading has changed since.** The AI now reads the paper before it sees the program results, and has to answer each of them. Only three papers were run again, with Codex: all 17 known problems were found, against 16 before.
 - **Models did the scoring,** following written rules. No person judged the detections.
 - **26 problems were removed** from an earlier list of 279 because they cannot be decided from the PDF. Preflight had found 14 of them and missed 12.
 - **Your setup may differ.** The app uses your own Codex settings and model, and the bibliographic databases change.
