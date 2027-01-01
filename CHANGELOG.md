@@ -13,7 +13,7 @@
 
 ### Changed
 
-- Looking up references is faster. DataCite, which takes 10 to 20 seconds per search, is no longer asked about entries from well-known venues or arXiv, and is not asked twice. With `OPENALEX_API_KEY`, OpenAlex is asked before Crossref. With `PREFLIGHT_MAILTO`, Crossref is asked 3 times a second instead of once.
+- Looking up references is faster. DataCite, which takes 10 to 20 seconds per search, is no longer asked about entries from well-known venues or arXiv, and is not asked twice. With `OPENALEX_API_KEY`, OpenAlex is asked before Crossref. With `PREFLIGHT_MAILTO`, Crossref is asked 3 times a second instead of once. Retraction notices are looked up while references are checked, not afterwards.
 
 ### Fixed
 
@@ -21,6 +21,8 @@
 - Splitting the bibliography could take minutes on papers with a long appendix. It now takes seconds.
 - Numbered lists in answers of 问问 AI kept starting again at 1.
 - The DOI of a whole book on one of its chapters is no longer reported as the DOI of another paper.
+- Retractions that Crossref lists but the bundled Retraction Watch copy does not have yet are reported.
+- Model and system cards are no longer reported as missing, or as having wrong authors because someone else uploaded a model of the same name.
 
 ## 1.0.0 (2026-12-31)
 

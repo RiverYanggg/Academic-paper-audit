@@ -179,3 +179,86 @@ def test_datacite_is_asked_only_about_what_others_lack(venue, asked):
     from auditcore.checks.citations import _in_datacite
 
     assert _in_datacite(parse_ref(1, "Ann Lee and Bo Chen. Sparse widget alignment for long videos. " + venue)) == asked
+
+
+def test_a_retraction_known_only_to_crossref_is_reported(monkeypatch):
+    from auditcore.biblio import Biblio
+    from auditcore.checks import citations as C
+
+    monkeypatch.setattr(C.retraction, "lookup", lambda *a, **k: None)  # 本地撤稿库还没有收录
+    ref = parse_ref(1, "Ann Lee and Bo Chen. Sparse widget alignment for long videos. Journal of Widgets, 3(2):1-9, 2021.")
+    item = {
+        "title": ["Sparse widget alignment for long videos"],
+        "author": [{"given": "Ann", "family": "Lee"}, {"given": "Bo", "family": "Chen"}],
+        "issued": {"date-parts": [[2021]]},
+        "DOI": "10.1/w",
+    }
+    notice = {"DOI": "10.1/Notice", "type": "retraction", "updated": {"date-time": "2026-12-02T00:00:00Z"}}
+
+    def finding(updates, title=ref.title, **over):
+        rec = Biblio._cr(item | {"title": [title], "updated-by": updates} | over)
+        hit = C._retraction_hit({"ref": ref, "cands": [rec], "best": rec, "sim": 100, "ov": 1.0})
+        return C._retraction_finding(ref, hit) if hit else None
+
+    f = finding([notice])
+    assert f.severity == Severity.HIGH and "2026-12-02" in f.evidence and "10.1/notice" in f.evidence
+    assert finding([]) is None and finding([notice | {"type": "correction"}]) is None
+    assert finding([notice], title="A different paper on dense gadgets") is None  # 别的论文被撤稿
+    assert finding([notice], author=[{"given": "Di", "family": "Fox"}]) is None  # 同名论文
+
+
+def test_model_cards_are_left_for_the_author_to_open(monkeypatch):
+    from auditcore.biblio import Biblio, Rec
+    from auditcore.checks import citations as C
+
+    repo = Rec(
+        title="gemini-2.5-pro", authors=["someone42"], names=["someone42"], year=2025, source="HuggingFace", url="https://huggingface.co/x"
+    )
+    for raw, found in (
+        ("Anthropic. The Claude 3 model family: Opus, Sonnet, Haiku. Model card, 2024.", []),
+        ("Google DeepMind. Gemini 2.5 Pro model card. Hugging Face, 2025.", [repo]),  # 上传者不是作者
+    ):
+        bib = Biblio.__new__(Biblio)
+        for n in ("dblp", "crossref", "arxiv_title", "openreview", "openalex", "s2", "datacite", "openlibrary", "europepmc"):
+            monkeypatch.setattr(bib, n, lambda *a, **k: [], raising=False)
+        monkeypatch.setattr(bib, "huggingface", lambda *a, **k: found, raising=False)
+        o = C._verify(parse_ref(1, raw), bib, {}, set())
+        assert o["verdict"] == "web" and C._verify_finding(o) is None, raw
+
+
+def test_notices_are_fetched_while_verifying(monkeypatch):
+    """期刊文章先在 DBLP 命中时，仍要向 Crossref 问撤稿；问不到要写明。"""
+    from types import SimpleNamespace
+
+    from auditcore.biblio import Biblio, SourceDown
+    from auditcore.checks import citations as C
+    from auditcore.models import CheckResult
+
+    raw = "Ann Lee and Bo Chen. Sparse widget alignment for long videos. Journal of Widgets, 3(2):1-9, 2021."
+    item = {
+        "title": ["Sparse widget alignment for long videos"],
+        "author": [{"given": "Ann", "family": "Lee"}, {"given": "Bo", "family": "Chen"}],
+        "issued": {"date-parts": [[2021]]},
+        "DOI": "10.1/w",
+    }
+    gone = item | {"updated-by": [{"DOI": "10.1/notice", "type": "retraction", "updated": {"date-time": "2026-12-02T00:00:00Z"}}]}
+    monkeypatch.setattr(C.retraction, "lookup", lambda *a, **k: None)
+    monkeypatch.setattr(C, "get_refs", lambda prj: ([parse_ref(1, raw)], ""))
+
+    def run(crossref):
+        others = ("arxiv_title", "openreview", "openalex", "s2", "datacite", "europepmc", "openlibrary", "huggingface", "versions")
+        bib = SimpleNamespace(**{n: lambda *a: [] for n in others}, h=SimpleNamespace(inflight={}), oakey="")
+        bib.dblp, bib.crossref = lambda *a: [Biblio._cr(item)], crossref
+        monkeypatch.setattr(C, "_bib", lambda prj, **k: bib)
+        res = CheckResult("citation.retracted", "", "ok")
+        C.retracted(SimpleNamespace(offline=False), res)
+        return res
+
+    res = run(lambda *a: [Biblio._cr(gone)])
+    assert [f.title for f in res.findings] == ["引用了已撤稿的文献"] and not res.note
+
+    def down(*a):
+        raise SourceDown("api.crossref.org: timeout")
+
+    res = run(down)
+    assert not res.findings and "1 条期刊文献因 Crossref 不可用" in res.note

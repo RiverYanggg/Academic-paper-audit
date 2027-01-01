@@ -608,10 +608,12 @@ def parse_ref(idx: int, raw: str, page: int = -1) -> Ref:
         and not re.search(r"(?i)proceedings|conference|journal|transactions|advances in|openreview|arxiv|proc\.", raw)
     ):
         r.kind = "software"
+    elif not (r.doi or r.arxiv) and _CARD.search(raw):
+        r.kind = "web"
     elif re.search(r";\s*[A-Z][^;:]{2,60}:\s*[A-Z][^;:]{2,60},\s*(19|20)\d\d", raw):
         r.kind = "book"
     elif re.search(
-        r"(?i)\b(press|springer|wiley|publisher|publishing|o.reilly|cengage|mcgraw|elsevier science|edition|edn\.?|\d(?:st|nd|rd|th) ed\.?|assessment resources|ph\.?d\.? thesis|thesis|dissertation|technical report|tech\. rep|white paper|blog|system card|model card|manual)\b",
+        r"(?i)\b(press|springer|wiley|publisher|publishing|o.reilly|cengage|mcgraw|elsevier science|edition|edn\.?|\d(?:st|nd|rd|th) ed\.?|assessment resources|ph\.?d\.? thesis|thesis|dissertation|technical report|tech\. rep|white paper|blog|manual)\b",
         raw,
     ):
         r.kind = "book"
@@ -626,6 +628,7 @@ def parse_ref(idx: int, raw: str, page: int = -1) -> Ref:
 
 
 # 法规和标准：学术库不收录，查不到不说明问题
+_CARD = re.compile(r"(?i)\b(?:model|system|dataset) card\b")  # 发布在官网或 Hugging Face，文献库一般不收
 _LAW = re.compile(
     r"\b(European Parliament|Council of the European Union|Regulation \(E[UC]\)|Directive \d+/\d+|Public Law \d|Executive Order \d|ISO(?:/IEC)? \d{3,5}|IEEE Std)\b"
 )

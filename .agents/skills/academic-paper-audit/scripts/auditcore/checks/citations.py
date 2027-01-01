@@ -439,6 +439,8 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set, quick: bool = False) -> di
             ("web" if r.kind in ("web", "software") else "missing" if enough else "unverified"),
             True,
         )  # 只是题名开头相同的另一篇
+    if best and best.source == "HuggingFace" and out["verdict"] in ("authors", "authors_partial", "typo"):
+        out["verdict"] = "web"  # 同名仓库的上传者未必是作者，不能拿来比对
     return out
 
 
@@ -804,6 +806,8 @@ def _verify_all(prj: Project):
 
     def run_one(r: Ref) -> dict:
         res_one = _examine(r, bib, ax, down)
+        if _needs_notice(res_one):  # “引用已撤稿文献”随后要用：边核验边取，不另排一次队
+            notices.submit(_notice, res_one, bib)
         now = time.time()
         with prog_lock:
             state["done"] += 1
@@ -819,7 +823,7 @@ def _verify_all(prj: Project):
         return res_one
 
     try:
-        with ThreadPoolExecutor(6) as ex:
+        with ThreadPoolExecutor(3) as notices, ThreadPoolExecutor(6) as ex:
             out = list(ex.map(run_one, refs))
     finally:
         with prog_lock:
@@ -827,6 +831,23 @@ def _verify_all(prj: Project):
         stop_watch.set()
     prj.__dict__["_verified"] = (out, down)
     return out, down
+
+
+def _needs_notice(o: dict) -> bool:
+    """还没向 Crossref 问过、但应当问有没有撤稿的：期刊文章，以及别的库说已撤稿的。"""
+    if any(c.retracted == {} for c in _same_work(o["ref"], o)):
+        return True
+    return bool(o.get("best") and "Crossref" not in o["tried"] and "DOI" not in o["tried"] and _JOURNAL.search(o["ref"].raw))
+
+
+def _notice(o: dict, bib: Biblio) -> None:
+    """撤稿以 Crossref 登记为准，取它的记录；没查成的留 None。"""
+    o["notice"] = None
+    hint = [c.doi for c in _same_work(o["ref"], o) if c.retracted == {} and c.doi]
+    try:
+        o["notice"] = [x for d in hint if (x := bib.doi(d))] or bib.crossref(o["ref"].title)
+    except (SourceDown, KeyError, ValueError):
+        pass
 
 
 def _placeholder_hit(r: Ref) -> str:
@@ -849,6 +870,11 @@ def _retraction_hit(o: dict) -> dict | None:
     )
 
 
+def _same_work(r: Ref, o: dict) -> list[Rec]:
+    """候选里能确认就是所引这篇的记录。"""
+    return [c for c in o.get("cands", []) if title_sim(_RETRACTED.sub("", c.title), r.title) >= 95 and author_overlap(r, c)[0] >= 0.5]
+
+
 def _retraction_index_hit(r: Ref, b: Rec | None, o: dict) -> dict | None:
     if not retraction.size():
         return None
@@ -859,7 +885,17 @@ def _retraction_index_hit(r: Ref, b: Rec | None, o: dict) -> dict | None:
     if not hit and r.title:
         h = retraction.lookup(title=r.title)
         hit = h if h and (not r.year or r.year <= int(h["date"].split("/")[-1])) else None
-    if not hit:  # 撤稿库尚未收录，但出版方已发撤稿通告（题名带 Retraction Note / RETRACTED 前缀）
+    if not hit:  # 本地撤稿库有滞后：新撤稿的以 Crossref 登记为准
+        c = next((c for c in _same_work(r, o) if c.retracted), None)
+        if c:
+            hit = {
+                "nature": "Retraction",
+                "date": c.retracted["date"],
+                "reason": "见撤稿通告",
+                "notice": c.retracted["notice"],
+                "matched_by": "Crossref 登记",
+            }
+    if not hit:  # 都没有登记，但出版方已发撤稿通告（题名带 Retraction Note / RETRACTED 前缀）
         for c in o.get("cands", []):
             t = _RETRACTED.sub("", c.title)
             if t != c.title and title_sim(t, r.title) >= 95 and author_overlap(r, c)[0] >= 0.5 and "retract" not in r.raw.lower():
@@ -1294,23 +1330,13 @@ def retracted(prj: Project, res: CheckResult):
     else:
         out, _ = verify_all(prj, res)
     _covered(prj, res, get_refs(prj)[1])
-    if not prj.offline:  # DBLP 先命中时不会再查 Crossref，而撤稿通告只有 Crossref 有：期刊文章补查一次
-        bib, dead = _bib(prj), []
-        todo = [
-            o for o in out if o.get("best") and "Crossref" not in o["tried"] and "DOI" not in o["tried"] and _JOURNAL.search(o["ref"].raw)
-        ]
-
-        def more(o):
-            try:
-                o["cands"] = o["cands"] + bib.crossref(o["ref"].title)
-            except (SourceDown, KeyError, ValueError):
-                dead.append(1)
-
-        with ThreadPoolExecutor(4) as ex:
-            list(ex.map(more, todo))
-        res.stats["crossref_extra"] = len(todo)
-        if dead:
-            res.note += f"{len(dead)} 条期刊文献因 Crossref 不可用，只比对了本地撤稿库。"
+    if not prj.offline:  # DBLP 先命中时不会再查 Crossref，而撤稿通告只有 Crossref 有：核验时已顺带补查
+        asked = [o for o in out if "notice" in o]
+        for o in asked:
+            o["cands"] = o["cands"] + (o["notice"] or [])
+        res.stats["crossref_extra"] = len(asked)
+        if dead := sum(o["notice"] is None for o in asked):
+            res.note += f"{dead} 条期刊文献因 Crossref 不可用，只比对了本地撤稿库。"
     for o in out:
         if hit := _retraction_hit(o):
             res.findings.append(_retraction_finding(o["ref"], hit))

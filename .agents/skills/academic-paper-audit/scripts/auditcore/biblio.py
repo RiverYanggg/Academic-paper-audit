@@ -71,7 +71,7 @@ class Rec:
     arxiv: str = ""
     source: str = ""
     url: str = ""
-    retracted: bool = False
+    retracted: dict | None = None  # 登记为已撤稿；Crossref 给出 date 和 notice，其余为空，要向 Crossref 核实
     names: list[str] = field(default_factory=list)
     venue: str = ""  # 出处原文；预印本为空
     stream: str = ""  # DBLP 位置（conf/cvpr），只有 DBLP 记录有
@@ -273,7 +273,7 @@ class Biblio:
                         aid,
                         "OpenAlex(arXiv)",
                         w.get("id") or f"https://arxiv.org/abs/{aid}",
-                        bool(w.get("is_retracted")),
+                        {} if w.get("is_retracted") else None,
                         names=names,
                     )
             elif s == 404:
@@ -452,7 +452,14 @@ class Biblio:
             source="Crossref",
             url=m.get("URL", ""),
             names=[f"{a.get('given', '')} {a.get('family', a.get('name', ''))}".strip() for a in au],
-            retracted=any(u.get("type") == "retraction" for u in m.get("updated-by", []) or []),
+            retracted=next(
+                (
+                    {"date": ((u.get("updated") or {}).get("date-time") or "")[:10], "notice": (u.get("DOI") or "").lower()}
+                    for u in m.get("updated-by") or []
+                    if u.get("type") == "retraction"
+                ),
+                None,
+            ),
             venue="" if m.get("type") == "posted-content" else html.unescape(" / ".join(m.get("container-title") or [])),
             whole=m.get("type") in ("book", "edited-book", "monograph", "reference-book", "proceedings"),
         )
@@ -484,7 +491,7 @@ class Biblio:
                     (w.get("doi") or "").replace("https://doi.org/", "").lower(),
                     source="OpenAlex",
                     url=w.get("id", ""),
-                    retracted=bool(w.get("is_retracted")),
+                    retracted={} if w.get("is_retracted") else None,
                     names=names,
                     venue=_pub(((w.get("primary_location") or {}).get("source") or {}).get("display_name")),
                 )
@@ -589,7 +596,7 @@ class Biblio:
                     (p.get("doi") or "").lower(),
                     source="EuropePMC",
                     url=f"https://europepmc.org/article/{p.get('source')}/{p.get('id')}",
-                    retracted="retracted publication" in (p.get("pubType") or "").lower(),
+                    retracted={} if "retracted publication" in (p.get("pubType") or "").lower() else None,
                     names=names,
                     venue=p.get("journalTitle") or "",
                 )
@@ -865,7 +872,7 @@ class Biblio:
                             (w.get("doi") or "").replace("https://doi.org/", "").lower(),
                             source="OpenAlex",
                             url=w.get("id", ""),
-                            retracted=bool(w.get("is_retracted")),
+                            retracted={} if w.get("is_retracted") else None,
                             names=names,
                         )
                     )
