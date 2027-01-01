@@ -2,6 +2,7 @@
 
 import gzip
 import hashlib
+from types import SimpleNamespace
 
 import pytest
 import requests
@@ -47,8 +48,13 @@ class Site:
         return r
 
 
+def disk(monkeypatch, gb):
+    monkeypatch.setattr(dblp_local.shutil, "disk_usage", lambda p: SimpleNamespace(free=gb * 10**9))
+
+
 @pytest.fixture
 def install(tmp_path, monkeypatch):
+    disk(monkeypatch, 100)
     monkeypatch.setattr(dblp_local.time, "sleep", lambda s: None)
 
     def run(site):
@@ -83,9 +89,7 @@ def test_a_wrong_file_never_replaces_the_index(install, tmp_path):
 
 
 def test_a_full_disk_is_reported_before_the_download(tmp_path, monkeypatch, capsys):
-    from collections import namedtuple
-
-    monkeypatch.setattr(dblp_local.shutil, "disk_usage", lambda p: namedtuple("U", "free")(10**9))
+    disk(monkeypatch, 1)
     monkeypatch.setattr(dblp_local.requests, "get", lambda *a, **k: pytest.fail("no download expected"))
     monkeypatch.setattr(dblp_local, "DEFAULT", tmp_path / "x" / "dblp.sqlite")
     monkeypatch.setattr(dblp_local.install, "__defaults__", (tmp_path / "x" / "dblp.sqlite", print))
