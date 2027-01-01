@@ -97,3 +97,85 @@ def test_detached_accents(raw, want):
 def test_links_and_dates_are_not_the_title(raw, title, authors):
     r = parse_ref(1, raw)
     assert (r.title, r.authors) == (title, authors)
+
+
+PAPER = "Ann Lee, Bo Chen, and Cy Wu. Sparse widget alignment for retrieving long videos. In Widget Symposium, 2023."
+
+
+def _fake_bib(oakey, openalex, crossref):
+    """只有 OpenAlex 和 Crossref 有记录的数据库；calls 记下问过谁。"""
+    from types import SimpleNamespace
+
+    from auditcore.biblio import SourceDown
+
+    calls = []
+
+    def source(name, records):
+        def ask(*_):
+            calls.append(name)
+            if records is None:
+                raise SourceDown(name)
+            return records
+
+        return ask
+
+    empty = {n: source(n, []) for n in ("dblp", "arxiv_title", "openreview", "s2", "datacite", "europepmc", "openlibrary", "huggingface")}
+    return SimpleNamespace(
+        oakey=oakey,
+        calls=calls,
+        versions=lambda t: [],
+        openalex=source("openalex", openalex),
+        crossref=source("crossref", crossref),
+        **empty,
+    )
+
+
+def _rec(names, source):
+    return Rec(
+        "Sparse widget alignment for retrieving long videos", [n.split()[-1].lower() for n in names], 2023, source=source, names=names
+    )
+
+
+def test_openalex_key_spares_the_crossref_queue_only_for_a_full_match():
+    from auditcore.checks.citations import _examine
+
+    ref = parse_ref(1, PAPER)
+    full = ["Ann Lee", "Bo Chen", "Cy Wu"]
+    # 全部吻合：不再排 Crossref
+    bib = _fake_bib("key", [_rec(full, "OpenAlex")], [_rec(full, "Crossref")])
+    assert _examine(ref, bib, {}, set())["verdict"] == "ok" and "crossref" not in bib.calls
+    # OpenAlex 登记错了作者、没有收录、额度用完：都回到完整流程，由 Crossref 确认
+    for openalex in ([_rec(["Ann Lee", "Bo Chen", "Di Fox"], "OpenAlex")], [], None):
+        bib = _fake_bib("key", openalex, [_rec(full, "Crossref")])
+        o = _examine(ref, bib, {}, set())
+        assert o["verdict"] == "ok" and o["best"].source == "Crossref"
+    # 没有密钥：顺序不变，匿名额度留给别处查不到的条目
+    bib = _fake_bib("", [_rec(full, "OpenAlex")], [_rec(full, "Crossref")])
+    assert _examine(ref, bib, {}, set())["verdict"] == "ok" and "openalex" not in bib.calls
+
+
+@pytest.mark.parametrize("key", ["", "key"])
+def test_order_of_sources_does_not_change_what_is_reported(key):
+    from auditcore.checks.citations import _examine
+
+    ref = parse_ref(1, PAPER)
+    wrong = ["Di Fox", "Ed Hill", "Flo Ray"]
+    assert _examine(ref, _fake_bib(key, [_rec(wrong, "OpenAlex")], [_rec(wrong, "Crossref")]), {}, set())["verdict"] == "authors"
+    assert _examine(ref, _fake_bib(key, [], []), {}, set())["verdict"] == "missing"
+
+
+@pytest.mark.parametrize(
+    "venue,asked",
+    [
+        ("In Proceedings of ICML, 2023.", False),
+        ("arXiv preprint arXiv:2301.00001, 2023.", False),
+        ("Journal of Obscure Widgets, 3(2):1-9, 2023.", True),
+        ("PhD thesis, MIT, 2023.", True),
+        ("IEEE Dataport dataset, 2023.", True),
+        ("Zenodo, 2023. https://www.zenodo.org/record/1", True),
+    ],
+)
+def test_datacite_is_asked_only_about_what_others_lack(venue, asked):
+    from auditcore.checks.citations import _in_datacite
+
+    assert _in_datacite(parse_ref(1, "Ann Lee and Bo Chen. Sparse widget alignment for long videos. " + venue)) == asked

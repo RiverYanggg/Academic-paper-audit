@@ -10,6 +10,10 @@
 - Europe PMC and Open Library as further sources.
 - A full check searches the web for references that no database has, opens the page and compares title and authors. `PREFLIGHT_WEB_SEARCH=0` turns this off, `preflight probe --web` tests it.
 
+### Changed
+
+- Looking up references is faster. DataCite, which takes 10 to 20 seconds per search, is no longer asked about entries from well-known venues or arXiv, and is not asked twice. With `OPENALEX_API_KEY`, OpenAlex is asked before Crossref. With `PREFLIGHT_MAILTO`, Crossref is asked 3 times a second instead of once.
+
 ### Fixed
 
 - Bibliographies in Elsevier, Harvard and two-column layouts, with LaTeX in titles, or with URLs split over two lines are parsed more reliably. "URL", "doi:" and "Accessed" are no longer taken for the title.

@@ -43,8 +43,9 @@ None is required. The server reads the process environment first, then `.local/.
 
 | Variable | Meaning |
 |---|---|
-| `S2_API_KEY`, `OPENALEX_API_KEY` | Higher rate limits at Semantic Scholar and OpenAlex |
-| `PREFLIGHT_MAILTO` | Email address sent to the databases as a contact. Nothing is sent if unset. |
+| `OPENALEX_API_KEY` | OpenAlex is asked before Crossref, so most entries no longer wait for Crossref. A free key covers about 1,000 searches a day, about one per entry without an arXiv number or DOI. When they are used up, the usual order applies again. |
+| `S2_API_KEY` | Higher rate limit at Semantic Scholar |
+| `PREFLIGHT_MAILTO` | Email address sent to Crossref as a contact. Crossref then allows 3 searches a second instead of 1. Nothing is sent if unset. |
 | `PREFLIGHT_WEB_SEARCH` | `0` stops the web search for references that no database has. On by default in a full check. |
 | `PAPER_AUDIT_HOME` | Folder with an optional local DBLP index, `dblp.sqlite`. Default `~/.cache/academic-paper-audit` |
 

@@ -38,8 +38,12 @@ RATE = {
     "huggingface.co": 0.25,
     "www.ebi.ac.uk": 0.3,
     "openlibrary.org": 1.05,
-    "api.datacite.org": 0.3,
+    "api.datacite.org": 0.7,  # 匿名每 5 分钟 500 次
 }
+# 每个站点同时进行的请求数，未列出的为 1。DataCite 一次检索要十几秒，排队会拖住整篇
+SLOTS = {"api.datacite.org": 3}
+# 请求带联系邮箱时 Crossref 放宽到每秒 3 次、并发 3
+POLITE = {"api.crossref.org": (0.35, 3)}
 # 可选的免费密钥：不设也能用，设了更全、更稳
 KEYS = {
     "OPENALEX_API_KEY": (
@@ -48,7 +52,7 @@ KEYS = {
         "https://openalex.org/settings/api",
     ),
     "S2_API_KEY": ("Semantic Scholar", "匿名用户共用一个限流池，高峰期常被拒绝", "https://www.semanticscholar.org/product/api"),
-    "PREFLIGHT_MAILTO": ("Crossref 礼貌池", "填一个联系邮箱，响应更稳定；该邮箱会随请求发给 Crossref", ""),
+    "PREFLIGHT_MAILTO": ("Crossref 礼貌池", "填一个联系邮箱，检索从每秒 1 次放宽到 3 次；该邮箱会随请求发给 Crossref", ""),
 }
 _FAIL_TRIP = 4
 _REQ_TIMEOUT = (8, 20)  # (connect, read) 秒；避免不可达站点单次连接卡死 30s
@@ -76,13 +80,15 @@ class Rec:
 
 
 class Http:
-    def __init__(self, cache: Path, on_event: Callable[[dict], None] | None = None):
+    def __init__(self, cache: Path, on_event: Callable[[dict], None] | None = None, polite: bool = False):
         cache.parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(cache, check_same_thread=False, timeout=60)
         self.db.execute("create table if not exists c(k text primary key, t real, s int, b text)")
         self.lock = threading.Lock()
-        self.host_lock: dict[str, threading.Lock] = {}
-        self.last: dict[str, float] = {}
+        self.rate = RATE | ({h: w for h, (w, _) in POLITE.items()} if polite else {})
+        self.slots = SLOTS | ({h: n for h, (_, n) in POLITE.items()} if polite else {})
+        self.host_slot: dict[str, threading.Semaphore] = {}
+        self.next_at: dict[str, float] = {}
         self.fail: dict[str, int] = {}
         self.total_fail: dict[str, int] = {}
         self.inflight: dict[str, int] = {}
@@ -108,8 +114,17 @@ class Http:
         if first:
             self._emit("source_down", host=host, reason=reason)
 
+    def _pace(self, host: str) -> None:
+        """同一站点相邻两次请求的开始时间至少隔开限额要求的间隔。"""
+        with self.lock:
+            at = max(time.time(), self.next_at.get(host, 0))
+            self.next_at[host] = at + self.rate.get(host, 0.3)
+        if (w := at - time.time()) > 0:
+            time.sleep(w)
+
     def get(self, url: str, params=None, ttl=30 * 86400, headers=None, tries=3) -> tuple[int, str]:
-        k = hashlib.sha256((url + json.dumps(params or {}, sort_keys=True)).encode()).hexdigest()
+        what = {a: b for a, b in (params or {}).items() if a not in ("mailto", "api_key")}  # 邮箱和密钥不改变结果，换了也能用旧缓存
+        k = hashlib.sha256((url + json.dumps(what, sort_keys=True)).encode()).hexdigest()
         with self.lock:
             row = self.db.execute("select t,s,b from c where k=?", (k,)).fetchone()
         if row and time.time() - row[0] < ttl:
@@ -118,20 +133,19 @@ class Http:
         if self.fail.get(host, 0) >= _FAIL_TRIP or self.total_fail.get(host, 0) >= 8:
             raise SourceDown(host)
         with self.lock:
-            hl = self.host_lock.setdefault(host, threading.Lock())
+            slot = self.host_slot.setdefault(host, threading.Semaphore(self.slots.get(host, 1)))
         eff_tries = 1 if self.total_fail.get(host, 0) >= 2 else (min(tries, 2) if self.fail.get(host, 0) >= 1 else tries)
         err = ""
         for a in range(eff_tries):
             if self.fail.get(host, 0) >= _FAIL_TRIP or self.total_fail.get(host, 0) >= 8:
                 raise SourceDown(host)
-            with hl:
-                w = RATE.get(host, 0.3) - (time.time() - self.last.get(host, 0))
-                if w > 0:
-                    time.sleep(w)
-                self.last[host] = time.time()
+            with slot:
+                if self.fail.get(host, 0) >= _FAIL_TRIP:  # 排队期间站点已熔断，不再逐个等超时
+                    raise SourceDown(host)
+                self._pace(host)
                 with self.lock:
                     self.inflight[host] = self.inflight.get(host, 0) + 1
-                try:  # 持锁请求：每个站点并发为 1
+                try:
                     r = self.sess.get(url, params=params, timeout=_REQ_TIMEOUT, headers=headers or {})
                 except requests.RequestException as e:
                     r, err = None, type(e).__name__
@@ -232,10 +246,10 @@ def hf_clean_title(title: str) -> str:
 
 class Biblio:
     def __init__(self, cache: Path, on_event: Callable[[dict], None] | None = None):
-        self.h = Http(cache, on_event=on_event)
         self.s2key = os.environ.get("S2_API_KEY", "")
         self.oakey = os.environ.get("OPENALEX_API_KEY", "")
         self.mailto = os.environ.get("PREFLIGHT_MAILTO", "")  # 仅当用户主动设置时才附带（Crossref 礼貌池）
+        self.h = Http(cache, on_event=on_event, polite=bool(self.mailto))
 
     def _arxiv_fallback_one(self, aid: str) -> tuple[bool, Rec | None]:
         """export.arxiv.org 限流/不可用时，改查 OpenAlex / DataCite / Semantic Scholar 的 arXiv 标识符。"""
@@ -389,7 +403,9 @@ class Biblio:
         return out
 
     def doi(self, doi: str) -> Rec | None:
-        s, txt = self.h.get(f"https://api.crossref.org/works/{requests.utils.quote(doi, safe='')}")
+        s, txt = self.h.get(
+            f"https://api.crossref.org/works/{requests.utils.quote(doi, safe='')}", {"mailto": self.mailto} if self.mailto else None
+        )
         if s == 200:
             return self._cr(json.loads(txt)["message"])
         # 非 Crossref 注册机构（DataCite 等）
@@ -585,7 +601,13 @@ class Biblio:
         q = re.sub(r"\s+", " ", re.sub(r'["\\]', " ", title)).strip()[:240]
         s, txt = self.h.get(
             "https://api.datacite.org/dois",
-            {"query": f'titles.title:"{q}"', "page[size]": 5, "fields[dois]": "titles,creators,publicationYear,publisher,doi,url"},
+            {
+                "query": f'titles.title:"{q}"',
+                "page[size]": 5,
+                "fields[dois]": "titles,creators,publicationYear,publisher,doi,url",
+                "disable-facets": "true",  # 不算分面统计，快一半左右
+            },
+            tries=1,  # 只补正面证据，超时不值得再等一轮
         )
         if s != 200:
             return []

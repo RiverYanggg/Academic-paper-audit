@@ -153,3 +153,50 @@ def test_strip_center_gutter_line_numbers_and_tex_surnames():
     assert "yagmurlu" in r.authors
     assert "erdincyagmurlu" not in r.authors
     assert "ruhle" in r.authors
+
+
+def test_http_keeps_to_the_limits_of_each_site(tmp_path: Path):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    class Resp:
+        status_code, text, headers = 200, "{}", {}
+
+    def run(polite):
+        h = Http(tmp_path / f"{polite}.sqlite", polite=polite)
+        h.rate["api.crossref.org"] /= 20  # 只测相对快慢，不真等
+        lock, starts, now, peak = threading.Lock(), [], [0], [0]
+
+        def get(*_, **__):
+            with lock:
+                starts.append(time.time())
+                now[0] += 1
+                peak[0] = max(peak[0], now[0])
+            time.sleep(0.1)
+            with lock:
+                now[0] -= 1
+            return Resp()
+
+        with patch.object(h.sess, "get", side_effect=get), ThreadPoolExecutor(6) as ex:
+            list(ex.map(lambda i: h.get("https://api.crossref.org/works", {"query": str(i)}), range(6)))
+        return peak[0], min(b - a for a, b in zip(starts, starts[1:])), h.rate["api.crossref.org"]
+
+    peak, _, _ = run(False)
+    assert peak == 1
+    peak, gap, rate = run(True)
+    assert 2 <= peak <= 3 and gap >= rate * 0.5
+
+
+def test_contact_address_and_key_do_not_split_the_cache(tmp_path: Path):
+    h = Http(tmp_path / "cache.sqlite")
+
+    class Resp:
+        status_code, text, headers = 200, "{}", {}
+
+    with patch.object(h.sess, "get", return_value=Resp()) as get:
+        h.get("https://api.openalex.org/works", {"filter": "x"})
+        h.get("https://api.openalex.org/works", {"filter": "x", "api_key": "k", "mailto": "a@example.org"})
+        assert get.call_count == 1
+        h.get("https://api.openalex.org/works", {"filter": "y"})
+        assert get.call_count == 2

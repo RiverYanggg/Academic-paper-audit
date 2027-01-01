@@ -182,6 +182,18 @@ _GREY = re.compile(
 )
 
 
+# 可能只登记在 DataCite 的东西：数据集、软件存档、学位论文、机构报告
+_DEPOSIT = re.compile(
+    r"(?i)\bzenodo|\bfigshare|dryad|dataverse|\bosf\b|\b10\.5281/|\bdata ?sets?\b|\bthes[ie]s\b|\bdissertation\b|\btech(nical|\.)? ?rep|\breport\b"
+)
+
+
+def _in_datacite(r: Ref) -> bool:
+    """DataCite 一次检索要十几秒。写明出自主流会议、期刊或 arXiv 的，别的库收得更全，不必去等它。"""
+    rest = re.sub(r"https?:\S+|www\.\S+", " ", r.raw.replace(r.title, " ") if r.title else r.raw)
+    return bool(_DEPOSIT.search(rest)) or not (r.arxiv or canon(r.venue) or _COVERED.search(rest))
+
+
 def _misspelt(r: Ref, c: Rec) -> list[str]:
     """姓氏与真实作者只差一两个字母（对得上人，但写错了）。"""
     toks = set(" ".join({norm(n) for n in c.names} | set(c.authors)).split())
@@ -221,8 +233,8 @@ def _cand_title_diff(r: Ref, c: Rec) -> list[str]:
     return title_diff(r.title, c.title)
 
 
-def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
-    """返回 verdict: ok | authors | altered | missing | wrong_id | web | unverified"""
+def _verify(r: Ref, bib: Biblio, ax: dict, down: set, quick: bool = False) -> dict:
+    """返回 verdict: ok | authors | altered | missing | wrong_id | web | unverified。quick 只问 DBLP 和 OpenAlex"""
     out = {"ref": r, "cands": [], "tried": [], "id_rec": None, "id_issue": ""}
     if _BADTITLE.search(r.title):  # 物理类文献常不写题名，解析到的其实是编号、网址或卷页
         r.title = ""
@@ -303,8 +315,9 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
             ("OpenReview", bib.openreview, r.title),
             ("OpenAlex", bib.openalex, r.title),
             ("SemanticScholar", bib.s2, r.title),
-            ("DataCite", bib.datacite, r.title),
         ]
+        if _in_datacite(r):
+            plan.append(("DataCite", bib.datacite, r.title))
         # OpenLibrary、EuropePMC、DataCite 只补正面证据，不计入“查够了几个库”
         if r.kind == "book":
             plan.insert(2, ("OpenLibrary", lambda t: bib.openlibrary(t, lead), r.title))
@@ -312,16 +325,14 @@ def _verify(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
             plan.insert(3, ("EuropePMC", bib.europepmc, r.title))
         if not hf_ref and hf_card_hint:
             plan.append(("HuggingFace", lambda t: bib.huggingface(t, r.raw, r.url), r.title))
+        light = r.kind in ("web", "software") or r.kind == "misc" and not paperlike
+        if quick:
+            plan = [x for x in plan if x[0] in ("DBLP", "OpenAlex")]
         for name, fn, arg in plan:
             titled = any(_cand_title_sim(r, c) >= 90 for c in cands)
             if titled and name in ("EuropePMC", "OpenReview", "OpenAlex", "SemanticScholar", "DataCite") and len(out["tried"]) >= 3:
                 break  # 题名已确认存在，只是作者不符，三个源足够
-            if (r.kind in ("web", "software") or r.kind == "misc" and not paperlike) and name in (
-                "OpenReview",
-                "OpenAlex",
-                "SemanticScholar",
-                "DataCite",
-            ):
+            if light and name in ("OpenReview", "OpenAlex", "SemanticScholar", "DataCite"):
                 break
             v = attempt(name, fn, arg)
             if v:
@@ -633,7 +644,17 @@ def _metadata(r: Ref, o: dict, bib: Biblio) -> list[tuple]:
 
 
 def _examine(r: Ref, bib: Biblio, ax: dict, down: set) -> dict:
-    """先确认文献存在，再比对出处、年份和作者名单。"""
+    """先确认文献存在，再比对出处、年份和作者名单。
+
+    Crossref 每秒只许查一次，论文多的时候都在排队。有 OpenAlex 密钥时先问 OpenAlex，题名、作者全部吻合就不必再排；
+    只要有一处疑点，就按完整的顺序从头核一遍。
+    """
+    if bib.oakey and r.kind in ("paper", "misc") and not (r.arxiv or r.doi):
+        o = _verify(r, bib, ax, down, quick=True)
+        if o["verdict"] == "ok" and o.get("ov") == 1.0:
+            o["meta"] = _metadata(r, o, bib)
+            if o["verdict"] == "ok" and not o["meta"]:
+                return o
     o = _verify(r, bib, ax, down)
     o["meta"] = _metadata(r, o, bib)
     return o

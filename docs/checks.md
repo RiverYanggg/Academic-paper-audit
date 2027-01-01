@@ -27,6 +27,8 @@ Source: [`citations.py`](../.agents/skills/academic-paper-audit/scripts/auditcor
 
 In a full check, entries that no database has are also searched on the web, up to 12 per paper. The search runs on the engine that reads the paper, or on another engine you have if that one cannot search. Its answer is not taken on trust: Preflight opens the page and compares title and authors. If they match, the alert drops to a low level and shows the link, for you to confirm. A page that only cites the entry does not count. `preflight probe --web` shows which engines can search; `PREFLIGHT_WEB_SEARCH=0` turns this off.
 
+With an OpenAlex key, entries without an arXiv number or DOI are looked up in OpenAlex first. If title and authors match completely, the entry is done. Any doubt sends it through all databases in the usual order. DataCite is slow and is asked only about entries that other databases often lack, such as datasets, theses, reports and lesser-known venues.
+
 Venue and year are compared mostly with the local DBLP index. Without it, only what the other databases return is compared.
 
 A reference that exists can still be cited for something it does not say. Only the AI reading looks at that, and only as far as the PDF allows.
